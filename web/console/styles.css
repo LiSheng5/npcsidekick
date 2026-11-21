@@ -80,21 +80,6 @@ select {
   gap: var(--group-gap);
 }
 
-.brand {
-  flex: none;
-  display: flex;
-  padding: 0 var(--row-inset);
-  font-weight: 650;
-  letter-spacing: -0.01em;
-  font-size: 15px;
-}
-
-.brand-sub {
-  font-size: 12px;
-  color: var(--text-faint);
-  font-weight: 500;
-}
-
 .nav {
   flex: none;
   display: flex;
@@ -801,7 +786,7 @@ select {
 }
 
 /* 侧栏底部状态（模型 / 思考档位 / mod 在线数）：
-   左右内边距与导航行同一条基线；小字统一 12px（与 .brand-sub 同级）；
+   左右内边距与导航行同一条基线；小字统一 12px；
    单行放不下的长值（模型名等）折成省略号，靠 title 补全信息。 */
 .sidebar-foot .kv {
   padding: 4px var(--row-inset);
