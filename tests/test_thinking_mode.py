@@ -75,6 +75,48 @@ def test_glm_version_is_compared_as_major_minor():
         "thinking": {"type": "enabled"}, "reasoning_effort": "high"}
 
 
+# ── 新方言：Qwen（预算）与 Gemini（兼容层 effort）────────────
+
+def _qwen():
+    return _provider("https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus")
+
+
+def _gemini():
+    return _provider("https://generativelanguage.googleapis.com/v1beta/openai",
+                     "gemini-3-pro")
+
+
+def test_qwen_maps_level_to_thinking_budget():
+    """DashScope 不认 reasoning_effort，只认 enable_thinking + thinking_budget。
+
+    发 reasoning_effort 不报错也不生效 —— 属于"看起来设了其实没设"，
+    所以档位必须换算成预算，而不是原样透传档位字符串。
+    """
+    params = _qwen()._thinking_params("high")
+    assert params == {"enable_thinking": True, "thinking_budget": 8192}
+    assert "reasoning_effort" not in params       # 发了也没用，别发
+    assert _qwen()._thinking_params("max")["thinking_budget"] == 32768
+
+
+def test_qwen_off_turns_thinking_off_explicitly():
+    assert _qwen()._thinking_params("off") == {"enable_thinking": False}
+
+
+def test_gemini_compat_uses_top_level_effort_only():
+    """Gemini 的 OpenAI 兼容层只认顶层 reasoning_effort，没有 thinking 开关。"""
+    assert _gemini()._thinking_params("medium") == {"reasoning_effort": "medium"}
+    assert _gemini()._thinking_params("max") == {"reasoning_effort": "high"}
+    assert _gemini()._thinking_params("off") == {}
+
+
+def test_dialect_detected_by_endpoint_not_just_model_name():
+    """方言按端点域名判定：同一个 qwen 模型走 OpenRouter 就是 OpenRouter 方言。"""
+    via_openrouter = _provider("https://openrouter.ai/api/v1", "qwen/qwen3.8-max")
+    assert via_openrouter._thinking_params("high") == {
+        "reasoning": {"effort": "high", "exclude": False}}
+    assert _qwen()._dialect == "qwen"
+
+
 def test_chat_puts_thinking_params_in_request_body(monkeypatch):
     """真·请求参数：extra_body 的键就是 HTTP 请求体顶层键，不被再包一层。"""
     provider = _provider()

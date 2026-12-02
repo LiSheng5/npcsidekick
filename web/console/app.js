@@ -35,6 +35,11 @@ function h(tag, attrs, ...kids) {
 
 const fmtClock = (ts) => (ts ? new Date(ts * 1000).toLocaleString('zh-CN', { hour12: false }) : '—')
 
+/** token 数的短写（1048576 → 1M）—— 模型档案卡与窗口提示共用一套口径 */
+const fmtWindow = (n) => (n == null ? '?'
+  : n >= 1000000 ? `${+(n / 1000000).toFixed(1)}M`
+    : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n))
+
 function fmtAgo(sec) {
   if (sec === null || sec === undefined) return '—'
   if (sec < 60) return `${sec.toFixed(0)}s 前`
@@ -1383,13 +1388,17 @@ async function renderModel(view) {
   const modelManual = h('input', {
     class: 'input', placeholder: '手输模型名，例：deepseek-v4-flash', value: draft.model,
   })
-  modelManual.addEventListener('input', () => { draft.model = modelManual.value.trim() })
+  modelManual.addEventListener('input', () => {
+    draft.model = modelManual.value.trim()
+    queueCard(draft.model)
+  })
   const manualOn = () => !modelSelect.options.length || modelSelect.value === MODEL_MANUAL
   const syncModelVisibility = () => { modelManual.style.display = manualOn() ? '' : 'none' }
   modelSelect.addEventListener('change', () => {
     if (!manualOn()) draft.model = modelSelect.value
     else modelManual.value = draft.model
     syncModelVisibility()
+    queueCard(draft.model)
   })
   const renderModelPicker = (list) => {
     if (!list.length) {
@@ -1411,6 +1420,96 @@ async function renderModel(view) {
     syncModelVisibility()
   }
   const currentModel = () => String(manualOn() ? modelManual.value : modelSelect.value || '').trim()
+
+  // ── 档案卡：这个模型多大窗口、多少钱、认不认图 ──
+  // 查的是**本地目录**（后端缓存的快照），不联网、不花钱、不要 key。
+  // 只展示与建议，绝不自动改窗口 —— 窗口直接决定压缩触发线，静默改会算错基数。
+  const cardText = h('span', { class: 'hint', text: '' })
+  const cardUseWin = h('button', {
+    class: 'btn tiny', type: 'button', text: '用这个窗口', style: 'display:none',
+  })
+  const cardLine = h('div', { class: 'filter-row' }, cardText, cardUseWin)
+  let cardTimer = null
+  let cardSeq = 0
+  let suggestedWin = null
+
+  // （窗口短写走模块级的 fmtWindow，档案卡与状态卡共用同一套口径）
+
+  async function lookupCard(name) {
+    const seq = ++cardSeq
+    const text = String(name || '').trim()
+    suggestedWin = null
+    cardUseWin.style.display = 'none'
+    if (!text) {
+      cardText.textContent = '档案卡：填模型名后自动查窗口 / 价格 / 能力（查本地目录，不联网）'
+      return
+    }
+    try {
+      const res = await api(`/api/llm/catalog?q=${encodeURIComponent(text)}&limit=1`)
+      if (seq !== cardSeq) return                    // 打字快，只认最后一次请求
+      const m = res && res.match
+      if (!m) {
+        cardText.textContent = `档案卡：目录里没有「${text}」—— 认不出的模型不瞎猜，按你填的窗口走`
+        return
+      }
+      cardText.textContent = `档案卡：${m.name} —— ${m.summary}`
+      suggestedWin = m.context_window
+      if (suggestedWin && suggestedWin !== parseInt(win.value, 10)) {
+        cardUseWin.textContent = `用 ${fmtWindow(suggestedWin)} 窗口`
+        cardUseWin.style.display = ''
+      }
+    } catch (e) {
+      if (seq === cardSeq) cardText.textContent = `档案卡：没查到（${e.message}）—— 不影响保存`
+    }
+  }
+  const queueCard = (name) => {
+    clearTimeout(cardTimer)
+    cardTimer = setTimeout(() => lookupCard(name), 220)   // 防抖：别每敲一个字发一次
+  }
+  cardUseWin.addEventListener('click', () => {
+    if (!suggestedWin) return
+    win.value = String(suggestedWin)
+    winHintEl.textContent = winHint()
+    cardUseWin.style.display = 'none'
+  })
+
+  // ── 目录状态 + 刷新（目录是本地快照，过期了才需要刷）──
+  const catalogText = h('span', { class: 'hint', text: '模型目录：读取中…' })
+  const catalogBtn = h('button', {
+    class: 'btn tiny', type: 'button', text: '刷新目录',
+    onclick: async () => {
+      catalogBtn.disabled = true
+      catalogText.textContent = '模型目录：正在拉取…'
+      try {
+        const res = await api('/api/llm/catalog/refresh', { method: 'POST' })
+        if (res.ok) {
+          renderCatalog(res.catalog)
+          lookupCard(currentModel())      // 刷完顺手更新当前模型的档案卡
+        } else {
+          catalogText.textContent = `模型目录：刷新失败（${res.error}）—— 继续用现有缓存`
+        }
+      } catch (e) {
+        catalogText.textContent = `模型目录：刷新失败（${e.message}）`
+      } finally {
+        catalogBtn.disabled = false
+      }
+    },
+  })
+  const catalogLine = h('div', { class: 'filter-row' }, catalogText, catalogBtn)
+
+  function renderCatalog(c) {
+    if (!c || !c.count) {
+      catalogText.textContent = '模型目录：还没拉过 —— 点右边刷新（联网 1~3 秒，之后离线可用）'
+      return
+    }
+    const age = c.age_days == null ? '刚更新'
+      : c.age_days < 1 ? '今天更新'
+        : c.age_days < 30 ? `${Math.round(c.age_days)} 天前更新`
+          : `${Math.round(c.age_days / 30)} 个月前更新`
+    catalogText.textContent = `模型目录：${c.count} 个模型 / ${c.providers} 家 · ${age}`
+      + (c.stale ? ' · 已过期，建议刷新' : '')
+      + ` · ${c.price_note || '目录挂牌价'}`
+  }
 
   // ── 拉模型列表（useDraft=false = 不带草稿，按生效配置含推断端点拉）──
   const pullBtn = h('button', { class: 'btn', text: '连接并拉取模型', onclick: () => pullModels() })
@@ -1525,6 +1624,10 @@ async function renderModel(view) {
 
   syncMode()
   renderModelPicker([])   // 先把手输框填上已配的模型名；拉到列表后再换成下拉
+  lookupCard(draft.model) // 已有配置的话，进页面就看到它的档案卡
+  api('/api/llm/catalog?limit=1')
+    .then((r) => renderCatalog(r.catalog))
+    .catch(() => { catalogText.textContent = '模型目录：读取失败（不影响对话）' })
 
   const kids = []
   if (store.flash) { kids.push(banner(store.flash.text, store.flash.kind)); store.flash = null }
@@ -1540,7 +1643,9 @@ async function renderModel(view) {
       h('div', { class: 'filter-row' }, pullBtn),
       pullHint,
       h('div', { class: 'filter-row' },
-        h('span', { class: 'hint', text: '模型：' }), modelSelect, modelManual)),
+        h('span', { class: 'hint', text: '模型：' }), modelSelect, modelManual),
+      cardLine,
+      catalogLine),
     card(
       h('div', { class: 'sec-title', text: '高级选项' }),
       h('div', { class: 'filter-row' }, h('span', { class: 'hint', text: '深度思考：' }), effort),
@@ -1595,6 +1700,13 @@ function modelStatusCard(cur) {
       h('span', { class: 'v', text: cur.context_window != null
         ? `${cur.context_window} token（触发线 ≈ ${Math.round(cur.context_window * ((store.state && store.state.summary_ratio != null) ? store.state.summary_ratio : 0.4))}）`
         : '未取到（旧后端？）' })),
+    h('div', { class: 'kv' }, h('span', { class: 'k', text: '模型档案' }),
+      h('span', { class: 'v', text: cur.model_card
+        ? `${cur.model_card.name} —— ${cur.model_card.summary}`
+        : '目录里没有这个模型（或还没拉过目录）' })),
+    ...(cur.context_window_suggested && cur.context_window_suggested !== cur.context_window
+      ? [h('p', { class: 'hint', text: `目录说这个模型的窗口是 ${fmtWindow(cur.context_window_suggested)}，当前按 ${fmtWindow(cur.context_window)} 算 —— 会直接影响滚动压缩的触发点，要改在下面「高级选项」的上下文窗口里填` })]
+      : []),
     h('div', { class: 'kv' }, h('span', { class: 'k', text: 'API Key' }),
       h('span', { class: 'v', text: cur.api_key && cur.api_key.present
         ? `${cur.api_key.masked}（来自 ${cur.api_key.source || '未知'}）`

@@ -306,6 +306,15 @@ def llm_config_status(store_dir: Optional[Path] = None) -> Dict[str, Any]:
     status["context_window"] = config.context_window(store_dir=store_dir)  # 三层合并后的生效值
     status["origin"] = _llm_origin(store_dir=store_dir)
     status["api_key"] = api_key_status(store_dir=store_dir)      # 只有掩码，没有原文
+
+    # 档案卡：当前模型在目录里的元数据（查不到就是 None）。
+    # 只用于**展示与建议**，绝不覆盖用户已经生效的 context_window ——
+    # 那个值直接决定压缩阈值，静默改会让「用到 40% 就压缩」按错的基数算。
+    from core import model_catalog
+
+    card = model_catalog.best_match(cfg["model"], store_dir=store_dir)
+    status["model_card"] = card.to_public() if card else None
+    status["context_window_suggested"] = card.context_window if card else None
     return status
 
 

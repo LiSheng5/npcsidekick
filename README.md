@@ -83,6 +83,24 @@ uvicorn server:app --host 127.0.0.1 --port 8000
 > 控制台「模型」页按连接方式引导配置：**厂商直连**（选厂商自动填官方端点 + key，key 与对话只发给厂商，不经过任何第三方）/ **自定义端点**（自建 / 本地 OpenAI 兼容端点，如 Ollama）/ **聚合模式（可选）**（第三方网关，一个 key 覆盖多家模型，但对话与 key 会经过网关运营方——入口有明确警示，仅建议想低成本试大量模型的人选用）。填完 key 点「连接并拉取模型」即自动拉取 `/models` 模型列表下拉选模型（进页也会按已存配置自动拉一次；端点不支持 `/models` 就手输模型名）。
 > key 也可以放在 `api_key.txt`（不进仓库）或控制台「模型」页里填（后者明文落 `store/llm_config.json`）；想更安全就删掉文件、只用环境变量。接口与日志只给掩码。
 
+### 模型档案卡（窗口 / 价格 / 能力）
+
+控制台「模型」页填了模型名，下面会显示这张**档案卡**：多大上下文、每百万 token 多少钱、认不认图、认不认思考档。
+
+- 数据来自 [OpenRouter 公开目录](https://openrouter.ai/api/v1/models)（免费、无需 key、覆盖 375+ 模型 / 66 家厂商），首次点「刷新目录」拉一次落盘到 `store/model_catalog.json`，**之后完全离线可用**，7 天后提示过期。
+- 它是**本地快照 + 联网刷新**，不是发布时固化的静态表 —— 新模型上市，点一下刷新就有。
+- 价格是 **OpenRouter 挂牌价（USD / 百万 token）**，与各家官网直连价可能有差，别拿它当账单。
+- 窗口只是**建议**：档案卡说 1M，不会自动改你已生效的 `context_window`（那个值直接决定滚动压缩触发线，静默改会按错的基数算）。要采纳点「用这个窗口」。
+- 查不到模型就退回原来的「按模型名关键词猜厂商」逻辑，行为与没有这个模块时一致；没拉过目录也不影响任何功能。
+
+| 接口 | 作用 |
+|---|---|
+| `GET /api/llm/catalog?q=&provider=&limit=` | 搜本地目录（返回 `models` + 精确匹配的 `match` + 目录状态），不联网不花钱 |
+| `POST /api/llm/catalog/refresh` | 重新拉一次目录（联网），失败返回 `ok:false` 但不影响服务 |
+| `GET /api/llm` | 状态里多 `model_card`（当前模型的档案）与 `context_window_suggested` |
+
+> 与 `POST /api/llm/models` 的区别：那个是问**你的端点**有哪些模型（要 key，可能 404）；这个查**本地目录**里模型的底细（不要 key）。
+
 ## 主要配置（环境变量）
 
 | 变量 | 说明 | 默认 |
@@ -119,19 +137,21 @@ uvicorn server:app --host 127.0.0.1 --port 8000
 
 思考档位按端点方言**自动转换**（`NPC_REASONING_EFFORT` 与控制台「模型」页同口径）：
 
-| 设定值 | DeepSeek / 兼容网关 | OpenAI 官方 | OpenRouter | GLM（< 5.2 / ≥ 5.2） |
-|---|---|---|---|---|
-| `off` / `disabled` / `none` | `thinking: disabled` | 不发 | 不发 | `thinking: disabled` |
-| `minimal` | `low` | `minimal` | `high` | 仅开 / `low` |
-| `low` | `low` | `low` | `low` | 仅开 / `low` |
-| `medium` | `high` | `medium` | `medium` | 仅开 / `high` |
-| `high` | `high` | `high` | `high` | 仅开 / `high` |
-| `xhigh` | `high` | `high` | `high` | 仅开 / `high` |
-| `max` | `max` | `high` | `high` | 仅开 / `high` |
+| 设定值 | DeepSeek / 兼容网关 | OpenAI 官方 | OpenRouter | GLM（< 5.2 / ≥ 5.2） | Qwen / DashScope | Gemini 兼容层 |
+|---|---|---|---|---|---|---|
+| `off` / `disabled` / `none` | `thinking: disabled` | 不发 | 不发 | `thinking: disabled` | `enable_thinking: false` | 不发 |
+| `minimal` | `low` | `minimal` | `high` | 仅开 / `low` | budget 1024 | `low` |
+| `low` | `low` | `low` | `low` | 仅开 / `low` | budget 2048 | `low` |
+| `medium` | `high` | `medium` | `medium` | 仅开 / `high` | budget 4096 | `medium` |
+| `high` | `high` | `high` | `high` | 仅开 / `high` | budget 8192 | `high` |
+| `xhigh` | `high` | `high` | `high` | 仅开 / `high` | budget 16384 | `high` |
+| `max` | `max` | `high` | `high` | 仅开 / `high` | budget 32768 | `high` |
 
 - DeepSeek / 兼容网关（OpenAI 兼容默认）：`reasoning_effort` 与 `thinking` 都在请求体**顶层**（互不嵌套），开启时 = `thinking:{type:enabled}` + 映射后的 `reasoning_effort`。
 - OpenAI 官方只认顶层 `reasoning_effort`（没有 thinking 开关，也没有显式关闭参数）；OpenRouter 走 `reasoning:{effort}`，只支持 `low`/`medium`/`high`，高档位归一到 `high`。
 - GLM 5.2 以下只支持思考开/关（「仅开」= 只发 `thinking:{type:enabled}`）；5.2 起支持分级，按 DeepSeek 列映射。
+- Qwen / DashScope 兼容模式**不认** `reasoning_effort`，只认 `enable_thinking`（布尔）+ `thinking_budget`（token 数），所以档位被换算成预算；发 `reasoning_effort` 不会报错但也不生效，属于"看起来设了其实没设"，故单独列一列。预算上限 32768（超范围 DashScope 会直接报错）。
+- Gemini 的 OpenAI 兼容层只认顶层 `reasoning_effort`，行为同 OpenAI 官方；原生 `thinkingConfig` 走的是另一套协议，不在本服务这条路径上。
 - 控制台勾了「该模型不认思考参数」→ 一个思考参数都不发（连关闭开关也不发）。
 - 档位玩家自选，不做自动切换；对话场景推荐 `off` 或 `low`（控制台「模型」页有同样提示）。
 
@@ -361,6 +381,7 @@ tts.py          语音合成
 http_util.py    HTTP 层共享小工具（请求体解析，游戏面与控制台共用）
 console_api.py  控制台端点（调试面）
 core/           LLM 接入（OpenAI 兼容）、配置、角色卡编译、日志
+  model_catalog.py  模型档案卡目录（窗口/价格/能力，本地快照 + 联网刷新）
 personas/       角色卡（每 NPC 一个 JSON）
 web/console/    本地控制台（零构建：index.html + app.js + styles.css）
 scripts/        手测脚本（manual_checks.py）

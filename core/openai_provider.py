@@ -44,6 +44,20 @@ _OPENAI_EFFORT = {
 }
 _OFF_VALUES = frozenset({"off", "disabled", "none"})
 
+# Qwen/DashScope 的思考档位翻译成「思考预算」（token 数）。
+# 它不认 reasoning_effort，只认 thinking_budget 这个数值；档位越高预算越大。
+# 上限压在 32768 —— DashScope 对超范围的 budget 会直接报错。
+_QWEN_BUDGET = {
+    "minimal": 1024, "low": 2048, "medium": 4096,
+    "high": 8192, "xhigh": 16384, "max": 32768,
+}
+
+# Gemini 的 OpenAI 兼容层认 reasoning_effort，档位集合与 OpenAI 官方一致
+_GEMINI_EFFORT = {
+    "minimal": "low", "low": "low", "medium": "medium",
+    "high": "high", "xhigh": "high", "max": "high",
+}
+
 # 请求超时（秒）：SDK 默认 600s，挂死的网关会一直占住回合（与 talk 60s 预算对齐）。
 # 流式按"块间隔"计时，不是整段生成的总时长。
 _REQUEST_TIMEOUT_S = 60.0
@@ -194,6 +208,20 @@ class OpenAIProvider(ProviderProtocol):
                 params["reasoning_effort"] = _DEEPSEEK_EFFORT.get(val, "high")
             return params
 
+        if self._is_qwen():
+            # DashScope 兼容模式：只认 enable_thinking(bool) + thinking_budget(数值)。
+            # 发 reasoning_effort 不会报错但也不会生效 —— 那是"看起来设了其实没设"，
+            # 所以这里必须把档位换算成预算，而不是原样透传档位字符串。
+            if off:
+                return {"enable_thinking": False}
+            return {"enable_thinking": True,
+                    "thinking_budget": _QWEN_BUDGET.get(val, 4096)}
+
+        if self._is_gemini():
+            # 兼容层只认顶层 reasoning_effort，没有 thinking 开关，也没有关闭方法；
+            # 原生 thinkingConfig 走的是另一个协议，不在这条路径上。
+            return {} if off else {"reasoning_effort": _GEMINI_EFFORT.get(val, "high")}
+
         # DeepSeek 及 OpenAI 兼容网关：两个字段都在顶层
         if off:
             return {"thinking": {"type": "disabled"}}
@@ -250,6 +278,14 @@ class OpenAIProvider(ProviderProtocol):
 
     def _is_glm(self) -> bool:
         return self._dialect == "zhipu"
+
+    def _is_qwen(self) -> bool:
+        """Qwen / DashScope 兼容模式 —— 思考参数是 enable_thinking + thinking_budget。"""
+        return self._dialect == "qwen"
+
+    def _is_gemini(self) -> bool:
+        """Gemini 的 OpenAI 兼容层 —— 只认顶层 reasoning_effort（同 OpenAI 官方）。"""
+        return self._dialect == "gemini"
 
     def _is_deepseek(self) -> bool:
         """DeepSeek（直连或其代理/网关）—— 带 tools 时 reasoning_content 必须回传。

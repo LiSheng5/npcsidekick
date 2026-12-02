@@ -185,6 +185,44 @@ def _routes_llm(router: APIRouter, ctx: _ConsoleCtx) -> None:
             ctx.llm_api["models"],
             str(body.get("base_url") or ""), str(body.get("api_key") or ""))
 
+    @router.get("/llm/catalog")
+    async def get_llm_catalog(q: str = "", provider: str = "", limit: int = 60):
+        """搜模型目录（本地缓存的档案卡，不联网、不花钱、不需要 key）。
+
+        与 POST /llm/models 的区别：
+          · /llm/models    = 问**你的端点**有哪些模型（要 key，可能 404）
+          · /llm/catalog   = 查**本地目录**里这个模型的底细（窗口/价格/能力）
+        两个可以一起用：先从端点拉到 id，再来查档案卡补元数据。
+        """
+        if "catalog" not in ctx.llm_api:
+            raise HTTPException(status_code=404, detail="后端未挂模型目录接口（旧版本？重启服务）")
+        take = max(1, min(int(limit or 60), 200))
+        cards = await asyncio.to_thread(ctx.llm_api["catalog"], q, provider, take)
+        match = None
+        if q and "catalog_match" in ctx.llm_api:
+            card = await asyncio.to_thread(ctx.llm_api["catalog_match"], q)
+            if card is not None:
+                match = card.to_public()
+        return {
+            "models": [card.to_public() for card in cards],
+            "count": len(cards),
+            "match": match,
+            "catalog": await asyncio.to_thread(ctx.llm_api["catalog_status"]),
+        }
+
+    @router.post("/llm/catalog/refresh")
+    async def post_llm_catalog_refresh():
+        """重新拉一次目录（走外网，约 1~3 秒）。
+
+        失败返回 200 + ok=False + error：拉不到只是"档案卡过期"，不是故障，
+        页面提示一下就好，别当成错误中断用户正在做的事。
+        """
+        if "catalog_refresh" not in ctx.llm_api:
+            raise HTTPException(status_code=404, detail="后端未挂模型目录接口（旧版本？重启服务）")
+        result = await asyncio.to_thread(ctx.llm_api["catalog_refresh"])
+        result["catalog"] = await asyncio.to_thread(ctx.llm_api["catalog_status"])
+        return result
+
 
 def _routes_personas(router: APIRouter, ctx: _ConsoleCtx) -> None:
     """角色卡（personas/*.json）的增删改查。"""
