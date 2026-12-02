@@ -23,7 +23,7 @@ from typing import Any, AsyncGenerator, Callable, Dict, List, Optional, Tuple
 from core.client import LLMClient
 from core import config
 from core.config_flags import env_flag, env_num, env_text
-from core.llm_runtime import short_err, thinking_effort
+from core.llm_runtime import fast_thinking_effort, short_err, thinking_effort
 from core.logging_config import log
 from core.personas import rule_reply
 from core.tokens import estimate_tokens
@@ -39,7 +39,7 @@ import tts
 # 单次对话内的工具调用轮次上限（记忆 + 动作共用这个预算，防跑飞）
 MAX_TOOL_ROUNDS = 3
 
-# 记忆检索返回条数（recall 工具 + 回合开始的记忆预取共用这个 top-k）
+# 记忆检索返回条数（recall 工具的 top-k）
 RECALL_TOP_K = 5
 
 # remember 静默收尾开关（现读环境变量、可热切，默认关）。
@@ -52,6 +52,16 @@ _ENV_SILENT_REMEMBER = "NPC_SILENT_REMEMBER"
 # 关：老行为（声明只当说明，拿到什么发什么）。
 _ENV_VALIDATE_ACTION_ARGS = "NPC_VALIDATE_ACTION_ARGS"
 
+# 快回复开关（现读环境变量、可热切，默认关）。
+# 开：回合里先跑一段「关思考、不带动作工具」的快回复，台词马上流给 mod；
+# 随后才进入原来的工具循环（按玩家设的思考档位 + 动作工具）决定动作。
+# 只在 mod 在线且声明了可执行动作时启用，其余情况保持原行为。
+_ENV_FAST_ACK = "NPC_FAST_ACK"
+
+# 快回复后接工具循环时补的中性续话标记：避免请求以 assistant 消息结尾
+# （部分 OpenAI 兼容端点会把它当前缀续写 / 直接 400）。只进本回合 messages，不落聊天记录。
+_FAST_ACK_CONTINUE = "（继续）"
+
 
 def silent_remember_enabled() -> bool:
     """remember 静默收尾开关（现读，可热切）：NPC_SILENT_REMEMBER，默认关。"""
@@ -61,6 +71,11 @@ def silent_remember_enabled() -> bool:
 def validate_action_args_enabled() -> bool:
     """动作参数校验开关（现读，可热切）：NPC_VALIDATE_ACTION_ARGS，默认关。"""
     return env_flag(_ENV_VALIDATE_ACTION_ARGS, False)
+
+
+def fast_ack_enabled() -> bool:
+    """快回复开关（现读，可热切）：NPC_FAST_ACK，默认关。"""
+    return env_flag(_ENV_FAST_ACK, False)
 
 
 def _sse(payload: Dict[str, Any]) -> str:
@@ -124,10 +139,9 @@ class _TurnTrace:
     llm_fallback: bool = False          # 是否走了规则回复
     summarized: bool = False            # 本回合是否触发了摘要（启动了后台摘要）
     ended_early: bool = False           # 静默收尾触发（只有静默调用且台词已出 → 提前收尾）
+    fast_ack: bool = False              # 本回合是否先跑了快回复段（NPC_FAST_ACK）
     tokens: Dict[str, int] = field(default_factory=lambda: {
-        "system": 0, "history": 0, "state": 0, "memory": 0, "user": 0, "tools": 0})
-    mem_hits: int = 0                   # 记忆预取进块条数（含 pinned）
-    mem_filtered: int = 0               # 记忆预取没进块条数（action 类 + 预算外的）
+        "system": 0, "history": 0, "state": 0, "user": 0, "tools": 0})
     first_delta_at: Optional[float] = None
 
     def note_first_delta(self) -> None:
@@ -148,13 +162,13 @@ class _TurnTrace:
             "llm_fallback": self.llm_fallback,
             "summarized": self.summarized,
             "ended_early": self.ended_early,
+            "fast_ack": self.fast_ack,
             "no_dialogue": not run.dialogue_emitted,
             "tools": self.tools,
             "tokens": {**self.tokens, "total": sum(self.tokens.values())},
             # 压缩触发对照：本回合提示 token（本地估算）vs 阈值（窗口 × 比例）
             "summary_trigger": {"prompt_tokens": sum(self.tokens.values()),
                                 "limit": chatlog.summary_limit(store_dir=store_dir)},
-            "memory_prefetch": {"hits": self.mem_hits, "filtered": self.mem_filtered},
             "first_token_ms": (None if self.first_delta_at is None
                                else round((self.first_delta_at - self.t_start) * 1000, 1)),
             "total_ms": round((time.perf_counter() - self.t_start) * 1000, 1),
@@ -359,58 +373,6 @@ def _schedule_summary(llm: Any, npc_id: str, store_dir: Optional[Path]) -> bool:
     return _SUMMARY_SCHEDULER.schedule(llm, npc_id, store_dir)
 
 
-# ── 记忆预取 ──────────────────────────────────────────────
-# 回合开始、第一次调用 LLM 之前，把记忆条目按优先级塞进【相关记忆】块，
-# 不再靠 LLM 多花一轮 recall。recall 工具保留不动，仍用于深挖。
-# · 排序：pinned 在前；其余按 importance 从高到低；同级 created_at 新的在前。
-# · 逐条累计 estimate_tokens 到 config.budget_memory() 为止，放不下就停
-#   （整条进或整条不进，不半截截断）。
-# · 不做检索、不打分、不用 entity_synonyms —— 与这句话相不相关不判断，
-#   相关性深挖交给 recall 工具（memory.retrieve 语义不动）。
-# · 排除 category == "action" 的条目（动作结果另有近况层负责）。
-# · 没有可放的条目 → 整块省略（「（没有想起相关的事）」不进上下文）。
-# · 预取只读卡，不改任何字段；失败只告警，回合照常（不带记忆块）。
-
-def _prefetch_memory_text(npc_id: str,
-                          store_dir: Optional[Path] = None,
-                          entries: Optional[List[Dict[str, Any]]] = None) -> Tuple[str, int, int]:
-    """按「置顶 → 重要度 → 新旧」塞进记忆预算 → (块正文, 进块条数, 被滤条数)。
-
-    只读卡、不改任何字段。排除 action 类。无可放条目/出错 → ("", 0, …)
-    （出错时被滤数无意义，记 0）。同步 IO（读记忆卡）——调用方包
-    `asyncio.to_thread`。本函数不抛。
-    `entries` = 调用方已读好的整张记忆卡（一回合只读一次，与近况层共用）；
-    不传则自己读（原签名保持兼容）。
-    被滤条数 = 读到的总数 − 进块数（含 action 类和预算外的），语义同
-    trace 里 memory_prefetch.filtered。
-    """
-    try:
-        card = memory.load_card(npc_id, store_dir=store_dir) if entries is None else entries
-        picked = [e for e in card if e.get("category") != "action"]
-        picked.sort(key=lambda e: (not bool(e.get("pinned")),
-                                   -int(e.get("importance", memory.DEFAULT_IMPORTANCE)),
-                                   -float(e.get("created_at", 0.0))))
-        budget = config.budget_memory()
-        used = 0
-        kept: List[Dict[str, Any]] = []
-        for e in picked:
-            line = memory.format_for_context([e])
-            need = estimate_tokens(("\n" if kept else "") + line)
-            if used + need > budget:
-                break                      # 放不下就停：整条进或整条不进
-            kept.append(e)
-            used += need
-        hits = len(kept)
-        filtered = len(card) - hits
-    except Exception as exc:
-        log.warning("memory_prefetch_failed", npc_id=npc_id,
-                    error=short_err(exc, store_dir=store_dir))
-        return "", 0, 0
-    if not kept:
-        return "", hits, filtered
-    return memory.format_for_context(kept), hits, filtered
-
-
 # ── 近况层：最近动作结果 + 进行中 / 待确认 ──────────────────
 # 【最近发生】块的三部分：
 #   1. 最近动作结果：category == "action" 的记忆条目（add_action_result 写的卡），
@@ -478,7 +440,7 @@ def _recent_result_lines(npc_id: str, store_dir: Optional[Path] = None,
 
     行文本 = 卡片正文原样（「完成: …」/「没做成: …」由 add_action_result 写卡时定）。
     同步 IO（读记忆卡）—— 调用方包 `asyncio.to_thread`。读卡失败只告警 → 空列表。
-    `entries` = 调用方已读好的整张记忆卡（与预取共用，一回合只读一次）；
+    `entries` = 调用方已读好的整张记忆卡（一回合只读一次）；
     不传则自己读（原签名保持兼容）。
     """
     limit = recent_results_limit()
@@ -514,7 +476,7 @@ def _recent_layer(npc_id: str, pending_infos: List[Dict[str, Any]],
 
     同步 IO（读记忆卡）—— 调用方包 `asyncio.to_thread`。本函数不抛：
     近况只是参考资料，取不到就少一块，绝不连累回合。
-    `entries` = 调用方已读好的整张记忆卡（与预取共用，一回合只读一次）。
+    `entries` = 调用方已读好的整张记忆卡（一回合只读一次）。
     """
     moment = time.time() if now is None else now
     try:
@@ -560,7 +522,7 @@ async def _assemble_prompt(llm: Optional[LLMClient], npc_id: str, persona: Dict[
                            pending_actions: Optional[pending.PendingActions],
                            store_dir: Optional[Path],
                            trace: _TurnTrace) -> Tuple[List[Dict[str, Any]], List[dict], bool, List[Tuple[str, float]]]:
-    """上下文装配（记忆预取 / 事件层 / 近况层 / 历史 / 分层拼装）
+    """上下文装配（事件层 / 近况层 / 历史 / 分层拼装）
     → (messages, tool_defs, 回传思考?, 实际进块的新事件 (id, last_ts))。
 
     stream_turn 三段式的第一段。同步 IO 全部 `asyncio.to_thread`（本函数跑在事件循环上）；
@@ -573,17 +535,14 @@ async def _assemble_prompt(llm: Optional[LLMClient], npc_id: str, persona: Dict[
     # DeepSeek 带 tools 时硬要求把 assistant 的 reasoning_content 原样回传
     # （缺了直接 400）；别的家没有这个字段，别塞给它们
     replay_reasoning = bool(getattr(llm, "replays_reasoning_content", False))
-    # 记忆卡一回合只读一次：预取与近况层共用同一份，读卡挪线程池；
-    # 读失败只告警（与预取失败同一条日志），两层都退化为空、回合照常
+    # 记忆卡一回合只读一次（近况层要用），读卡挪线程池；
+    # 读失败只告警，近况层退化为空、回合照常
     try:
         card = await asyncio.to_thread(memory.load_card, npc_id, store_dir=store_dir)
     except Exception as exc:
-        log.warning("memory_prefetch_failed", npc_id=npc_id,
+        log.warning("memory_read_failed", npc_id=npc_id,
                     error=short_err(exc, store_dir=store_dir))
         card = []
-    # 记忆预取（策略见 _prefetch_memory_text）
-    memory_text, trace.mem_hits, trace.mem_filtered = await asyncio.to_thread(
-        _prefetch_memory_text, npc_id, store_dir, card)
     # 近况层只读 pending.alive()（过期清理已在 /api/talk 开始时做完）
     pending_infos = pending_actions.alive(npc_id) if pending_actions else []
     recent_results, recent_running, recent_unknown = await asyncio.to_thread(
@@ -619,8 +578,6 @@ async def _assemble_prompt(llm: Optional[LLMClient], npc_id: str, persona: Dict[
     # trace 的 tokens 分层直接取它的 section_tokens
     assembled = context.assemble(persona, observation, history, message,
                                  state_budget=config.budget_state(),
-                                 memory_text=memory_text,
-                                 memory_budget=config.budget_memory(),
                                  recent_results=recent_results,
                                  recent_running=recent_running,
                                  recent_unknown=recent_unknown,
@@ -701,6 +658,35 @@ async def _run_memory_call(c: Dict[str, Any], *, npc_id: str, persona: Dict[str,
     return str(result.data if result.ok else (result.error or ""))
 
 
+async def _fast_ack_round(llm: LLMClient, npc_id: str, messages: List[Dict[str, Any]],
+                          store_dir: Optional[Path], run: _TurnRun,
+                          trace: _TurnTrace) -> AsyncGenerator[str, None]:
+    """快回复段：关思考、不带任何工具，台词逐帧流出；说出口的话并入 messages 供后续轮参考。
+
+    立场（好 / 不好）在这一段定下，之后的工具循环带着这句话继续 —— 上下文里已有的发言
+    就是约束，不再额外加"别反悔"之类的提示。没吐出任何文字 → 不改 messages，原行为照旧。
+    """
+    trace.rounds += 1
+    trace.fast_ack = True
+    parts: List[str] = []
+    try:
+        async for chunk in llm.stream(messages, tools=None,
+                                      reasoning_effort=fast_thinking_effort(store_dir)):
+            if chunk.has_content:
+                parts.append(chunk.content)
+                run.full_parts.append(chunk.content)
+                run.dialogue_emitted = True
+                trace.note_first_delta()
+                yield _sse({"type": "delta", "text": chunk.content})
+    except Exception as exc:        # 快回复挂了不致命：后面的主循环照常跑
+        log.warning("fast_ack_failed", npc_id=npc_id,
+                    error=short_err(exc, store_dir=store_dir, limit=160))
+    spoken = "".join(parts)
+    if spoken.strip():
+        messages.append({"role": "assistant", "content": spoken})
+        messages.append({"role": "user", "content": _FAST_ACK_CONTINUE})
+
+
 async def _stream_llm_rounds(llm: LLMClient, npc_id: str, persona: Dict[str, Any],
                              messages: List[Dict[str, Any]], tool_defs: List[dict],
                              capabilities: Optional[List[dict]],
@@ -733,6 +719,13 @@ async def _stream_llm_rounds(llm: LLMClient, npc_id: str, persona: Dict[str, Any
     # 未提供时模型硬报也只记账忽略，绝不绕过开关查库
     log_tool_in_defs = any(str((d.get("function") or {}).get("name", "")) == tools.TOOL_CHECK_LOG
                            for d in tool_defs)
+    # 快回复段：先让玩家立刻听到回应，再进工具循环慢慢想动作。
+    # 不占 MAX_TOOL_ROUNDS 预算；失败只告警并退回原行为（不把对话拖进降级）。
+    if fast_ack_enabled() and execute_url and any(
+            tools.is_action_tool(str((d.get("function") or {}).get("name", "")), capabilities)
+            for d in tool_defs):
+        async for frame in _fast_ack_round(llm, npc_id, messages, store_dir, run, trace):
+            yield frame
     for round_no in range(MAX_TOOL_ROUNDS + 1):
         closing = round_no == MAX_TOOL_ROUNDS
         if closing:

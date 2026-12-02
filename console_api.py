@@ -40,7 +40,7 @@ import memory
 
 # 聊天记录一次最多返回多少条
 _CHAT_PAGE_MAX = 1000
-_EDITABLE_FIELDS = ("content", "importance", "category", "pinned")
+_EDITABLE_FIELDS = ("content", "importance", "category")
 
 # ── 头像 ────────────────────────────────────────────────
 _AVATAR_EXT = {"png": ".png", "jpeg": ".jpg", "jpg": ".jpg", "webp": ".webp", "gif": ".gif"}
@@ -420,12 +420,11 @@ def _routes_memory(router: APIRouter, ctx: _ConsoleCtx) -> None:
             raise HTTPException(status_code=400, detail="字段 content 必填且必须是非空字符串")
         importance = body.get("importance", memory.DEFAULT_IMPORTANCE)
         category = body.get("category") or memory.DEFAULT_CATEGORY
-        pinned = bool(body.get("pinned"))
         async with ctx.lock_for(npc_id):
             try:
                 entry = await asyncio.to_thread(
                     memory.add_entry, npc_id, content,
-                    importance=importance, category=category, pinned=pinned,
+                    importance=importance, category=category,
                     store_dir=ctx.store_dir)
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc

@@ -127,25 +127,18 @@ def summary_keep_recent() -> int:
 # 预算读取放这里（而不是 context.py）的理由：它们是环境变量读取项，与
 # context「纯函数、不读环境变量」的自我声明冲突；chatlog.build_history 的
 # 硬上限兜底也要用它 —— 放 core 后 chatlog 不必反向依赖装配层。
-# 默认值：state 800、memory 2000（记忆块在最后一条 user 里、不进前缀缓存）；
+# 默认值：state 800（观测 + 近况共用）；
 # history 不设固定默认 —— 硬上限 = 上下文窗口 × 0.7（HISTORY_BUDGET_RATIO）。
 DEFAULT_BUDGET_STATE = 800
-DEFAULT_BUDGET_MEMORY = 2000
 HISTORY_BUDGET_RATIO = 0.7
 
 _ENV_BUDGET_STATE = "NPC_BUDGET_STATE"
-_ENV_BUDGET_MEMORY = "NPC_BUDGET_MEMORY"
 _ENV_BUDGET_HISTORY = "NPC_BUDGET_HISTORY"
 
 
 def budget_state() -> int:
     """观测块预算（token），现读环境变量；负数钳到 0。"""
     return max(0, int(env_num(_ENV_BUDGET_STATE, DEFAULT_BUDGET_STATE, cast=int)))
-
-
-def budget_memory() -> int:
-    """记忆块预算（token），现读环境变量（记忆预取用）；负数钳到 0。"""
-    return max(0, int(env_num(_ENV_BUDGET_MEMORY, DEFAULT_BUDGET_MEMORY, cast=int)))
 
 
 def budget_history(store_dir: Optional[Path] = None) -> int:

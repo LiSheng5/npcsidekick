@@ -166,7 +166,7 @@ def test_put_persona_bad_body_400(tmp_store, persona_dir, make_app_client):
 
 def test_memory_list_decorates_age_only(tmp_store, write_persona, make_app_client):
     write_persona("cang")
-    memory.add_entry("cang", "钉住的话", importance=1, pinned=True, store_dir=tmp_store)
+    memory.add_entry("cang", "一条记下的话", importance=1, store_dir=tmp_store)
     client = make_app_client()
 
     data = client.get("/api/npcs/cang/memory").json()
@@ -184,16 +184,20 @@ def test_memory_add_update_delete(tmp_store, write_persona, make_app_client):
 
     added = client.post("/api/npcs/cang/memory",
                         json={"content": "玩家爱吃面", "importance": 7,
-                              "category": "preference", "pinned": True})
+                              "category": "preference"})
     assert added.status_code == 200
     entry = added.json()["entry"]
-    assert entry["importance"] == 7 and entry["pinned"] is True
+    assert entry["importance"] == 7 and entry["category"] == "preference"
 
     updated = client.put(f"/api/npcs/cang/memory/{entry['id']}",
-                         json={"content": "玩家最爱吃面", "importance": 9, "pinned": False})
+                         json={"content": "玩家最爱吃面", "importance": 9})
     assert updated.status_code == 200
     assert updated.json()["entry"]["content"] == "玩家最爱吃面"
-    assert "pinned" not in memory.load_card("cang", store_dir=tmp_store)[0]  # pinned=False 会删键
+    assert updated.json()["entry"]["importance"] == 9
+
+    # pinned 已废弃：只给这个字段 → 无可用字段 → 400
+    assert client.put(f"/api/npcs/cang/memory/{entry['id']}",
+                      json={"pinned": True}).status_code == 400
 
     assert client.delete(f"/api/npcs/cang/memory/{entry['id']}").status_code == 200
     assert memory.load_card("cang", store_dir=tmp_store) == []

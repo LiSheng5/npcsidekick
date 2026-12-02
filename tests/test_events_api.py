@@ -227,7 +227,8 @@ def test_events_push_order_between_state_and_memory(tmp_store, write_persona,
 
     user = last_user_content(provider)
     assert (user.index("【当前情况】") < user.index("【玩家对你做了什么】")
-            < user.index("【相关记忆】") < user.index("玩家说："))
+            < user.index("玩家说："))
+    assert "【相关记忆】" not in user      # 记忆不再自动注入，靠 recall
 
 
 def test_events_not_marked_on_llm_fallback_then_repushed(tmp_store, write_persona,

@@ -6,7 +6,7 @@
 ## 它做什么
 
 - **对话**：按角色卡（persona）生成台词，SSE 流式输出，逐字到端不卡首字
-- **记忆**：记忆卡 + 相关度检索，回合开始按置顶和重要度预取，NPC 记得玩家说过的事
+- **记忆**：记忆卡 + 相关度检索，NPC 需要往事时自己 `recall`，记得玩家说过的事
 - **动作**：动作 = LLM 直接调用的工具。mod 报到声明能力清单（白名单），LLM 只能调用声明过的动作，由服务同步转发给 mod 执行，结果当场写进记忆
 - **语音**：可选 TTS 输出通道（装 `edge-tts` 才有声，缺依赖自动降级不出帧）
 - **控制台**：零构建本地 Web 控制台，管理角色卡、记忆卡、聊天记录与关系网
@@ -102,7 +102,7 @@ uvicorn server:app --host 127.0.0.1 --port 8000
 | `NPC_SUMMARY_KEEP_RECENT` | 压缩后仍逐字保留的最近轮数 | 3 |
 | `NPC_MEM_RECALL_MIN_REL` | recall 相关度门槛（低于门槛的条目不返回） | 0.2 |
 | `NPC_RECENT_RESULTS` / `NPC_RECENT_MINUTES` | 近况层「最近动作结果」条数 / 时间窗（分钟） | 5 / 30 |
-| `NPC_BUDGET_STATE` / `NPC_BUDGET_MEMORY` / `NPC_BUDGET_HISTORY` | 上下文各层 token 预算；`NPC_BUDGET_HISTORY` = 历史硬上限，未设时为窗口 × 0.7（只防摘要失败时撑爆上下文） | 800 / 2000 / 窗口 × 0.7 |
+| `NPC_BUDGET_STATE` / `NPC_BUDGET_HISTORY` | 上下文各层 token 预算；`NPC_BUDGET_HISTORY` = 历史硬上限，未设时为窗口 × 0.7（只防摘要失败时撑爆上下文） | 800 / 窗口 × 0.7 |
 | `NPC_PLAYER_LOG` | 玩家行为库总开关：关 = 不注入事件块/目录行、不给 `check_player_log` 工具，`/api/events` 照收 | 开 |
 | `NPC_BUDGET_EVENTS` | 【玩家对你做了什么】块 token 预算（独立预算，不占 state） | 600 |
 | `NPC_EVENT_PUSH_MAX` / `NPC_EVENT_RECENT_MAX` | 事件推送「新事」/「近事」条数上限 | 8 / 5 |
@@ -112,6 +112,7 @@ uvicorn server:app --host 127.0.0.1 --port 8000
 | `NPC_EVENTS_MAX` / `NPC_EVENTS_KEEP_DAYS` | 事件每表条数上限（severity≥8 豁免）/ 保留天数 | 5000 / 30 |
 | `NPC_SILENT_REMEMBER` | remember 静默收尾：一轮里只有 `remember` 且台词已出 → 当场收尾（trace 记 `ended_early`）；只有 remember、一句台词没有 → 之后各轮只给动作工具（防连环调用，又不丢动作）。关 = 旧节奏 | 关 |
 | `NPC_VALIDATE_ACTION_ARGS` | 动作参数执行前校验（D9 口径，见契约节）：不合法不下发给 mod、回灌重发；老 mod 想保持"拿到什么发什么"就关掉 | 关 |
+| `NPC_FAST_ACK` | 快回复：回合里先跑一段「思考显式关、不带动作工具」的快回复，台词立刻流给 mod，之后才进入原工具循环（按设定的思考档位）决定动作。仅在 mod 在线且声明了动作时生效；快回复失败自动退回原行为；不占工具轮预算。trace 多一个 `fast_ack` 字段 | 关 |
 | `NPC_TRACE_FILE` | 回合 trace 落盘（JSONL，只记长度不记原文） | 不落盘 |
 
 布尔词表：`1` / `true` / `yes` / `on` 为开（大小写、首尾空白不敏感），其余一律关。数值项未设置/空 → 默认值；**非法 → 回落默认值并告警一次**（同一取值只告警一次；`NPC_SUMMARY_RATIO` 超出 [0,1] 钳到边界，同样告警）。除 `api_key.txt` 权限检测外，全部**每次现读环境变量**，改完不用重启（可热切）。
@@ -257,19 +258,18 @@ uvicorn server:app --host 127.0.0.1 --port 8000
 3. **最后一条 user 消息**：资料块 + `玩家说：{原话}`，资料块顺序为
    - 【当前情况】：游戏观测（受 `NPC_BUDGET_STATE` 约束）
    - 【玩家对你做了什么】：玩家对该 NPC 的互动事件（独享 `NPC_BUDGET_EVENTS`，见「玩家行为库」）
-   - 【相关记忆】：回合开始的确定性预取（独享 `NPC_BUDGET_MEMORY`）
    - 【最近发生】：最近动作结果 / 进行中 / 待确认（与观测**共享** `NPC_BUDGET_STATE`，拿观测剩下的）
    - 【玩家行为记录】：玩家一般行为的目录行（一行，不设独立预算，token 计入 `events` 键）
 
 没有内容的块整块省略；超预算按文本截断并留 `…（已截断）` 标记，同时给每层记一条 `context_section_truncated` 日志，绝不静默丢弃。【最近发生】的砍序是「最近结果 → 进行中 → 待确认」（组内从较旧的砍起），待确认最后才砍——没收到回应的最容易被重复下令。【玩家对你做了什么】的砍序是「近事（旧先砍）→ 低 severity 新事 → 高 severity 新事」，折叠行（超出条数上限的较轻事件）被砍掉时其包含的事件全部保持未读。
 
-整个提示（系统 + 状态 + 记忆 + 历史 + 玩家这句）用到 `NPC_CONTEXT_WINDOW` 的 40%（`NPC_SUMMARY_RATIO`）时，回合结束后台把旧轮次压成滚动摘要（不挡首字），只留最近 3 轮逐字；摘要只保脉络，重要事实走记忆卡。
+整个提示（系统 + 状态 + 历史 + 玩家这句）用到 `NPC_CONTEXT_WINDOW` 的 40%（`NPC_SUMMARY_RATIO`）时，回合结束后台把旧轮次压成滚动摘要（不挡首字），只留最近 3 轮逐字；摘要只保脉络，重要事实走记忆卡。
 
 ## 记忆
 
 - **一个文件**：`store/{id}_memory.json` —— 一 NPC 一张卡，JSON 条目列表，可直接手改、存盘即生效。
-- **字段**：条目 `{id, content, importance, category, created_at, pinned?}` —— `content` 记的事；`importance` 0-9；`category` 分类（如 preference / event / promise）；`pinned` 置顶（预取恒在最前）。**`category=action` 是特例**：动作结果卡（`完成: …` / `没做成: …`），不进【相关记忆】，由【最近发生】近况层负责。
-- **读写入口**：写有四条 —— `remember` 工具（`replaces` 填【相关记忆】里的 6 位短编号即原地更新）、动作结果写卡、控制台增删改、手改 JSON；读有两条 —— 回合开始按「置顶 → 重要度 → 新旧」确定性预取进【相关记忆】（受 `NPC_BUDGET_MEMORY` 约束，一回合只读一次卡），深挖走 `recall` 工具（相关度门槛 `NPC_MEM_RECALL_MIN_REL`）。
+- **字段**：条目 `{id, content, importance, category, created_at}` —— `content` 记的事；`importance` 0-9；`category` 分类（如 preference / event / promise）。**`category=action` 是特例**：动作结果卡（`完成: …` / `没做成: …`），不进 `recall` 结果，由【最近发生】近况层负责。
+- **读写入口**：写有四条 —— `remember` 工具（`replaces` 填 `recall` 返回的 6 位短编号即原地更新）、动作结果写卡、控制台增删改、手改 JSON；读有一条 —— `recall` 工具（相关度 ≥ `NPC_MEM_RECALL_MIN_REL`，按相关度为主、重要度为辅排序，默认返回 5 条）。**记忆不自动注入上下文**：NPC 要提往事时自己查，查不到就说不知道。
 
 ## 玩家行为库（Sims 4）
 
@@ -317,9 +317,8 @@ MOD 侧配置（`NPCSidekickSims4.json`，默认关闭事件上报，完成游�
 | `ended_early` | 是否提前收尾（T4：一轮里只有 `remember` 且台词已出 → 当场收尾） |
 | `no_dialogue` | 是否一句台词都没产出 |
 | `tools` | 每次工具调用 `{name, kind, ok, status, ms}`；`kind` 取 `action` / `memory` / `log`（check_player_log） |
-| `tokens` | `{system, history, state, memory, user, tools, total}` + 实际注入事件块时的 `events`（本地估算口径；`tools` = 工具定义，D3 起计入压缩触发估算） |
+| `tokens` | `{system, history, state, user, tools, total}` + 实际注入事件块时的 `events`（本地估算口径；`tools` = 工具定义，D3 起计入压缩触发估算） |
 | `summary_trigger` | `{prompt_tokens, limit}`：本回合提示 token 估算 vs 压缩阈值（窗口 × 比例），方便对照真实对话判断阈值是否合适 |
-| `memory_prefetch` | `{hits, filtered}`：进块条数 / 被滤条数 |
 | `first_token_ms` / `total_ms` | 首帧耗时 / 整回合耗时 |
 | `message_len` / `reply_len` | 玩家输入与台词长度（**不记原文**） |
 
@@ -335,7 +334,7 @@ MOD 侧配置（`NPCSidekickSims4.json`，默认关闭事件上报，完成游�
 pytest
 ```
 
-覆盖回合循环、上下文分层与预算、记忆检索与 replaces 更新、记忆预取、滚动摘要、近况层、动作去重、pending / call_id 对账、玩家行为库（存储/合并/清理/推送/可见性/API/check_player_log 工具，含 FakeProvider 端到端）、回合 trace、控制台 API 等。
+覆盖回合循环、上下文分层与预算、记忆检索与 replaces 更新、滚动摘要、近况层、动作去重、pending / call_id 对账、玩家行为库（存储/合并/清理/推送/可见性/API/check_player_log 工具，含 FakeProvider 端到端）、回合 trace、控制台 API 等。
 
 MOD 侧离线测试（不依赖游戏运行时）：`python test_player_events_offline.py`（`D:\模拟人生4——MOD`）——覆盖事件开关、白名单映射、来源过滤、一次 SI 只报一次、纯 JSON 数据、events → talk 串行，以及阶段4 的 by_player 事件与保守目击者。
 

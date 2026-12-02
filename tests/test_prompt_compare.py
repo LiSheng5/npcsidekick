@@ -34,7 +34,7 @@ def test_legacy_prompt_keeps_persona_and_old_rules():
     assert "先查记忆（recall）" in current               # 旧规矩的措辞
     assert "台词要短" not in current                     # 新加的规矩不在旧版里
     assert "【相关记忆】" not in current
-    assert "台词要短" in now and "【相关记忆】" in now
+    assert "台词要短" in now and "【相关记忆】" not in now
     assert len(now) > len(current)                      # 规矩确实变长了
 
 

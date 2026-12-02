@@ -283,7 +283,7 @@ def test_build_system_prompt_includes_persona_fields():
     assert "部落的老猎手" in prompt and "寡言直接" in prompt and "短句" in prompt
     assert "别追跑得快的。" in prompt
     assert "你绝不会烧湿柴" in prompt
-    assert "recall" in prompt                     # 接地：涉及往事先看【相关记忆】，不够再 recall
+    assert "recall" in prompt                     # 接地：涉及往事直接 recall 查记忆
     assert "不知道" in prompt                     # 接地：查不到就说不知道，绝不编造
 
 def test_build_system_prompt_drops_observation_param():
@@ -303,7 +303,7 @@ def test_system_prompt_rules_for_short_replies_and_pending():
     prompt = build_system_prompt({"identity": "老猎手"})
 
     assert "先用一句台词回应，再调用工具" in prompt
-    assert "先看【相关记忆】" in prompt and "没有而且确实需要时再 recall" in prompt
+    assert "涉及往事或答应过的事" in prompt and "recall 查记忆" in prompt
     assert "台词要短" in prompt and "一到三句" in prompt
     assert "别重复下达" in prompt and "别说成已经做成了" in prompt
 

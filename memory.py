@@ -5,8 +5,8 @@
 delete_entry）、人工手改 JSON 文件。本模块不开别的写通道。
 
 存储格式：store/{id}_memory.json —— JSON 条目列表，可直接手改。
-条目: {id, content, importance, category, created_at, pinned?}
-  · id 用 uuid；pinned 只影响预取优先级（回合开始优先塞进记忆预算）
+条目: {id, content, importance, category, created_at}
+  · id 用 uuid
   · 兼容读旧版记忆卡（content / importance / created_at 字段相同）
 """
 from __future__ import annotations
@@ -185,9 +185,7 @@ def _normalize_entry(raw: Any, index: int) -> Dict[str, Any]:
     if isinstance(created, bool) or not isinstance(created, (int, float)):
         created = time.time()
     entry["created_at"] = float(created)
-    # pinned 只在为真时保留（可选键：为假就不落这个键）
-    if not raw.get("pinned"):
-        entry.pop("pinned", None)
+    entry.pop("pinned", None)          # 旧卡里的置顶标记已废弃，读时丢掉
     return entry
 
 
@@ -218,7 +216,7 @@ def save_card(npc_id: str, entries: List[Dict[str, Any]],
 # ── 写入口（四条通道中的两条：remember 工具 / 动作结果回报）─
 
 def add_entry(npc_id: str, content: str, importance: int = DEFAULT_IMPORTANCE,
-              category: str = DEFAULT_CATEGORY, pinned: bool = False,
+              category: str = DEFAULT_CATEGORY,
               store_dir: Optional[Path] = None) -> Dict[str, Any]:
     """记一条记忆（remember 工具 / 人工调用）。importance 0-9。"""
     if not isinstance(content, str) or not content.strip():
@@ -229,7 +227,6 @@ def add_entry(npc_id: str, content: str, importance: int = DEFAULT_IMPORTANCE,
         "importance": importance,
         "category": category,
         "created_at": time.time(),
-        "pinned": bool(pinned),
     }, 0)
     entries = load_card(npc_id, store_dir=store_dir)
     entries.append(entry)
@@ -276,7 +273,7 @@ def remember_entry(npc_id: str, content: str,
     """remember 工具写卡：replaces 命中旧条目就原地更新，否则新增。返回 (条目, 是否更新)。
 
     - replaces 能解析到条目（resolve_id 唯一命中）→ 原地更新 content；
-      importance / category 仅在调用方显式传了才改；保留原 id / created_at / pinned；
+      importance / category 仅在调用方显式传了才改；保留原 id / created_at；
       返回 (entry, True)。
     - replaces 为空 → 等同 add_entry（importance / category 未显式传时用默认值）；
       返回 (entry, False)。
@@ -359,11 +356,9 @@ def find_entry(npc_id: str, entry_id: str,
 
 def update_entry(npc_id: str, entry_id: str,
                  store_dir: Optional[Path] = None, **fields) -> Optional[Dict[str, Any]]:
-    """按 id 改一条（content / importance / category / pinned）。找不到 → None。
-
-    pinned=False 会把键删掉（与 add_entry 同款：只有为真才落这个键）。
+    """按 id 改一条（content / importance / category）。找不到 → None。
     """
-    editable = ("content", "importance", "category", "pinned")
+    editable = ("content", "importance", "category")
     entries = load_card(npc_id, store_dir=store_dir)
     for i, e in enumerate(entries):
         if e["id"] != entry_id:

@@ -18,7 +18,7 @@ def read_traces(path) -> list[dict]:
 
 # turn_trace 必须携带的关键字段（超集口径：允许以后加新观测字段，不许挪走这些）
 TRACE_KEYS = {"npc_id", "rounds", "llm_fallback", "summarized", "ended_early",
-              "no_dialogue", "tools", "tokens", "summary_trigger", "memory_prefetch",
+              "no_dialogue", "tools", "tokens", "summary_trigger",
               "first_token_ms", "total_ms", "message_len", "reply_len"}
 
 
@@ -66,9 +66,9 @@ def test_turn_trace_two_tool_calls_records_rounds_and_tools(tmp_store, write_per
     assert trace["first_token_ms"] is not None and trace["first_token_ms"] >= 0
     assert trace["total_ms"] >= trace["first_token_ms"]
     tokens = trace["tokens"]
-    assert set(tokens) == {"system", "history", "state", "memory", "user", "tools", "total"}
+    assert set(tokens) == {"system", "history", "state", "user", "tools", "total"}
     assert tokens["total"] == (tokens["system"] + tokens["history"] + tokens["state"]
-                               + tokens["memory"] + tokens["user"] + tokens["tools"])
+                               + tokens["user"] + tokens["tools"])
     assert tokens["system"] > 0 and tokens["user"] > 0
     assert tokens["tools"] > 0                       # 工具定义计入估算
     # 默认只记长度，不记玩家原文与台词原文（隐私 + 日志体积）
@@ -341,5 +341,5 @@ def test_turn_trace_no_events_key_without_events(tmp_store, write_persona,
 
     tokens = read_traces(trace_file)[0]["tokens"]
     assert "events" not in tokens
-    assert set(tokens) == {"system", "history", "state", "memory", "user",
+    assert set(tokens) == {"system", "history", "state", "user",
                            "tools", "total"}

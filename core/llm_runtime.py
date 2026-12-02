@@ -48,6 +48,17 @@ def thinking_effort(store_dir: Optional[Path] = None) -> Optional[str]:
     return reasoning_effort(store_dir=store_dir)
 
 
+def fast_thinking_effort(store_dir: Optional[Path] = None) -> Optional[str]:
+    """快回复段的档位：显式关思考；勾了"该模型不认思考参数"则一个参数都不发（None）。
+
+    与 `thinking_effort` 的区别：后者未设置时是 None（用服务端默认，可能开着思考），
+    快回复段必须**确定关**，否则首字还是要等思考。
+    """
+    if llm_settings(store_dir=store_dir).get("thinking_unsupported"):
+        return None
+    return "off"
+
+
 # ── LLM 设置（页面可改，落 store/llm_config.json；key 不在这里）──
 
 _LLM_FIELDS = ("model", "base_url", "api_key", "reasoning_effort", "thinking_unsupported",

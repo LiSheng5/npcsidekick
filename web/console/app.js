@@ -840,8 +840,6 @@ async function loadMemory(box, npcId) {
           h('input', { class: 'input x-narrow', id: 'mem-imp', type: 'number', min: '0', max: '9', value: '5' })),
         h('label', { class: 'fld' }, h('span', { text: '分类' }),
           h('input', { class: 'input narrow', id: 'mem-cat', placeholder: 'general' })),
-        h('label', { class: 'fld' }, h('span', { text: '钉住' }),
-          h('input', { id: 'mem-pin', type: 'checkbox' })),
         h('button', {
           class: 'btn primary', text: '添加',
           onclick: async () => {
@@ -852,7 +850,6 @@ async function loadMemory(box, npcId) {
                   content: $('#mem-content', box).value,
                   importance: Number($('#mem-imp', box).value || 5),
                   category: $('#mem-cat', box).value || undefined,
-                  pinned: $('#mem-pin', box).checked,
                 },
               })
               loadMemory(box, npcId)
@@ -873,7 +870,6 @@ function memoryRow(box, npcId, entry) {
   const meta = h('div', { class: 'mem-meta' },
     h('span', { class: impClass(entry.importance), text: `imp ${entry.importance}` }),
     h('span', { class: 'chip', text: entry.category }),
-    entry.pinned ? h('span', { class: 'chip on', text: '置顶' }) : null,
     h('span', { text: `${entry.age_hours}h 前` }),
     h('span', { text: fmtClock(entry.created_at) }))
 
@@ -904,14 +900,12 @@ function editRow(box, npcId, entry) {
   const content = h('textarea', { class: 'input', rows: '3', value: entry.content })
   const imp = h('input', { class: 'input x-narrow', type: 'number', min: '0', max: '9', value: String(entry.importance) })
   const cat = h('input', { class: 'input narrow', value: entry.category })
-  const pin = h('input', { type: 'checkbox', checked: entry.pinned })
   return h('div', { class: 'card mem-row editing' },
     h('div', { class: 'mem-main' },
       content,
       h('div', { class: 'fld-row' },
         h('label', { class: 'fld' }, h('span', { text: '重要性' }), imp),
-        h('label', { class: 'fld' }, h('span', { text: '分类' }), cat),
-        h('label', { class: 'fld' }, h('span', { text: '钉住' }), pin))),
+        h('label', { class: 'fld' }, h('span', { text: '分类' }), cat))),
     h('div', { class: 'mem-actions' },
       h('button', {
         class: 'btn tiny primary', text: '保存',
@@ -921,7 +915,7 @@ function editRow(box, npcId, entry) {
               method: 'PUT',
               body: {
                 content: content.value, importance: Number(imp.value),
-                category: cat.value, pinned: pin.checked,
+                category: cat.value,
               },
             })
             loadMemory(box, npcId)

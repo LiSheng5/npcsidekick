@@ -21,7 +21,7 @@ HOUR = 3600.0
 
 
 def _add(store, npc="cang", content="记一条", importance=5, category="general",
-         pinned=False, created_at=None):
+         created_at=None):
     """直接落一条带指定 created_at 的条目（绕过 add_entry 的时间戳）。"""
     entries = memory.load_card(npc, store_dir=store)
     entries.append({
@@ -30,7 +30,6 @@ def _add(store, npc="cang", content="记一条", importance=5, category="general
         "importance": importance,
         "category": category,
         "created_at": NOW if created_at is None else created_at,
-        **({"pinned": True} if pinned else {}),
     })
     memory.save_card(npc, entries, store_dir=store)
     return entries[-1]
@@ -181,7 +180,7 @@ def test_resolve_id_skips_action_entries(tmp_store):
 
 def test_remember_entry_replaces_updates_in_place(tmp_store):
     old = _add(tmp_store, content="玩家爱吃面", importance=7,
-               category="preference", pinned=True)
+               category="preference")
 
     entry, replaced = memory.remember_entry("cang", "玩家喜欢面条",
                                             replaces=old["id"][:6],
@@ -190,7 +189,6 @@ def test_remember_entry_replaces_updates_in_place(tmp_store):
     assert replaced is True
     assert entry["id"] == old["id"]                    # 原 id 保留
     assert entry["created_at"] == pytest.approx(old["created_at"])  # 创建时间保留
-    assert entry["pinned"] is True                     # pinned 保留
     assert entry["content"] == "玩家喜欢面条"
     assert entry["importance"] == 7                    # 没传 importance → 保留原值
     assert entry["category"] == "preference"
@@ -256,12 +254,13 @@ def test_save_load_roundtrip_and_hand_edit(tmp_store):
 
     raw = json.loads(memory.card_path("cang", store_dir=tmp_store).read_text("utf-8"))
     raw[0]["importance"] = 9
-    raw[0]["pinned"] = True
+    raw[0]["pinned"] = True                     # 旧卡遗留字段：读时丢弃
     memory.card_path("cang", store_dir=tmp_store).write_text(
         json.dumps(raw, ensure_ascii=False), encoding="utf-8")
 
     after = memory.load_card("cang", store_dir=tmp_store)
-    assert after[0]["importance"] == 9 and after[0]["pinned"] is True
+    assert after[0]["importance"] == 9
+    assert "pinned" not in after[0]             # 置顶已废弃，读卡归一化时清掉
 
 
 def test_importance_is_clamped(tmp_store):
