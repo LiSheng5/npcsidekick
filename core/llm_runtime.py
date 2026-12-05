@@ -24,6 +24,7 @@ from core.client import LLMClient
 from core.config_flags import env_text
 from core.logging_config import log
 from core.paths import resolve_store
+from core.vendor import vendor_choices
 
 # 思考模式档位：未设置 → 不指定，用服务端默认；
 # off/disabled/none → 显式关闭；minimal/low/medium/high/xhigh/max → 开启
@@ -65,12 +66,9 @@ _LLM_FIELDS = ("model", "base_url", "api_key", "reasoning_effort", "thinking_uns
                "context_window")
 _EFFORT_VALUES = ("off", "disabled", "none", "minimal", "low", "medium", "high", "xhigh", "max")
 
-# 只有 api_key 是允许字段（页面可填，明文落盘，见 _PLAIN_KEY_WARNING）；
+# 只有 api_key 是允许字段（页面可填，明文落盘）；
 # 其余凭据类字段一律响亮拒绝，别被静默吞掉。
 _FORBIDDEN_KEYS = ("token", "authorization", "secret", "password")
-
-_PLAIN_KEY_WARNING = ("页面填的 key 以**明文**存在 store/llm_config.json —— "
-                      "别分享、别提交这个文件；想更安全就清空它，改用环境变量 NPC_API_KEY。")
 
 
 def mask_secret(value: str) -> str:
@@ -126,7 +124,6 @@ def api_key_status(store_dir: Optional[Path] = None) -> Dict[str, Any]:
         "source": "store/llm_config.json（页面填的）" if from_page else (api_key_source() or None),
         "from_page": bool(from_page),
         "perm_hint": key_perm_hint(store_dir=store_dir),     # key 文件权限太松时的提示（Windows 才有）
-        "plain_warning": _PLAIN_KEY_WARNING if from_page else None,
     }
 
 
@@ -155,6 +152,23 @@ def _world_readable_lines(icacls_output: str, path: str = "") -> List[str]:
     return hits
 
 
+def _console_text(raw: Any) -> str:
+    """控制台输出 → 文本：先 UTF-8，再系统 ANSI 代码页（中文 Windows = GBK），最后替换。
+
+    icacls 在中文机器上吐 GBK，而本项目按 UTF-8 模式跑 —— 之前用 `text=True`
+    会在子进程读取线程里抛 UnicodeDecodeError（只留一条 warning），权限提示
+    因此永远为空。收字节自己解，两种代码页都能读。
+    """
+    if isinstance(raw, str):
+        return raw
+    for encoding in ("utf-8", "mbcs"):
+        try:
+            return raw.decode(encoding)
+        except (UnicodeDecodeError, LookupError):
+            continue
+    return raw.decode("utf-8", "replace")
+
+
 def scan_key_file_perm(path: Optional[Path] = None) -> Optional[str]:
     """看看 api_key.txt 是不是对其他账户也可读 —— **只检测，绝不改文件**。
 
@@ -167,11 +181,10 @@ def scan_key_file_perm(path: Optional[Path] = None) -> Optional[str]:
     if not target.exists():
         return None
     try:
-        proc = subprocess.run(["icacls", str(target)],
-                              capture_output=True, text=True, timeout=3)
+        proc = subprocess.run(["icacls", str(target)], capture_output=True, timeout=3)
     except Exception:                                   # 命令缺失/超时/被拦 → 一律闭嘴
         return None
-    hits = _world_readable_lines(proc.stdout, str(target))
+    hits = _world_readable_lines(_console_text(proc.stdout), str(target))
     if not hits:
         return None
     user = env_text("USERNAME") or env_text("USER") or "当前用户"
@@ -306,15 +319,7 @@ def llm_config_status(store_dir: Optional[Path] = None) -> Dict[str, Any]:
     status["context_window"] = config.context_window(store_dir=store_dir)  # 三层合并后的生效值
     status["origin"] = _llm_origin(store_dir=store_dir)
     status["api_key"] = api_key_status(store_dir=store_dir)      # 只有掩码，没有原文
-
-    # 档案卡：当前模型在目录里的元数据（查不到就是 None）。
-    # 只用于**展示与建议**，绝不覆盖用户已经生效的 context_window ——
-    # 那个值直接决定压缩阈值，静默改会让「用到 40% 就压缩」按错的基数算。
-    from core import model_catalog
-
-    card = model_catalog.best_match(cfg["model"], store_dir=store_dir)
-    status["model_card"] = card.to_public() if card else None
-    status["context_window_suggested"] = card.context_window if card else None
+    status["vendors"] = vendor_choices()       # 控制台「厂商直连」下拉（端点只在 vendor.py 写一份）
     return status
 
 
@@ -417,6 +422,7 @@ def list_remote_models(base_url: str = "", api_key: str = "",
     import httpx
 
     from core.factory import detect_base_url
+    from core.vendor import is_anthropic_native
 
     cfg = llm_settings(store_dir=store_dir)
     key = (str(api_key or "").strip() or effective_api_key(store_dir=store_dir))
@@ -430,9 +436,17 @@ def list_remote_models(base_url: str = "", api_key: str = "",
         return {"ok": False, "models": [], "count": 0,
                 "error": "没配端点 —— 填网关地址、选个厂商，或手填 OpenAI 兼容端点"}
 
-    target = url.rstrip("/") + "/models"
+    base = url.rstrip("/")
+    if is_anthropic_native(str(cfg.get("model") or ""), url):
+        # Anthropic 的模型列表在 /v1/models，且认 x-api-key + anthropic-version，
+        # 发 Bearer 只会 401（与 OpenAI 兼容端点的 /models 不是同一套）
+        target = base + ("/models" if base.endswith("/v1") else "/v1/models")
+        headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
+    else:
+        target = base + "/models"
+        headers = {"Authorization": f"Bearer {key}"}
     try:
-        resp = httpx.get(target, headers={"Authorization": f"Bearer {key}"}, timeout=8.0)
+        resp = httpx.get(target, headers=headers, timeout=8.0)
     except Exception as exc:
         return {"ok": False, "models": [], "count": 0,
                 "error": scrub(f"连不上端点：{exc}", store_dir=store_dir)[:160]}

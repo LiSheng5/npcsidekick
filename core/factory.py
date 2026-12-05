@@ -3,8 +3,9 @@ Provider Factory — 按用户配置创建 Provider（模型 / key / 端点三�
 
 不绑定任何厂商：谁来当大脑由 `AGENT_MODEL` + `NPC_API_KEY` + `NPC_BASE_URL` 决定。
 国内外主流厂商（含本地 Ollama / vLLM）基本都提供 OpenAI 兼容端点，
-故所有 Provider 统一走 OpenAIProvider（Anthropic 原生 API 不兼容 OpenAI 格式，
-需走聚合网关或自建兼容层）。
+故绝大多数 Provider 统一走 OpenAIProvider；**Claude 原生 API 不是 OpenAI 协议**
+（system 在顶层、工具是 content block），所以端点认出 anthropic 时改走
+AnthropicProvider —— 两条路对上层是同一个 ProviderProtocol，turn / client 无感。
 
 端点解析优先级（**配置优先**）:
   1. 显式给了 base_url → **直接用**，不被任何厂商推断覆盖
@@ -20,6 +21,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
+from core.anthropic_provider import AnthropicProvider
 from core.base import ProviderProtocol
 from core.openai_provider import OpenAIProvider
 from core.settings import DEFAULT_MAX_TOKENS, DEFAULT_TEMPERATURE
@@ -27,6 +29,7 @@ from core.vendor import (
     detect_base_url,
     detect_provider_name,
     dialect_of,
+    is_anthropic_native,
 )
 
 # 厂商探测的单一来源在 core/vendor.py；这里 import 后继续以 factory.* 对外可用。
@@ -35,7 +38,8 @@ from core.vendor import (
 _CONFIG_HINTS: dict[str, str] = {
     "NPC_API_KEY": "NPC_API_KEY（或旧名 DEEPSEEK_API_KEY / OPENAI_API_KEY / ZHIPU_API_KEY）",
     "AGENT_MODEL": "AGENT_MODEL（或 NPC_MODEL）—— 模型名由用户自定",
-    "NPC_BASE_URL": "NPC_BASE_URL（OpenAI 兼容端点，见厂商文档）",
+    "NPC_BASE_URL": ("NPC_BASE_URL（OpenAI 兼容端点；Claude 原生可直接填 "
+                     "https://api.anthropic.com）"),
 }
 
 
@@ -117,6 +121,9 @@ def create_provider(
       # 没配端点时按模型名兜底
       p = create_provider("sk-...", "deepseek-v4-pro")   # → api.deepseek.com
 
+      # Claude 原生（端点认出 anthropic → AnthropicProvider）
+      p = create_provider("sk-ant-...", "claude-sonnet-4-5")
+
       # 本地 Ollama
       p = create_provider("ollama", "qwen3:8b", base_url="http://localhost:11434/v1")
     """
@@ -129,6 +136,17 @@ def create_provider(
         raise ValueError(
             f"无法确定模型 '{model_name}' 的 API 端点{known}。"
             f"请设置环境变量 NPC_BASE_URL（OpenAI 兼容端点）。"
+        )
+
+    # Claude：原生 Messages API 与 OpenAI 协议不同，端点认出 anthropic 才走专用 Provider。
+    # 其它端点（OpenRouter / 自建网关）一律按 OpenAI 兼容处理 —— 那边的 claude 模型名是通的。
+    if is_anthropic_native(model_name, base_url):
+        return AnthropicProvider(
+            api_key=api_key,
+            base_url=base_url,
+            model=model_name,
+            temperature=temperature,
+            max_tokens=max_tokens,
         )
 
     # 思考参数方言由 core/vendor 判定后显式传给 provider

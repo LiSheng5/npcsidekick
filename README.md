@@ -70,17 +70,21 @@ pip install -r requirements.txt
 # 可选：中文分词（检索召回更准）与语音
 pip install jieba edge-tts
 
-# 配置 LLM 三件套（不预设厂商，OpenAI 兼容即可）
+# 配置 LLM 三件套（不预设厂商：OpenAI 兼容端点，或 Claude 原生端点）
 set AGENT_MODEL=your-model-name
 set NPC_API_KEY=sk-...
 set NPC_BASE_URL=https://your-endpoint/v1
+
+# 想用 Claude：模型名写 claude-*，端点留空（自动走官方）或显式填官方端点
+# set AGENT_MODEL=claude-sonnet-4-5
+# set NPC_BASE_URL=https://api.anthropic.com
 
 uvicorn server:app --host 127.0.0.1 --port 8000
 ```
 
 打开 <http://127.0.0.1:8000/> 即进入控制台（重定向到 `/console/`）。
 
-> 控制台「模型」页按连接方式引导配置：**厂商直连**（选厂商自动填官方端点 + key，key 与对话只发给厂商，不经过任何第三方）/ **自定义端点**（自建 / 本地 OpenAI 兼容端点，如 Ollama）/ **聚合模式（可选）**（第三方网关，一个 key 覆盖多家模型，但对话与 key 会经过网关运营方——入口有明确警示，仅建议想低成本试大量模型的人选用）。填完 key 点「连接并拉取模型」即自动拉取 `/models` 模型列表下拉选模型（进页也会按已存配置自动拉一次；端点不支持 `/models` 就手输模型名）。
+> 控制台「模型」页按连接方式引导配置：**厂商直连**（选厂商自动填官方端点 + key，key 与对话只发给厂商，不经过任何第三方；含 **Anthropic Claude 原生协议**）/ **自定义端点**（自建 / 本地 OpenAI 兼容端点，如 Ollama）/ **聚合模式（可选）**（第三方网关，一个 key 覆盖多家模型，但对话与 key 会经过网关运营方——入口有明确警示，仅建议想低成本试大量模型的人选用）。填完 key 点「连接并拉取模型」即自动拉取 `/models` 模型列表下拉选模型（进页也会按已存配置自动拉一次；端点不支持 `/models` 就手输模型名）。厂商下拉的清单与端点在 `core/vendor.py` 只维护一份（目前 18 家，含豆包 / 混元 / 文心 / MiniMax / 阶跃 / 零一 / 百川 / 硅基流动），随 `GET /api/llm` 下发，页面不再自带列表。
 > key 也可以放在 `api_key.txt`（不进仓库）或控制台「模型」页里填（后者明文落 `store/llm_config.json`）；想更安全就删掉文件、只用环境变量。接口与日志只给掩码。
 
 ### 模型档案卡（窗口 / 价格 / 能力）
@@ -97,7 +101,7 @@ uvicorn server:app --host 127.0.0.1 --port 8000
 |---|---|
 | `GET /api/llm/catalog?q=&provider=&limit=` | 搜本地目录（返回 `models` + 精确匹配的 `match` + 目录状态），不联网不花钱 |
 | `POST /api/llm/catalog/refresh` | 重新拉一次目录（联网），失败返回 `ok:false` 但不影响服务 |
-| `GET /api/llm` | 状态里多 `model_card`（当前模型的档案）与 `context_window_suggested` |
+| `GET /api/llm` | 状态里多 `vendors`（厂商直连下拉清单） |
 
 > 与 `POST /api/llm/models` 的区别：那个是问**你的端点**有哪些模型（要 key，可能 404）；这个查**本地目录**里模型的底细（不要 key）。
 
@@ -107,7 +111,7 @@ uvicorn server:app --host 127.0.0.1 --port 8000
 |---|---|---|
 | `AGENT_MODEL` / `NPC_MODEL` | 模型名（`NPC_MODEL` 是旧名） | — |
 | `NPC_API_KEY` / `DEEPSEEK_API_KEY` / `OPENAI_API_KEY` / `ZHIPU_API_KEY` | API key（旧名为兼容保留；也可放 `api_key.txt` 或控制台） | — |
-| `NPC_BASE_URL` / `DEEPSEEK_BASE_URL` / `OPENAI_BASE_URL` | OpenAI 兼容端点；空 = 按模型名猜厂商 | — |
+| `NPC_BASE_URL` / `DEEPSEEK_BASE_URL` / `OPENAI_BASE_URL` | 端点；空 = 按模型名猜厂商。Claude 原生端点填 `https://api.anthropic.com`（URL 含 `anthropic` 即走原生协议；配了 OpenRouter 等网关则仍按 OpenAI 兼容走） | — |
 | `NPC_REASONING_EFFORT` | 思考档位：`off`/`disabled`/`none`/`minimal`/`low`/`medium`/`high`/`xhigh`/`max`；空 = 不指定（各家实际下发值见下方映射表） | — |
 | `NPC_LLM_RETRY` | LLM 瞬时故障重试开关（布尔词表见下） | 关 |
 | `NPC_LLM_RETRY_DELAYS` | 每次补试前等待的秒数，逗号分隔 | `2,6` |
@@ -137,25 +141,26 @@ uvicorn server:app --host 127.0.0.1 --port 8000
 
 思考档位按端点方言**自动转换**（`NPC_REASONING_EFFORT` 与控制台「模型」页同口径）：
 
-| 设定值 | DeepSeek / 兼容网关 | OpenAI 官方 | OpenRouter | GLM（< 5.2 / ≥ 5.2） | Qwen / DashScope | Gemini 兼容层 |
-|---|---|---|---|---|---|---|
-| `off` / `disabled` / `none` | `thinking: disabled` | 不发 | 不发 | `thinking: disabled` | `enable_thinking: false` | 不发 |
-| `minimal` | `low` | `minimal` | `high` | 仅开 / `low` | budget 1024 | `low` |
-| `low` | `low` | `low` | `low` | 仅开 / `low` | budget 2048 | `low` |
-| `medium` | `high` | `medium` | `medium` | 仅开 / `high` | budget 4096 | `medium` |
-| `high` | `high` | `high` | `high` | 仅开 / `high` | budget 8192 | `high` |
-| `xhigh` | `high` | `high` | `high` | 仅开 / `high` | budget 16384 | `high` |
-| `max` | `max` | `high` | `high` | 仅开 / `high` | budget 32768 | `high` |
+| 设定值 | DeepSeek / 兼容网关 | OpenAI 官方 | OpenRouter | GLM（< 5.2 / ≥ 5.2） | Qwen / DashScope | Gemini 兼容层 | Claude 原生 |
+|---|---|---|---|---|---|---|---|
+| `off` / `disabled` / `none` | `thinking: disabled` | 不发 | 不发 | `thinking: disabled` | `enable_thinking: false` | 不发 | 不发 |
+| `minimal` | `low` | `minimal` | `high` | 仅开 / `low` | budget 1024 | `low` | budget 1024 |
+| `low` | `low` | `low` | `low` | 仅开 / `low` | budget 2048 | `low` | budget 2048 |
+| `medium` | `high` | `medium` | `medium` | 仅开 / `high` | budget 4096 | `medium` | budget 4096 |
+| `high` | `high` | `high` | `high` | 仅开 / `high` | budget 8192 | `high` | budget 8192 |
+| `xhigh` | `high` | `high` | `high` | 仅开 / `high` | budget 16384 | `high` | budget 16384 |
+| `max` | `max` | `high` | `high` | 仅开 / `high` | budget 32768 | `high` | budget 32768 |
 
 - DeepSeek / 兼容网关（OpenAI 兼容默认）：`reasoning_effort` 与 `thinking` 都在请求体**顶层**（互不嵌套），开启时 = `thinking:{type:enabled}` + 映射后的 `reasoning_effort`。
 - OpenAI 官方只认顶层 `reasoning_effort`（没有 thinking 开关，也没有显式关闭参数）；OpenRouter 走 `reasoning:{effort}`，只支持 `low`/`medium`/`high`，高档位归一到 `high`。
 - GLM 5.2 以下只支持思考开/关（「仅开」= 只发 `thinking:{type:enabled}`）；5.2 起支持分级，按 DeepSeek 列映射。
 - Qwen / DashScope 兼容模式**不认** `reasoning_effort`，只认 `enable_thinking`（布尔）+ `thinking_budget`（token 数），所以档位被换算成预算；发 `reasoning_effort` 不会报错但也不生效，属于"看起来设了其实没设"，故单独列一列。预算上限 32768（超范围 DashScope 会直接报错）。
 - Gemini 的 OpenAI 兼容层只认顶层 `reasoning_effort`，行为同 OpenAI 官方；原生 `thinkingConfig` 走的是另一套协议，不在本服务这条路径上。
+- Claude 原生（`thinking:{type:enabled, budget_tokens}`）：Anthropic 只有"思考预算"这一个旋钮，没有档位名，所以档位换算成预算。预算会被 `max_tokens` 压顶（必须留 1024 给正文，`max_tokens` 太小就干脆不开思考）；开思考时**不发 `temperature`**（Anthropic 要求为 1）。
 - 控制台勾了「该模型不认思考参数」→ 一个思考参数都不发（连关闭开关也不发）。
 - 档位玩家自选，不做自动切换；对话场景推荐 `off` 或 `low`（控制台「模型」页有同样提示）。
 
-> 思考模式：请求带 `tools` 时，DeepSeek 官方要求把历史 assistant 的 `reasoning_content` 原样回传（缺了直接 400）。所以回合内的工具轮与历史消息都会带上思考内容，并计入 `NPC_BUDGET_HISTORY` 预算；非 DeepSeek 端点不回传这个字段。
+> 思考模式：请求带 `tools` 时，DeepSeek 官方要求把历史 assistant 的 `reasoning_content` 原样回传（缺了直接 400）。所以回合内的工具轮与历史消息都会带上思考内容，并计入 `NPC_BUDGET_HISTORY` 预算；非 DeepSeek 端点不回传这个字段。Claude 则是另一套要求：开思考又给工具时，tool_use 必须连着它自己的 thinking 块（含 signature）回传；块只在本进程内存着，取不到（进程重启/换实例）时该次请求就不开思考，避免 400。
 
 ## 游戏面 API（mod 契约）
 
@@ -354,7 +359,7 @@ MOD 侧配置（`NPCSidekickSims4.json`，默认关闭事件上报，完成游�
 pytest
 ```
 
-覆盖回合循环、上下文分层与预算、记忆检索与 replaces 更新、滚动摘要、近况层、动作去重、pending / call_id 对账、玩家行为库（存储/合并/清理/推送/可见性/API/check_player_log 工具，含 FakeProvider 端到端）、回合 trace、控制台 API 等。
+覆盖回合循环、上下文分层与预算、记忆检索与 replaces 更新、滚动摘要、近况层、动作去重、pending / call_id 对账、玩家行为库（存储/合并/清理/推送/可见性/API/check_player_log 工具，含 FakeProvider 端到端）、回合 trace、控制台 API、Claude 原生协议转换（消息/工具/思考块/流式事件，全零网络）等。
 
 MOD 侧离线测试（不依赖游戏运行时）：`python test_player_events_offline.py`（`D:\模拟人生4——MOD`）——覆盖事件开关、白名单映射、来源过滤、一次 SI 只报一次、纯 JSON 数据、events → talk 串行，以及阶段4 的 by_player 事件与保守目击者。
 
@@ -380,7 +385,8 @@ pending.py      待定动作登记（长动作回报对账）
 tts.py          语音合成
 http_util.py    HTTP 层共享小工具（请求体解析，游戏面与控制台共用）
 console_api.py  控制台端点（调试面）
-core/           LLM 接入（OpenAI 兼容）、配置、角色卡编译、日志
+core/           LLM 接入（OpenAI 兼容 + Claude 原生）、配置、角色卡编译、日志
+  anthropic_provider.py  Claude 原生 Messages API（system/工具/思考块协议转换）
   model_catalog.py  模型档案卡目录（窗口/价格/能力，本地快照 + 联网刷新）
 personas/       角色卡（每 NPC 一个 JSON）
 web/console/    本地控制台（零构建：index.html + app.js + styles.css）

@@ -105,8 +105,10 @@ def thinking_body(settings: Dict[str, Any], effort: Optional[str] = None) -> Dic
     provider = create_provider(api_key=settings["key"], model_name=settings["model"],
                                base_url=settings["base_url"])
     try:
-        # 故意复用 OpenAIProvider 的方言表：脚本自己再抄一份迟早会走样
-        return dict(provider._thinking_params(value))     # noqa: SLF001
+        # 故意复用 OpenAIProvider 的方言表：脚本自己再抄一份迟早会走样。
+        # Claude 走原生协议（没有 reasoning_content 这套字段），这里就不发思考参数。
+        thinking_params = getattr(provider, "_thinking_params", None)     # noqa: SLF001
+        return dict(thinking_params(value)) if callable(thinking_params) else {}
     finally:
         provider.close()
 
@@ -351,6 +353,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     if not settings["ready"]:
         print("未配置完整，无法验证（缺：%s）。" % "、".join(settings["missing"]))
         print("请先配好 NPC_API_KEY / AGENT_MODEL / NPC_BASE_URL（或控制台「模型」页），再跑本脚本。")
+        return 2
+
+    from core.vendor import is_anthropic_native
+    if is_anthropic_native(settings["model"], settings["base_url"]):
+        print("当前端点走 Claude 原生协议：本脚本验的是 OpenAI 兼容端点的 reasoning_content 回传，不适用。")
         return 2
 
     try:

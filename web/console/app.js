@@ -1279,24 +1279,13 @@ const EFFORT_OPTIONS = [
 
 // 连接方式：厂商直连（默认）/ 自定义端点 / 聚合模式（可选，第三方）
 // —— 填 key → 自动拉模型列表 → 下拉选模型
-// 直连预设 = 厂商官方端点：key 与对话只发给厂商，不经过任何第三方
-const VENDOR_PRESETS = [
-  ['DeepSeek', 'https://api.deepseek.com'],
-  ['OpenAI', 'https://api.openai.com/v1'],
-  ['通义千问（百炼）', 'https://dashscope.aliyuncs.com/compatible-mode/v1'],
-  ['Kimi / Moonshot', 'https://api.moonshot.cn/v1'],
-  ['智谱 GLM', 'https://open.bigmodel.cn/api/paas/v4'],
-  ['本地 Ollama（不出机器）', 'http://localhost:11434/v1'],
-  ['xAI Grok', 'https://api.x.ai/v1'],
-  ['Mistral', 'https://api.mistral.ai/v1'],
-  ['Gemini（OpenAI 兼容口）', 'https://generativelanguage.googleapis.com/v1beta/openai'],
-]
-
+// 厂商清单不在这里维护：core/vendor.py 的 VENDOR_CHOICES 随 GET /api/llm 下发，
+// 端点值在 KNOWN_BASE_URLS 里只写一份；页面按后端给的顺序渲染。
 // [按钮文案, 模式说明]
 const MODE_INFO = {
   preset: ['厂商直连', '选厂商自动填官方端点，填 key 即连 —— 请求从你的服务直发厂商官方端点，key 与对话不经过任何第三方'],
   custom: ['自定义端点', '自建 / 本地 OpenAI 兼容端点（Ollama、vLLM…）—— 数据只发往你填的地址；注意：若填的是别人的中转地址，同样会经过第三方'],
-  aggregator: ['聚合模式', '一个 key 覆盖多家模型，但对话与 key 会经过网关运营方 —— 只推荐想低成本试大量模型的人'],
+  aggregator: ['聚合模式', '第三方网关：一个 key 覆盖多家模型'],
 }
 
 // 已知聚合网关的地址特征 —— 只用来猜"上次存的地址该落在哪个模式"，用户随时可切
@@ -1331,7 +1320,8 @@ async function renderModel(view) {
 
   // ── 草稿与模式：切换模式不丢已填内容；默认厂商直连，聚合模式要用户自己选 ──
   const normUrl = (s) => (s || '').trim().replace(/\/+$/, '')
-  const presetByUrl = (url) => VENDOR_PRESETS.find(([, u]) => normUrl(u) === normUrl(url))
+  const vendors = Array.isArray(cur.vendors) ? cur.vendors : []   // 后端下发的厂商清单
+  const presetByUrl = (url) => vendors.find((v) => normUrl(v.base_url) === normUrl(url))
   const guessMode = (url) => {
     if (!normUrl(url)) return 'preset'
     if (presetByUrl(url)) return 'preset'
@@ -1365,7 +1355,7 @@ async function renderModel(view) {
 
   // ── 端点 / 厂商 / key ──
   const vendorSel = h('select', { class: 'input' },
-    VENDOR_PRESETS.map(([name, url]) => h('option', { value: url, text: name })))
+    vendors.map((v) => h('option', { value: v.base_url, text: v.label })))
   vendorSel.addEventListener('change', () => {
     draft.base_url = vendorSel.value
     base.value = vendorSel.value
@@ -1545,11 +1535,12 @@ async function renderModel(view) {
       btn.className = 'btn' + (key === mode ? ' primary' : '')
     }
     modeDesc.textContent = MODE_INFO[mode][1]
-    vendorRow.style.display = mode === 'preset' ? '' : 'none'
+    const hasVendors = vendors.length > 0
+    vendorRow.style.display = mode === 'preset' && hasVendors ? '' : 'none'
     aggregatorWarn.style.display = mode === 'aggregator' ? '' : 'none'
-    if (mode === 'preset') {
+    if (mode === 'preset' && hasVendors) {
       const match = presetByUrl(draft.base_url) || presetByUrl(cur.base_url)
-      if (match) vendorSel.value = match[1]
+      if (match) vendorSel.value = match.base_url
       base.value = vendorSel.value
       draft.base_url = vendorSel.value
       base.readOnly = true
@@ -1559,7 +1550,9 @@ async function renderModel(view) {
       base.value = draft.base_url
       base.placeholder = mode === 'aggregator'
         ? '聚合网关地址，例：https://openrouter.ai/api/v1'
-        : 'OpenAI 兼容端点，例：http://localhost:11434/v1'
+        : mode === 'preset'
+          ? '后端没下发厂商清单 —— 直接填官方端点，或重启服务'
+          : 'OpenAI 兼容端点，例：http://localhost:11434/v1'
     }
   }
 
@@ -1600,7 +1593,7 @@ async function renderModel(view) {
       method: 'PUT',
       body: {
         model: currentModel(),
-        base_url: mode === 'preset' ? vendorSel.value : base.value.trim(),
+        base_url: mode === 'preset' && vendors.length ? vendorSel.value : base.value.trim(),
         reasoning_effort: effort.value, thinking_unsupported: noThink.checked,
         ...(apiKey.value ? { api_key: apiKey.value } : {}),   // 留空 = 不动已保存的
         ...(win.value.trim() ? { context_window: win.value.trim() } : {}),  // 留空 = 不改
@@ -1698,15 +1691,8 @@ function modelStatusCard(cur) {
           ? '关闭思考（thinking: disabled）' : `发 ${cur.thinking_effort}`) })),
     h('div', { class: 'kv' }, h('span', { class: 'k', text: '上下文窗口' }),
       h('span', { class: 'v', text: cur.context_window != null
-        ? `${cur.context_window} token（触发线 ≈ ${Math.round(cur.context_window * ((store.state && store.state.summary_ratio != null) ? store.state.summary_ratio : 0.4))}）`
+        ? `${cur.context_window} token`
         : '未取到（旧后端？）' })),
-    h('div', { class: 'kv' }, h('span', { class: 'k', text: '模型档案' }),
-      h('span', { class: 'v', text: cur.model_card
-        ? `${cur.model_card.name} —— ${cur.model_card.summary}`
-        : '目录里没有这个模型（或还没拉过目录）' })),
-    ...(cur.context_window_suggested && cur.context_window_suggested !== cur.context_window
-      ? [h('p', { class: 'hint', text: `目录说这个模型的窗口是 ${fmtWindow(cur.context_window_suggested)}，当前按 ${fmtWindow(cur.context_window)} 算 —— 会直接影响滚动压缩的触发点，要改在下面「高级选项」的上下文窗口里填` })]
-      : []),
     h('div', { class: 'kv' }, h('span', { class: 'k', text: 'API Key' }),
       h('span', { class: 'v', text: cur.api_key && cur.api_key.present
         ? `${cur.api_key.masked}（来自 ${cur.api_key.source || '未知'}）`

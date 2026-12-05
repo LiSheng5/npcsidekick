@@ -73,6 +73,23 @@ def test_provider_keywords_cover_popular_vendors():
     assert factory.detect_provider_name("totally-unknown-9b") == "unknown"
 
 
+def test_vendor_choices_single_source():
+    """控制台「厂商直连」下拉与端点表同源：端点只来自 KNOWN_BASE_URLS。"""
+    from core import vendor
+
+    choices = vendor.vendor_choices()
+    known = set(vendor.KNOWN_BASE_URLS.values())
+
+    assert choices and all(c["base_url"] in known for c in choices)
+    assert len({c["base_url"] for c in choices}) == len(choices)      # 下拉里没有重复地址
+    assert len({c["label"] for c in choices}) == len(choices)
+
+    # 回归：这几家以前只能手填端点（后端认得、下拉里没有）
+    urls = {c["base_url"] for c in choices}
+    for key in ("ark", "hunyuan", "baidu", "siliconflow", "minimax", "step", "yi", "baichuan"):
+        assert vendor.KNOWN_BASE_URLS[key] in urls
+
+
 # ── 三件套状态 ───────────────────────────────────────────
 
 def test_resolve_llm_config_reports_every_missing_item():
@@ -363,6 +380,7 @@ def test_console_llm_endpoints(tmp_store, write_persona, make_app_client, clean_
 
     got = client.get("/api/llm").json()
     assert got["model"] == "qwen-plus" and got["origin"] == "runtime"
+    assert any(v["base_url"] == "https://api.deepseek.com" for v in got["vendors"])
 
     assert client.delete("/api/llm").status_code == 200
     assert client.get("/api/llm").json()["origin"] == "env"
@@ -519,6 +537,24 @@ def test_perm_check_detects_world_readable(tmp_path, monkeypatch):
     assert "icacls" in hint and str(target) in hint
     assert "me:(R,W)" in hint                      # 给的命令是可直接复制的
     assert "不会自动改" in hint
+
+
+def test_perm_check_decodes_gbk_output(tmp_path, monkeypatch):
+    """回归：中文 Windows 的 icacls 输出是 GBK —— 按 UTF-8 硬解会静默丢提示。"""
+    from core import llm_runtime
+
+    monkeypatch.setattr(llm_runtime.os, "name", "nt")
+    monkeypatch.setenv("USERNAME", "me")
+    target = tmp_path / "api_key.txt"
+    target.write_text("sk-x", encoding="utf-8")
+    # 带中文账户名的 GBK 字节：不是合法 UTF-8，必须走 ANSI 代码页兜底
+    out = f"{target} BUILTIN\\Users:(R) DESKTOP\\用户:(R)\r\n".encode("gbk")
+    monkeypatch.setattr(llm_runtime.subprocess, "run",
+                        lambda *a, **k: types.SimpleNamespace(stdout=out, returncode=0))
+
+    hint = llm_runtime.scan_key_file_perm(target)
+
+    assert hint is not None and "icacls" in hint
 
 
 def test_perm_check_quiet_when_private(tmp_path, monkeypatch):
