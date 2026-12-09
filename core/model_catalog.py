@@ -270,9 +270,13 @@ def load(store_dir: Optional[Path] = None) -> List[ModelCard]:
         if not isinstance(row, dict) or not row.get("id"):
             continue
         try:
-            cards.append(ModelCard(**{
-                k: row.get(k) for k in ModelCard.__dataclass_fields__ if k in row
-            }))
+            # 用 row[k] 而非 row.get(k)：下面已经判过 `k in row`，下标取值不会 KeyError，
+            # 且类型是 Any（不是 Any | None）—— .get() 的 None 分支会让 pyright 报
+            # 「None 不能赋给 str/bool」，而这里的 None 本来就是不可能出现的。
+            fields: Dict[str, Any] = {
+                k: row[k] for k in ModelCard.__dataclass_fields__ if k in row
+            }
+            cards.append(ModelCard(**fields))
         except TypeError:
             continue
 

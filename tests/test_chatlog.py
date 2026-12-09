@@ -100,7 +100,7 @@ def test_no_summary_below_ratio(tmp_store, make_provider, monkeypatch):
     _fill(tmp_store, "cang", 5)
     provider = make_provider()
 
-    assert chatlog.summary_limit() == 400
+    assert chatlog.summary_limit(store_dir=tmp_store) == 400
     assert chatlog.needs_summary("cang", 399, store_dir=tmp_store) is False
     assert chatlog.maybe_summarize("cang", provider, prompt_tokens=399,
                                    store_dir=tmp_store) is None

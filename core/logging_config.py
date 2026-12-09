@@ -13,13 +13,16 @@ from __future__ import annotations
 
 import logging
 import sys
-from typing import Optional
+from typing import Any, Optional, cast
 
 import structlog
 
 # Windows 下确保 stdout 使用 UTF-8（stdout 可能被重定向成不支持 reconfigure 的对象）
 if sys.platform == "win32" and hasattr(sys.stdout, "reconfigure"):
-    sys.stdout.reconfigure(encoding="utf-8")
+    # cast：hasattr 已经确认过 reconfigure 存在，但 pyright 不做 hasattr 收窄
+    # （sys.stdout 的声明类型是 TextIO，没有 reconfigure —— 那是 TextIOWrapper 的）。
+    # 守卫本身是对的（重定向到管道/文件时可能真没有），这里只是把意图告诉检查器。
+    cast(Any, sys.stdout).reconfigure(encoding="utf-8")
 
 
 # ── 共享处理器 ─────────────────────────────────────

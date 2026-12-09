@@ -128,7 +128,7 @@ class LLMClient:
 
     def chat(
         self,
-        messages: List[Dict[str, str]],
+        messages: List[Dict[str, Any]],
         tools: Optional[List[dict]] = None,
         tool_choice: str = "auto",
         temperature: Optional[float] = None,
@@ -158,7 +158,6 @@ class LLMClient:
             response_format=response_format,
             reasoning_effort=reasoning_effort,
         ))
-
     def chat_with_structured_output(
         self,
         messages: List[Dict[str, str]],
@@ -174,7 +173,7 @@ class LLMClient:
 
     async def stream(
         self,
-        messages: List[Dict[str, str]],
+        messages: List[Dict[str, Any]],
         tools: Optional[List[dict]] = None,
         tool_choice: str = "auto",
         temperature: Optional[float] = None,
@@ -200,7 +199,7 @@ class LLMClient:
           reasoning_effort: 思考档位（None = 不指定；"off"/"disabled"/"none" = 显式关闭；
             "minimal"/"low"/"medium"/"high"/"xhigh"/"max" = 开启，按端点方言归一）
         """
-        kwargs = dict(
+        kwargs: Dict[str, Any] = dict(
             messages=messages,
             tools=tools,
             tool_choice=tool_choice,

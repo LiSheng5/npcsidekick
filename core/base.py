@@ -14,9 +14,9 @@ OpenAI、DeepSeek 还是任何 OpenAI 兼容 API。
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import AsyncGenerator, Dict, List, Optional
+from typing import Any, AsyncGenerator, Dict, List, Optional
 
-from core.types import LLMResponse, StreamChunk
+from core.types import LLMResponse, StreamChunk, Usage
 
 
 class ProviderProtocol(ABC):
@@ -52,7 +52,7 @@ class ProviderProtocol(ABC):
     @abstractmethod
     def chat(
         self,
-        messages: List[Dict[str, str]],
+        messages: List[Dict[str, Any]],
         tools: Optional[List[dict]] = None,
         tool_choice: str = "auto",
         temperature: Optional[float] = None,
@@ -64,7 +64,9 @@ class ProviderProtocol(ABC):
         同步非流式对话。
 
         Args:
-          messages: OpenAI 格式的消息列表
+          messages: OpenAI 格式的消息列表。值是 **Any 而非 str** —— 一条 message
+            里除了文本还可能装 tool_calls（对象列表）、content block、
+            reasoning_content 等，标成 Dict[str, str] 是在骗类型检查器。
           tools: OpenAI tools 数组 (可选)
           tool_choice: "auto" | "none" | "required"
           temperature: 温度参数 (可选, 使用默认值)
@@ -80,9 +82,9 @@ class ProviderProtocol(ABC):
         ...
 
     @abstractmethod
-    async def stream(
+    def stream(
         self,
-        messages: List[Dict[str, str]],
+        messages: List[Dict[str, Any]],
         tools: Optional[List[dict]] = None,
         tool_choice: str = "auto",
         temperature: Optional[float] = None,
@@ -90,7 +92,14 @@ class ProviderProtocol(ABC):
         reasoning_effort: str | None = None,
     ) -> AsyncGenerator[StreamChunk, None]:
         """
-        异步流式对话。
+        异步流式对话 —— **声明为 `def` 而非 `async def`，这是刻意的**。
+
+        契约是「调用即返回异步生成器」（实现用 `async def` + `yield`），调用方
+        直接 `async for chunk in provider.stream(...)`，**不要 await**。
+        写成 `async def` 会把类型变成「协程，await 后才拿到生成器」—— 与两个实现
+        都对不上，pyright 会在 client.py 的 `async for` 处报「不可迭代」。
+        运行时之所以一直没事，纯粹因为实现碰巧都是 async generator；哪天有人照
+        声明实现一个 `return await ...` 风格的 provider，就会在运行时炸。
 
         Args:
           messages: OpenAI 格式的消息列表
@@ -106,6 +115,15 @@ class ProviderProtocol(ABC):
           StreamChunk: content / tool_call_delta / finish_reason
         """
         ...
+
+    def usage_of(self, response: LLMResponse) -> Usage:
+        """把本 provider 的非流式 usage 归一成 core.types.Usage（记账用）。
+
+        各家 usage 形状不同（OpenAI 是 SDK 对象、Anthropic 是字典拼的 _Usage），
+        统一收在这里 —— 记账模块只认 Usage，不必知道底下是谁。
+        拿不到就全 0，绝不抛异常（记账失败不能影响对话）。
+        """
+        return Usage.from_any(getattr(response, "usage", None))
 
     def __repr__(self) -> str:
         return f"<{self.__class__.__name__} model={self.model_name}>"

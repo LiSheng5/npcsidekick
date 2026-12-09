@@ -1,0 +1,44 @@
+[tool.pyright]
+# ── 类型检查配置 ──────────────────────────────────────────────
+# 严格度选 basic：本项目 1.05 万行 Python，标注是「轻」的（大量 dict / Any）。
+# 直接上 strict 会报出上千条噪音，把真正的问题淹掉 —— 先让类型问题可见，
+# 真要收紧时用文件头的 `# pyright: standard` 逐个模块提级（见下方说明）。
+typeCheckingMode = "basic"
+pythonVersion = "3.13"
+
+# 解释器：项目实际跑在 workbuddy 的 default venv（见 start_brain.bat），
+# 不是系统 python。不指定的话 pyright 会拿系统解释器解析依赖，
+# pytest / httpx / openai 全部「找不到」，报出一堆假 warning。
+venvPath = "C:/Users/Administrator/.workbuddy/binaries/python/envs"
+venv = "default"
+
+# jieba / edge_tts 是 try import 的可选依赖、没有 stub —— 报「缺 stub」纯噪音，关掉。
+reportMissingTypeStubs = false
+
+# 下面两项显式写出来，是为了让「将来有人想开」时看得见代价：
+#   reportMissingImports      —— 可选依赖缺失时会误报（项目里是 try import）
+#   reportUnknownVariableType —— Any 满天飞的项目里等于纯噪音
+reportMissingImports = "warning"
+reportUnknownVariableType = "none"
+
+# 不检查的目录：运行时数据、前端资源、缓存、一次性输出。
+exclude = [
+    "**/__pycache__",
+    "**/.pytest_cache",
+    "store",        # 运行时数据（gitignore）
+    "out",          # 一次性输出（gitignore）
+    "avatars",      # 图片资源
+    "web",          # 前端 JS/CSS，不是 Python
+]
+
+# ── 关于 per-module 提级 ──────────────────────────────────────
+# pyright 的 pyproject.toml 不支持按目录设不同严格度（那是 mypy 的做法）。
+# 要单独收紧某个文件，在它开头加一行注释即可：
+#     # pyright: standard
+# 适配层（core/base.py、core/client.py、core/types.py）是全项目类型契约的源头，
+# 源头松了下游全松 —— 值得先提级，但一次只提一个文件，别把全项目推平。
+#
+# 跑法：
+#   python -m pyright              全量
+#   python -m pyright core/        只看适配层
+#   python -m pyright --outputjson 机器可读（给脚本用）

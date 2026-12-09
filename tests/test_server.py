@@ -323,20 +323,30 @@ def test_system_prompt_matches_new_execution_model():
     assert "我去煮饭" in prompt          # 台词：自然语言表达动作
     assert "提议" not in prompt
 
-def test_reasoning_effort_env(monkeypatch):
-    import server
+def test_reasoning_effort_env(tmp_store, monkeypatch):
+    """思考档位读环境变量 —— 必须同时隔离落盘层，否则本机存过配置就假失败。
 
+    reasoning_effort() 是三层合并（页面 > store/llm_config.json > 环境变量），
+    只 delenv 是不够的：工程默认 store 里若存着 reasoning_effort（比如你在控制台
+    存过 "low"），这里就会拿到 "low" 而不是 None —— 换台干净机器又能过，
+    属于「依赖本机状态」的坏测试。传 tmp_store 让落盘层落在临时目录。
+    """
+    import server
+    from core import llm_runtime
+
+    llm_runtime.reset_runtime_overrides()      # 清进程内那层（页面改的）
     monkeypatch.delenv("NPC_REASONING_EFFORT", raising=False)
-    assert server.reasoning_effort() is None
+    assert server.reasoning_effort(store_dir=tmp_store) is None
 
     monkeypatch.setenv("NPC_REASONING_EFFORT", "  ")
-    assert server.reasoning_effort() is None
+    assert server.reasoning_effort(store_dir=tmp_store) is None
 
     monkeypatch.setenv("NPC_REASONING_EFFORT", "off")
-    assert server.reasoning_effort() == "off"
+    assert server.reasoning_effort(store_dir=tmp_store) == "off"
 
     monkeypatch.setenv("NPC_REASONING_EFFORT", " high ")   # 空白剥掉
-    assert server.reasoning_effort() == "high"
+    assert server.reasoning_effort(store_dir=tmp_store) == "high"
+    llm_runtime.reset_runtime_overrides()      # 收尾，别污染别的用例
 
 def test_reasoning_effort_reaches_provider(tmp_store, write_persona, make_app_client,
                                           make_provider, monkeypatch):
