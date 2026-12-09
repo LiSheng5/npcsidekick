@@ -44,6 +44,7 @@ from core.client import LLMClient
 from core.config import context_window, summary_keep_recent, summary_ratio
 from core.config_flags import env_num
 from core import model_catalog
+from core import usage_ledger
 from core.llm_runtime import (
     apply_llm_settings,
     build_default_client,
@@ -515,6 +516,15 @@ def _routes_events(app: FastAPI, ctx: _GameCtx) -> None:
 def _routes_status(app: FastAPI, ctx: _GameCtx) -> None:
     """非契约端点：语音合成（tts）、状态查询（state / npcs，调试用）。"""
 
+    @app.post("/api/usage/reset")
+    async def usage_reset():
+        """清空花费统计（只删 usage_ledger.jsonl，不动聊天记录与记忆）。
+
+        控制台「重置统计」按钮用。账本本来就不存在也算成功 —— 幂等。
+        """
+        ok = await asyncio.to_thread(usage_ledger.clear, ctx.store_dir)
+        return {"ok": ok}
+
     @app.post("/api/tts")
     async def tts_endpoint(request: Request):
         """给任意文本配音（含本地对话表 / 头顶气泡）。未装 edge-tts → 503。
@@ -559,6 +569,9 @@ def _routes_status(app: FastAPI, ctx: _GameCtx) -> None:
             "summary_keep_recent": summary_keep_recent(),
             # 上下文窗口（页面 > store/llm_config.json > 环境变量），前端按它算触发线
             "context_window": context_window(store_dir=ctx.store_dir),
+            # 成本计量：今日 + 累计的 token 与估算费用（按模型分组）。查不到价格的模型
+            # 只报 token、cost_usd 为 null —— 页面别把它当 0 显示成"免费"。
+            "usage": usage_ledger.status(store_dir=ctx.store_dir),
             "uptime_s": round(time.time() - ctx.started_at, 1),
         }
 

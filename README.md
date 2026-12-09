@@ -116,6 +116,8 @@ uvicorn server:app --host 127.0.0.1 --port 8000
 | `NPC_LLM_RETRY` | LLM 瞬时故障重试开关（布尔词表见下） | 关 |
 | `NPC_LLM_RETRY_DELAYS` | 每次补试前等待的秒数，逗号分隔 | `2,6` |
 | `NPC_LLM_EXTRA_BODY` | 透传进请求体的 JSON 片段（各家方言自填；非法 JSON 只告警） | 空 |
+| `NPC_PROMPT_CACHE` | Prompt 缓存开关。Claude 原生端点会在 system / tools 末尾各打一个断点，并开顶层自动缓存；OpenAI 官方端点只发 `prompt_cache_key`（它本来就自动缓存）。不认这些字段的端点会自动去掉标记重发一次，无需手动关 | 开 |
+| `NPC_PROMPT_CACHE_TTL` | Claude 缓存 TTL：`1h` = 一小时（写入贵一倍）；其它值 = 默认 5 分钟（不写 ttl 字段） | 5 分钟 |
 | `NPC_MOD_HEARTBEAT_TIMEOUT` | mod 心跳超时（秒），超时视为离线 | 60 |
 | `NPC_EXECUTE_TIMEOUT` | 动作执行同步等待上限（秒），超时记「不确定」 | 30 |
 | `NPC_PENDING_TTL` | 待定动作存活上限（秒） | 120 |
@@ -158,6 +160,23 @@ uvicorn server:app --host 127.0.0.1 --port 8000
 - Gemini 的 OpenAI 兼容层只认顶层 `reasoning_effort`，行为同 OpenAI 官方；原生 `thinkingConfig` 走的是另一套协议，不在本服务这条路径上。
 - Claude 原生（`thinking:{type:enabled, budget_tokens}`）：Anthropic 只有"思考预算"这一个旋钮，没有档位名，所以档位换算成预算。预算会被 `max_tokens` 压顶（必须留 1024 给正文，`max_tokens` 太小就干脆不开思考）；开思考时**不发 `temperature`**（Anthropic 要求为 1）。
 - 控制台勾了「该模型不认思考参数」→ 一个思考参数都不发（连关闭开关也不发）。
+
+### Prompt 缓存（`NPC_PROMPT_CACHE`，默认开）
+
+NPC 陪伴场景的 system（角色卡 + 规矩）与工具定义逐回合完全不变，历史消息逐回合追加 —— 正是缓存的理想形状。命中部分按缓存价计费（Anthropic 缓存读约为正价的 0.1 倍），用量与费用在控制台「模型」页与 `/api/state` 的 `usage` 里可见。
+
+| 端点 | 做法 |
+|---|---|
+| Claude 原生 | `system` 变 block 数组并在**末尾挂断点**；`tools` 末尾挂断点；再开**顶层 `cache_control`**（自动缓存，断点随对话自己前移）。共 3 个断点（上限 4） |
+| OpenAI 官方 | 本来就**自动缓存**，无需标记；只加 `prompt_cache_key`（= 模型 + 端点 + system 的哈希）提高路由粘性 |
+| 其它（DeepSeek / OpenRouter / 自建代理） | 一律不发缓存字段（不认的字段可能 400） |
+
+两个容易踩的点：
+
+- **思考模式切换会让消息缓存失效**。本服务是三段式（快回复段关思考、主循环开思考），每次切换都会打掉消息缓存 —— 所以显式断点必须打在 `system` 与 `tools` 上（**这两处不受思考参数影响**），不能只靠顶层自动缓存。
+- **前缀太短不会缓存也不报错**。Anthropic 最小约 1024 token（Haiku 2048）、OpenAI 1024 起；裸角色卡 + 3 个动作工具约 870 token，**单靠 system + tools 够不到门槛**，实际要靠自动缓存把历史也纳入前缀才有收益。
+
+端点不认缓存标记（自建 Anthropic 兼容代理、部分云厂商代理）时，400 会被识别并**自动去掉标记重发一次**（日志 `anthropic_cache_rejected`）；要彻底关掉设 `NPC_PROMPT_CACHE=0`。TTL 默认 5 分钟（每次命中续上，陪伴场景够用），`NPC_PROMPT_CACHE_TTL=1h` 改一小时（写入贵一倍）。
 - 档位玩家自选，不做自动切换；对话场景推荐 `off` 或 `low`（控制台「模型」页有同样提示）。
 
 > 思考模式：请求带 `tools` 时，DeepSeek 官方要求把历史 assistant 的 `reasoning_content` 原样回传（缺了直接 400）。所以回合内的工具轮与历史消息都会带上思考内容，并计入 `NPC_BUDGET_HISTORY` 预算；非 DeepSeek 端点不回传这个字段。Claude 则是另一套要求：开思考又给工具时，tool_use 必须连着它自己的 thinking 块（含 signature）回传；块只在本进程内存着，取不到（进程重启/换实例）时该次请求就不开思考，避免 400。

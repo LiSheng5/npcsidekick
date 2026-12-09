@@ -306,6 +306,17 @@ def maybe_summarize(npc_id: str, llm, prompt_tokens: Optional[int] = None,
         if not summary:
             log.warning("summary_empty", npc_id=npc_id, covered=cursor)
             break
+        # 摘要也是真金白银的调用，一样记账。放在这里（拿得到 resp 的地方），
+        # 失败只告警 —— 记账是旁路，不能影响摘要落盘。
+        try:
+            from core import usage_ledger
+            from core.types import Usage
+            usage_ledger.record(Usage.from_any(getattr(resp, "usage", None)),
+                                getattr(llm, "model", "") or "",
+                                purpose="summary", store_dir=store_dir)
+        except Exception as exc:
+            log.warning("summary_usage_record_failed", npc_id=npc_id,
+                        error=str(exc)[:120])
         summary_text = summary
         cursor = next_cursor
         folded_any = True

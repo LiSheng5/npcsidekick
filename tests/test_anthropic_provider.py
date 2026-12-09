@@ -102,7 +102,11 @@ def test_list_models_uses_anthropic_url_and_headers(tmp_store, monkeypatch):
 
 # ── 消息转换 ────────────────────────────────────────────
 
-def test_system_moves_to_top_level_and_leaves_messages():
+def test_system_moves_to_top_level_and_leaves_messages(monkeypatch):
+    # 关掉缓存：开启时 system 会变成带 cache_control 的 block 数组，
+    # 这里测的是协议转换本身（system 提到顶层、messages 里不留 system）。
+    # block 数组形状见 test_prompt_cache.py。
+    monkeypatch.setenv("NPC_PROMPT_CACHE", "0")
     body = _provider()._payload(
         [{"role": "system", "content": "你是苍。"},
          {"role": "user", "content": "在吗"}],
@@ -164,7 +168,10 @@ def test_empty_tool_content_gets_placeholder():
 
 # ── 工具定义 ────────────────────────────────────────────
 
-def test_tools_convert_to_input_schema():
+def test_tools_convert_to_input_schema(monkeypatch):
+    # 关掉缓存：开启时最后一个工具会带 cache_control 断点（见 test_prompt_cache.py），
+    # 这里测的是 OpenAI tools → Anthropic {name, description, input_schema} 的转换本身。
+    monkeypatch.setenv("NPC_PROMPT_CACHE", "0")
     body = _provider()._payload(
         [{"role": "user", "content": "hi"}],
         [{"type": "function", "function": {

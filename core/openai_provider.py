@@ -10,6 +10,7 @@ OpenAIProvider — OpenAI / DeepSeek / 任何 OpenAI 兼容 API 的 Provider 实
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import re
 
@@ -17,10 +18,10 @@ from typing import Any, AsyncGenerator, Dict, List, Optional
 
 from openai import OpenAI, AsyncOpenAI
 
-from core.config_flags import env_text
+from core.config_flags import env_flag, env_text
 from core.logging_config import log
 from core.settings import DEFAULT_MAX_TOKENS, DEFAULT_TEMPERATURE
-from core.types import LLMResponse, StreamChunk
+from core.types import LLMResponse, StreamChunk, Usage
 from core.base import ProviderProtocol
 from core.vendor import dialect_of
 
@@ -203,7 +204,7 @@ class OpenAIProvider(ProviderProtocol):
         if self._is_glm():
             if off:
                 return {"thinking": {"type": "disabled"}}
-            params = {"thinking": {"type": "enabled"}}
+            params: Dict[str, Any] = {"thinking": {"type": "enabled"}}
             if self._glm_supports_effort():
                 params["reasoning_effort"] = _DEEPSEEK_EFFORT.get(val, "high")
             return params
@@ -234,7 +235,7 @@ class OpenAIProvider(ProviderProtocol):
         各家方言（思考参数、长度参数名…）由用户自己填，这里不做模型画像；
         非法 JSON → 记一条 warning 后忽略，绝不因此打断对话。
         """
-        merged: dict = {}
+        merged: Dict[str, Any] = {}
         raw = env_text("NPC_LLM_EXTRA_BODY").strip()
         if raw:
             try:
@@ -319,7 +320,7 @@ class OpenAIProvider(ProviderProtocol):
             return True
         return (int(mm.group(1)), int(mm.group(2) or 0)) >= (5, 2)
 
-    def _build_kwargs(self, messages: List[Dict[str, str]],
+    def _build_kwargs(self, messages: List[Dict[str, Any]],
                       tools: Optional[List[dict]] = None,
                       tool_choice: str = "auto",
                       temperature: Optional[float] = None,
@@ -338,7 +339,10 @@ class OpenAIProvider(ProviderProtocol):
           None -> 不指定(服务端默认)
         用户透传（NPC_LLM_EXTRA_BODY）最后合并，可覆盖上面拼好的思考参数。
         """
-        kwargs = dict(
+        # 显式标 Dict[str, Any]：不标的话 pyright 会从这四个初值推断出窄联合类型
+        # （str | List[...] | float | int），后面塞 stream_options / extra_body 这些
+        # dict 值就全报错 —— 而这些键本来就是 SDK 的异构参数表。
+        kwargs: Dict[str, Any] = dict(
             model=self._model,
             messages=messages,
             temperature=temperature if temperature is not None else self._temperature,
@@ -355,11 +359,44 @@ class OpenAIProvider(ProviderProtocol):
         _re = reasoning_effort if reasoning_effort is not None else self._reasoning_effort
         if _re:
             kwargs["extra_body"] = self._thinking_params(_re)
+        self._apply_cache_key(kwargs, messages, tools)
         return self._apply_extra_body(kwargs)
+
+    # ── Prompt 缓存 ───────────────────────────────────────────
+
+    def _apply_cache_key(self, kwargs: Dict[str, Any], messages: List[Dict[str, Any]],
+                         tools: Optional[List[dict]]) -> None:
+        """加 prompt_cache_key，提高 OpenAI 自动缓存的路由粘性（原地改 kwargs）。
+
+        OpenAI 的 prompt 缓存是**自动**的：前缀一致且够长（1024 token 起）就缓存，
+        不需要任何标记。这里加的 key 只影响路由 —— 让相同前缀的请求更可能落到
+        同一台机器复用 KV 状态（官方案例：命中率 60% → 87%）。不发 key 缓存照样工作。
+
+        key 的粒度：**模型 + 端点 + system 前缀的哈希**。同一角色卡的对话共享一个 key，
+        不同角色卡分开 —— 这样一个 NPC 的对话不会跟另一个 NPC 抢同一个 15 RPM 配额。
+
+        只在 OpenAI 官方端点发（dialect == openai）：自建代理 / 其它兼容层不认这个
+        字段，发过去可能 400。开关 NPC_PROMPT_CACHE=0 可整体关掉。
+        """
+        if not self._is_openai_official():
+            return
+        if not env_flag("NPC_PROMPT_CACHE", True):
+            return
+
+        # 只取 system 消息做指纹：它是提示词里唯一逐回合稳定的部分
+        system = "\n".join(
+            str(m.get("content") or "") for m in messages
+            if str(m.get("role")) == "system")
+        if not system:
+            return                      # 没有稳定前缀就没有分组意义
+        digest = hashlib.sha256(
+            f"{self._base_url}|{self._model}|{system}".encode("utf-8")).hexdigest()[:16]
+        kwargs["extra_body"] = {**(kwargs.get("extra_body") or {}),
+                                "prompt_cache_key": f"npc-{digest}"}
 
     def chat(
         self,
-        messages: List[Dict[str, str]],
+        messages: List[Dict[str, Any]],
         tools: Optional[List[dict]] = None,
         tool_choice: str = "auto",
         temperature: Optional[float] = None,
@@ -390,7 +427,7 @@ class OpenAIProvider(ProviderProtocol):
 
     async def stream(
         self,
-        messages: List[Dict[str, str]],
+        messages: List[Dict[str, Any]],
         tools: Optional[List[dict]] = None,
         tool_choice: str = "auto",
         temperature: Optional[float] = None,
@@ -411,11 +448,18 @@ class OpenAIProvider(ProviderProtocol):
         stream_response = await self._async_client.chat.completions.create(**kwargs)
 
         chunk_index = 0
+        usage: Optional[Usage] = None
         async for event in stream_response:
+            # usage 帧：choices 为空、只有 usage（stream_options.include_usage 的产物）。
+            # 以前这里直接 continue 把它丢了 —— 现在要留着记账。
+            if getattr(event, "usage", None) is not None and not event.choices:
+                usage = Usage.from_any(event.usage)
+                continue
+
             choice = event.choices[0] if event.choices else None
 
             if choice is None:
-                continue  # Usage stats chunk
+                continue  # 其它没有 choices 的帧
 
             finish_reason = choice.finish_reason
             delta = choice.delta if choice.delta else None
@@ -449,6 +493,13 @@ class OpenAIProvider(ProviderProtocol):
                     model=event.model,
                     index=chunk_index,
                 )
+
+        # usage 帧排在 finish_reason 之后（include_usage 的约定），所以循环结束后
+        # 单独补一帧带出去 —— 上层按「最后一个带 usage 的 chunk」记账。
+        # 端点不支持 include_usage 时 usage 是 None，这一帧就不发（上层按"没拿到"处理）。
+        if usage is not None:
+            chunk_index += 1
+            yield StreamChunk(model=self._model, index=chunk_index, usage=usage)
 
     # ── 便捷方法 ─────────────────────────────────────────
 

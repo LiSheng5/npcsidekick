@@ -47,6 +47,23 @@ function fmtAgo(sec) {
   return `${(sec / 3600).toFixed(1)}h 前`
 }
 
+/**
+ * 金额（USD）—— 口径只有这一份，面板与摘要行共用。
+ *
+ * null / undefined 一律显示「—」而不是 $0.0000：后端查不到模型价格时给的是 null
+ * （"不知道"），显示成 0 会被读成"这个模型免费"，是错的信号。
+ * 小于 $0.01 时多给两位小数，否则 $0.00 会掩盖真实花费。
+ */
+function fmtCost(v) {
+  if (v === null || v === undefined) return '—'
+  const n = Number(v)
+  if (!Number.isFinite(n)) return '—'
+  if (n === 0) return '$0'
+  if (n < 0.01) return `$${n.toFixed(5)}`
+  if (n < 1) return `$${n.toFixed(4)}`
+  return `$${n.toFixed(2)}`
+}
+
 // ── 接口封装 ──────────────────────────────────────────────────
 
 async function api(path, { method = 'GET', body } = {}) {
@@ -191,6 +208,108 @@ function npcSelect(onChange, value) {
   return sel
 }
 
+// ── 成本面板（/api/state 的 usage 字段）─────────────────────
+
+/**
+ * 一个模型分组的用量行。
+ *
+ * cost_usd 为 null 时只显示 token 数，并在 title 里说清原因 —— 不显示 $0，
+ * 否则用户会以为这个模型免费。
+ */
+function usageModelRow(m) {
+  const hasPrice = m.cost_usd !== null && m.cost_usd !== undefined
+  const cache = m.cache_read_tokens
+    ? `　缓存读 ${fmtWindow(m.cache_read_tokens)}`
+    : ''
+  return h('div', { class: 'kv' },
+    h('span', { class: 'k usage-model', text: m.model, title: m.model }),
+    h('span', { class: 'v' },
+      `${m.calls} 次　${fmtWindow(m.total_tokens)} token${cache}`,
+      h('b', {
+        class: hasPrice ? 'usage-cost' : 'usage-cost none',
+        text: hasPrice ? fmtCost(m.cost_usd) : '无价格数据',
+        title: hasPrice
+          ? `输入 ${fmtWindow(m.prompt_tokens)} / 输出 ${fmtWindow(m.completion_tokens)}`
+          : '模型目录里查不到这个模型的价格，所以只统计 token、不估算费用',
+      })))
+}
+
+/** 一个时间段（今日 / 累计）的汇总块。 */
+function usageGroup(title, group, hint) {
+  if (!group || !group.calls) {
+    return card(
+      h('div', { class: 'sec-title', text: title }),
+      h('div', { class: 'hint', text: hint || '还没有调用记录' }))
+  }
+  const unpriced = (group.models || []).filter((m) => m.cost_usd === null).length
+  return card(
+    h('div', { class: 'sec-title', text: title }),
+    h('div', { class: 'metrics usage-metrics' },
+      h('div', null, '调用', h('b', { text: `${group.calls} 次` })),
+      h('div', null, 'token', h('b', { text: fmtWindow(group.total_tokens) })),
+      h('div', null, '估算费用', h('b', {
+        class: group.cost_usd === null ? 'usage-cost none' : 'usage-cost',
+        text: fmtCost(group.cost_usd),
+        title: group.cost_usd === null
+          ? '所有调用都查不到模型价格 —— 只能给 token 数'
+          : '按 OpenRouter 挂牌价估算，非实际账单',
+      }))),
+    // 有模型查不到价 → 说清楚，别让"费用"这一格看起来像全额
+    unpriced
+      ? h('p', { class: 'hint', text: `其中 ${unpriced} 个模型在目录里查不到价格，只统计了 token、未计入费用。` })
+      : null,
+    (group.models || []).map(usageModelRow))
+}
+
+/** 总览页的花费一行摘要 —— 明细与重置在「模型」页。 */
+function usageSummaryLine(usage) {
+  if (!usage) {
+    return h('div', { class: 'hint', text: '后端还没返回 usage 字段 —— 重启服务后可见' })
+  }
+  const t = usage.today || {}
+  const all = usage.total || {}
+  if (!all.calls) {
+    return h('div', { class: 'hint', text: '还没有调用记录 —— 聊一句就有了（详见「模型」页）' })
+  }
+  return h('div', null,
+    h('div', { class: 'kv' },
+      h('span', { class: 'k', text: '今日' }),
+      h('span', { class: 'v', text: t.calls
+        ? `${t.calls} 次　${fmtWindow(t.total_tokens)} token　${fmtCost(t.cost_usd)}`
+        : '今天还没调用过' })),
+    h('div', { class: 'kv' },
+      h('span', { class: 'k', text: '累计' }),
+      h('span', { class: 'v', text: `${all.calls} 次　${fmtWindow(all.total_tokens)} token　${fmtCost(all.cost_usd)}` })),
+    h('p', { class: 'hint', text: '费用按 OpenRouter 挂牌价估算，非实际账单；按模型分组与重置见「模型」页。' }))
+}
+
+/**
+ * 成本面板 —— 今日 + 累计。
+ * `onReset` 传进来才显示「重置统计」按钮（只有模型页给，避免总览页误触）。
+ */
+function usagePanel(usage, onReset) {
+  if (!usage) {
+    return card(
+      h('div', { class: 'sec-title', text: '花费' }),
+      h('div', { class: 'hint', text: '后端还没返回 usage 字段 —— 重启服务后可见' }))
+  }
+  const groups = [
+    usageGroup('今日', usage.today, '今天还没有调用过 LLM'),
+    usageGroup('累计', usage.total, '还没有任何调用记录 —— 聊一句就有了'),
+  ]
+  if (onReset) {
+    groups.push(h('div', { class: 'filter-row' },
+      h('button', {
+        class: 'btn', type: 'button', text: '重置统计',
+        title: '清空 store/usage_ledger.jsonl（只清花费统计，不动聊天记录与记忆）',
+        onclick: onReset,
+      })))
+  }
+  // 估算口径的免责声明 —— 后端也在 note 里给了，前端只负责显示
+  if (usage.note) groups.push(h('p', { class: 'hint', text: usage.note }))
+  return h('div', { class: 'usage-panel' }, ...groups)
+}
+
 function impClass(n) { return n >= 8 ? 'imp hi' : n >= 5 ? 'imp mid' : 'imp lo' }
 
 // ── 页面：总览 ────────────────────────────────────────────
@@ -216,6 +335,10 @@ async function renderOverview(view) {
         h('div', null, '记忆条数', h('b', { text: String(totalMem) })),
         h('div', null, '聊天消息', h('b', { text: String(totalMsg) })),
         h('div', null, '心跳超时', h('b', { text: `${state.heartbeat_timeout_s}s` }))),
+      // 花费摘要：总览只看一眼，详情与重置在「模型」页
+      card(
+        h('div', { class: 'sec-title', text: '花费（估算）' }),
+        usageSummaryLine(state.usage)),
       card(
         h('div', { class: 'sec-title', text: '运行环境' }),
         h('div', { class: 'kv' }, h('span', { class: 'k', text: 'store' }), h('span', { class: 'v', text: state.store_dir })),
@@ -1626,6 +1749,7 @@ async function renderModel(view) {
   if (store.flash) { kids.push(banner(store.flash.text, store.flash.kind)); store.flash = null }
   kids.push(
     modelStatusCard(cur),
+    usagePanelNode(),
     card(
       h('div', { class: 'sec-title', text: '连接方式' }),
       modeRow, modeDesc,
@@ -1700,6 +1824,22 @@ function modelStatusCard(cur) {
     ...(cur.api_key && cur.api_key.perm_hint
       ? [h('p', { class: 'hint', text: cur.api_key.perm_hint })]
       : []))
+}
+
+// 成本面板接在模型页：换脑决策与花费直接相关，放一起看。
+// 用 /api/state 的 usage（store.state 里已有，route() 拉过），不必再发一次请求。
+function usagePanelNode() {
+  const usage = store.state && store.state.usage
+  const onReset = async () => {
+    if (!window.confirm('清空花费统计？只删 store/usage_ledger.jsonl，聊天记录与记忆都不动。')) return
+    try {
+      await api('/api/usage/reset', { method: 'POST' })
+      await route()
+    } catch (e) {
+      banner(`重置失败：${e.message}`, 'error')
+    }
+  }
+  return usagePanel(usage, onReset)
 }
 
 const PAGES = [

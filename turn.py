@@ -27,6 +27,8 @@ from core.llm_runtime import fast_thinking_effort, short_err, thinking_effort
 from core.logging_config import log
 from core.personas import rule_reply
 from core.tokens import estimate_tokens
+from core.types import Usage
+from core import usage_ledger
 
 import chatlog
 import context
@@ -188,6 +190,14 @@ class _TurnRun:
     turn_reasoning: str = ""     # 最终答复那一轮的思考内容（落盘，下一回合回传）
     # 实际送进提示词的新事件 (id, last_ts)（装配段写入；只有完整成功的回合才标记已读）
     events_delivered: List[Tuple[str, float]] = field(default_factory=list)
+    # 本回合各次 LLM 调用的 token 用量（每项 = (用途, Usage)）。
+    # 流式下 usage 单独成尾帧，所以要在这里攒着，收尾时统一记账。
+    usages: List[Tuple[str, "Usage"]] = field(default_factory=list)
+
+    def note_usage(self, purpose: str, usage: Optional["Usage"]) -> None:
+        """攒一条用量。usage 为 None（端点没给）就丢掉，不记噪音行。"""
+        if usage is not None:
+            self.usages.append((purpose, usage))
 
 
 # ── 流式工具调用累积 ─────────────────────────────────────
@@ -672,6 +682,8 @@ async def _fast_ack_round(llm: LLMClient, npc_id: str, messages: List[Dict[str, 
     try:
         async for chunk in llm.stream(messages, tools=None,
                                       reasoning_effort=fast_thinking_effort(store_dir)):
+            if chunk.usage is not None:
+                run.note_usage("fast_ack", chunk.usage)
             if chunk.has_content:
                 parts.append(chunk.content)
                 run.full_parts.append(chunk.content)
@@ -742,6 +754,8 @@ async def _stream_llm_rounds(llm: LLMClient, npc_id: str, persona: Dict[str, Any
         async for chunk in llm.stream(messages,
                                       tools=round_tools,
                                       reasoning_effort=thinking_effort(store_dir)):
+            if chunk.usage is not None:
+                run.note_usage("closing" if closing else "talk", chunk.usage)
             if chunk.has_reasoning:
                 round_reasoning.append(chunk.reasoning)
             if chunk.has_content:
@@ -899,6 +913,22 @@ async def _closing_frames(llm: Optional[LLMClient], npc_id: str, persona: Dict[s
             yield _sse({"type": "audio", "audio": tts.to_base64(audio), "voice": voice})
 
 
+def _record_usages(usages: List[Tuple[str, Usage]], model: str,
+                   store_dir: Optional[Path]) -> None:
+    """把本回合攒下的 usage 逐条落账本（同步；调用方负责挪线程）。
+
+    每条独立 try —— 一条写失败不该连累其它条。model 为空（没大脑）时直接跳过。
+    """
+    if not model:
+        return
+    for purpose, usage in usages:
+        try:
+            usage_ledger.record(usage, model, purpose=purpose, store_dir=store_dir)
+        except Exception as exc:      # 记账是旁路，吞掉
+            log.warning("usage_record_one_failed", purpose=purpose,
+                        error=str(exc)[:120])
+
+
 async def stream_turn(*, llm: Optional[LLMClient], npc_id: str, message: str,
                       persona: Dict[str, Any], observation: Any = None,
                       capabilities: Optional[List[dict]] = None,
@@ -985,6 +1015,16 @@ async def stream_turn(*, llm: Optional[LLMClient], npc_id: str, message: str,
         async for frame in _closing_frames(llm, npc_id, persona, run, trace,
                                            wants_voice, store_dir, scheduler):
             yield frame
+        # 成本记账：把本回合各轮攒下的 usage 落账本。放在收尾帧之后、done 之前 ——
+        # 记账是旁路，写失败只告警（usage_ledger.record 内部吞异常），不影响回合。
+        # 走 to_thread：append 是同步文件 IO，别卡事件循环。
+        if run.usages:
+            model = getattr(llm, "model", "") or ""
+            try:
+                await asyncio.to_thread(_record_usages, run.usages, model, store_dir)
+            except Exception as exc:
+                log.warning("usage_record_failed", npc_id=npc_id,
+                            error=short_err(exc, store_dir=store_dir))
         # 回合收尾：一条 turn_trace（结构化日志 + 可选 JSONL）。先置位再发 —— to_thread 被
         # 取消也不至于 finally 再发一条；trace 写失败只告警（_emit_turn_trace 内吞掉），不影响回合。
         trace_sent = True
@@ -995,3 +1035,11 @@ async def stream_turn(*, llm: Optional[LLMClient], npc_id: str, message: str,
         if not trace_sent:
             # 断连 / 取消兜底：此时不能再 await，同步发（同上面 chatlog 落盘的理由）
             _emit_turn_trace(trace.record(npc_id, message, run, store_dir=store_dir))
+            # 断连时 usage 已经拿到了，一样要记账 —— 否则"用户关页面"就等于白嫖。
+            # 这里同样不能 await，同步写（异常路径，量极小）。
+            if run.usages:
+                try:
+                    _record_usages(run.usages, getattr(llm, "model", "") or "", store_dir)
+                except Exception as exc:
+                    log.warning("usage_record_failed", npc_id=npc_id,
+                                error=short_err(exc, store_dir=store_dir))

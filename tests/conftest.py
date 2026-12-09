@@ -21,7 +21,7 @@ if str(ROOT) not in sys.path:
 
 from core.base import ProviderProtocol          # noqa: E402
 from core.client import LLMClient, LLMResponse  # noqa: E402
-from core.types import StreamChunk              # noqa: E402
+from core.types import StreamChunk, Usage       # noqa: E402
 
 
 # ── 假 Provider ───────────────────────────────────────────
@@ -44,6 +44,9 @@ class FakeProvider(ProviderProtocol):
         self.chat_calls: List[dict] = []
         self.stream_calls: List[dict] = []
         self._used = 0
+        # 每个 turn 可带 "usage": {"prompt_tokens": .., "completion_tokens": ..}；
+        # 不带则不吐 usage 帧（模拟端点没开 include_usage / 不返回 usage）。
+        self.usages_seen: List[Usage] = []
 
     @property
     def model_name(self) -> str:
@@ -74,7 +77,7 @@ class FakeProvider(ProviderProtocol):
             tool_calls=calls,
             finish_reason="tool_calls" if calls else "stop",
             model=self.model_name,
-            usage=None,
+            usage=turn.get("usage"),
             reasoning=turn.get("reasoning", ""),
         )
 
@@ -112,6 +115,13 @@ class FakeProvider(ProviderProtocol):
                 model=self.model_name, index=idx)
 
         idx += 1
+        # usage 尾帧：与真实 provider 一致（排在 finish_reason 之后，单独一帧）。
+        raw_usage = turn.get("usage")
+        if raw_usage is not None:
+            usage = Usage.from_any(raw_usage)
+            self.usages_seen.append(usage)
+            idx += 1
+            yield StreamChunk(model=self.model_name, index=idx, usage=usage)
         yield StreamChunk(finish_reason="tool_calls" if turn.get("tool_calls") else "stop",
                           model=self.model_name, index=idx)
 

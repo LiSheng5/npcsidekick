@@ -487,6 +487,38 @@ select {
   max-width: 980px;
 }
 
+/* ── 成本面板 ── */
+.usage-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* 汇总三格的数字别被长模型名挤掉 */
+.usage-metrics b {
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-cost {
+  margin-left: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* 查不到价格时：弱化显示，避免读成 "$0 = 免费" */
+.usage-cost.none {
+  color: var(--text-faint);
+  font-weight: 400;
+  font-size: 12px;
+}
+
+/* 模型名列宽一点 —— 模型名普遍较长（deepseek-v4.1-flash 这类） */
+.kv .k.usage-model {
+  width: 180px;
+  word-break: break-all;
+}
+
 .mem-row {
   display: flex;
   align-items: flex-start;

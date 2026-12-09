@@ -36,10 +36,10 @@ from typing import Any, AsyncGenerator, AsyncIterator, Dict, List, Optional
 import httpx
 
 from core.base import ProviderProtocol
-from core.config_flags import env_text
+from core.config_flags import env_flag, env_text
 from core.logging_config import log
 from core.settings import DEFAULT_MAX_TOKENS, DEFAULT_TEMPERATURE
-from core.types import LLMResponse, StreamChunk
+from core.types import LLMResponse, StreamChunk, Usage
 
 # Anthropic 要求显式声明协议版本；不带头会 400（不是可选参数的默认值）
 ANTHROPIC_VERSION = "2023-06-01"
@@ -159,6 +159,62 @@ def _thinking_rejected(exc: AnthropicError, body: dict) -> bool:
     return "thinking" in str(exc).lower()
 
 
+def _cache_rejected(exc: AnthropicError, body: dict) -> bool:
+    """这个 400 是不是"端点不认缓存标记"？是的话调用方会去掉标记重发一次。
+
+    与 _thinking_rejected 同一套思路：按报错文案判据，比维护"哪些端点支持缓存"
+    的名单可靠（名单一定会过期）。自建 Anthropic 兼容代理、部分云厂商代理不认
+    cache_control，报错里一定带 cache_control 或 cache breakpoint 字样。
+    """
+    if exc.status_code != 400 or not _has_cache_marks(body):
+        return False
+    text = str(exc).lower()
+    return ("cache_control" in text or "cache breakpoint" in text
+            or "cache control" in text)
+
+
+def _has_cache_marks(body: dict) -> bool:
+    """请求体里有没有我们打的缓存标记（顶层 / system / tools 任一处）。"""
+    if not isinstance(body, dict):
+        return False
+    if "cache_control" in body:
+        return True
+    for block in body.get("system") or []:
+        if isinstance(block, dict) and "cache_control" in block:
+            return True
+    for tool in body.get("tools") or []:
+        if isinstance(tool, dict) and "cache_control" in tool:
+            return True
+    return False
+
+
+def _strip_cache_marks(body: dict) -> dict:
+    """去掉请求体里所有缓存标记（端点不认时的重发用）。
+
+    system 要退回字符串形状 —— 不认 cache_control 的端点通常也不认 block 数组形式的
+    system（那是缓存功能引入的），退回字符串最保险。
+    """
+    out = {k: v for k, v in body.items() if k != "cache_control"}
+
+    system = out.get("system")
+    if isinstance(system, list):
+        texts = [str(b.get("text") or "") for b in system
+                 if isinstance(b, dict) and b.get("type") == "text"]
+        cleaned = [{k: v for k, v in b.items() if k != "cache_control"}
+                   for b in system if isinstance(b, dict)]
+        # 只有单块且是纯文本时退回字符串（与未开启缓存时完全一致）
+        if len(cleaned) == 1 and cleaned[0].get("type") == "text":
+            out["system"] = "".join(texts)
+        else:
+            out["system"] = cleaned
+
+    tools = out.get("tools")
+    if isinstance(tools, list):
+        out["tools"] = [{k: v for k, v in t.items() if k != "cache_control"}
+                        if isinstance(t, dict) else t for t in tools]
+    return out
+
+
 async def _sse_events(lines: AsyncIterator[str]) -> AsyncGenerator[dict, None]:
     """SSE 行流 → 事件对象（只解析 `data:` 的 JSON）。
 
@@ -201,7 +257,10 @@ class _ToolCall:
 class _Usage:
     """OpenAI 风格的 usage（上层只做展示/记账，字段名对齐 prompt/completion）。"""
 
-    def __init__(self, prompt_tokens: int = 0, completion_tokens: int = 0):
+    def __init__(self, prompt_tokens: Any = 0, completion_tokens: Any = 0):
+        # 收 Any 而非 int：调用方传的是 `usage.get("input_tokens")`，端点不返回
+        # usage 时就是 None。None 由下面的 `or 0` 兜住 —— 行为与标 int 时完全一致，
+        # 只是不再骗类型检查器说「这里一定是 int」。
         self.prompt_tokens = int(prompt_tokens or 0)
         self.completion_tokens = int(completion_tokens or 0)
         self.total_tokens = self.prompt_tokens + self.completion_tokens
@@ -261,7 +320,7 @@ class AnthropicProvider(ProviderProtocol):
 
     def chat(
         self,
-        messages: List[Dict[str, str]],
+        messages: List[Dict[str, Any]],
         tools: Optional[List[dict]] = None,
         tool_choice: str = "auto",
         temperature: Optional[float] = None,
@@ -275,15 +334,24 @@ class AnthropicProvider(ProviderProtocol):
         try:
             data = self._post(body)
         except AnthropicError as exc:
-            if not _thinking_rejected(exc, body):
+            if _thinking_rejected(exc, body):
+                # 该模型/网关不认思考参数 → 去掉思考重发一次（否则每轮都 400）
+                log.warning("anthropic_thinking_rejected", model=self._model,
+                            error=str(exc)[:160])
+                body = self._payload(messages, tools, tool_choice, temperature,
+                                     max_tokens, reasoning_effort, stream=False,
+                                     force_no_thinking=True)
+                data = self._post(body)
+            elif _cache_rejected(exc, body):
+                # 该端点不认缓存标记（自建代理 / 部分云厂商代理）→ 去掉标记重发。
+                # 自动降级，用户不必手动关 NPC_PROMPT_CACHE。
+                log.warning("anthropic_cache_rejected", model=self._model,
+                            error=str(exc)[:160],
+                            hint="该端点不支持 prompt 缓存；可设 NPC_PROMPT_CACHE=0 关掉重试")
+                body = _strip_cache_marks(body)
+                data = self._post(body)
+            else:
                 raise
-            # 该模型/网关不认思考参数 → 去掉思考重发一次（否则每轮都 400）
-            log.warning("anthropic_thinking_rejected", model=self._model,
-                        error=str(exc)[:160])
-            body = self._payload(messages, tools, tool_choice, temperature,
-                                 max_tokens, reasoning_effort, stream=False,
-                                 force_no_thinking=True)
-            data = self._post(body)
 
         content: List[str] = []
         reasoning: List[str] = []
@@ -322,7 +390,7 @@ class AnthropicProvider(ProviderProtocol):
 
     async def stream(
         self,
-        messages: List[Dict[str, str]],
+        messages: List[Dict[str, Any]],
         tools: Optional[List[dict]] = None,
         tool_choice: str = "auto",
         temperature: Optional[float] = None,
@@ -340,14 +408,23 @@ class AnthropicProvider(ProviderProtocol):
                 yield chunk
             return
         except AnthropicError as exc:
-            # 已经吐过内容就不能重来（台词会重复一遍）；只有"思考参数被拒"才值得重发
-            if emitted or not _thinking_rejected(exc, body):
+            # 已经吐过内容就不能重来（台词会重复一遍）；
+            # 只有"思考参数被拒"或"缓存标记被拒"才值得重发，且都只在首包之前。
+            if emitted:
                 raise
-        log.warning("anthropic_thinking_rejected", model=self._model, stream=True,
-                    error="端点不接受思考参数，去掉后重发一次")
-        body = self._payload(messages, tools, tool_choice, temperature,
-                             max_tokens, reasoning_effort, stream=True,
-                             force_no_thinking=True)
+            if _thinking_rejected(exc, body):
+                log.warning("anthropic_thinking_rejected", model=self._model, stream=True,
+                            error="端点不接受思考参数，去掉后重发一次")
+                body = self._payload(messages, tools, tool_choice, temperature,
+                                     max_tokens, reasoning_effort, stream=True,
+                                     force_no_thinking=True)
+            elif _cache_rejected(exc, body):
+                log.warning("anthropic_cache_rejected", model=self._model, stream=True,
+                            error="端点不接受缓存标记，去掉后重发一次",
+                            hint="可设 NPC_PROMPT_CACHE=0 关掉重试")
+                body = _strip_cache_marks(body)
+            else:
+                raise
         async for chunk in self._chunks(body):
             yield chunk
 
@@ -356,6 +433,10 @@ class AnthropicProvider(ProviderProtocol):
         chunk_index = 0
         model = self._model
         finish = "stop"
+        # usage 分两处到：message_start 带 input_tokens（+缓存），message_delta 带
+        # 累计的 output_tokens。分开攒，最后合成一个 Usage 跟着终止帧发出去。
+        usage_in: Dict[str, Any] = {}
+        usage_out: Dict[str, Any] = {}
         # 按 content block 序号攒思考块：Anthropic 的思考是"块内增量"，signature
         # 单独一条 delta 才到，拼齐了才能回传
         open_thinking: Dict[int, dict] = {}
@@ -366,7 +447,9 @@ class AnthropicProvider(ProviderProtocol):
             kind = str(event.get("type") or "")
 
             if kind == "message_start":
-                model = str((event.get("message") or {}).get("model") or model)
+                message = event.get("message") or {}
+                model = str(message.get("model") or model)
+                usage_in = dict(message.get("usage") or {})
                 continue
 
             if kind == "error":
@@ -428,17 +511,24 @@ class AnthropicProvider(ProviderProtocol):
                 continue
 
             if kind == "message_delta":
-                stop = (event.get("delta") or {}).get("stop_reason")
+                delta_obj = event.get("delta") or {}
+                stop = delta_obj.get("stop_reason")
                 if stop:
                     finish = _FINISH.get(str(stop), finish)
+                # output_tokens 是累计值，最后一次 message_delta 才是终值
+                if event.get("usage"):
+                    usage_out = dict(event["usage"])
                 continue
 
             # ping / message_stop / 未知事件：不产出 chunk
 
         if body.get("thinking"):
             self._remember_thinking(message_thinking, tool_ids)
-        # 终止原因单独一帧（OpenAI 侧也是最后一个 chunk 才带 finish_reason）
-        yield StreamChunk(finish_reason=finish, model=model, index=chunk_index + 1)
+        # 终止原因单独一帧（OpenAI 侧也是最后一个 chunk 才带 finish_reason），
+        # usage 跟着这一帧一起走 —— 两个来源合成一个 Usage。
+        merged_usage = {**usage_in, **usage_out} if (usage_in or usage_out) else None
+        yield StreamChunk(finish_reason=finish, model=model, index=chunk_index + 1,
+                          usage=Usage.from_any(merged_usage) if merged_usage else None)
 
     # ── HTTP 层 ─────────────────────────────────────────────
 
@@ -693,6 +783,16 @@ class AnthropicProvider(ProviderProtocol):
                  if str(m.get("role")) == "system"]
         return "\n\n".join(p for p in parts if p)
 
+    def _system_blocks(self, messages: List[Dict[str, Any]]) -> List[dict]:
+        """system 消息 → 顶层 system 的 block 数组（开启缓存时用）。
+
+        为什么要 block 数组：cache_control 只能挂在 content block 上，字符串形式的
+        system 挂不了。语义与 _system_text 完全一致（多条按空行连成一段），
+        只是包成 `[{"type":"text","text":...}]`。
+        """
+        text = self._system_text(messages)
+        return [{"type": "text", "text": text}] if text else []
+
     def _payload(self, messages: List[Dict[str, Any]],
                  tools: Optional[List[dict]], tool_choice: str,
                  temperature: Optional[float], max_tokens: Optional[int],
@@ -731,9 +831,70 @@ class AnthropicProvider(ProviderProtocol):
                 body["tool_choice"] = choice
         if stream:
             body["stream"] = True
+        self._apply_cache_control(body, tools)
         # 透传最后合并：用户能覆盖上面任何一项（含思考参数）
         body.update(self._user_body())
         return body
+
+    # ── Prompt 缓存 ───────────────────────────────────────────
+
+    def _apply_cache_control(self, body: Dict[str, Any],
+                             tools: Optional[List[dict]]) -> None:
+        """给请求体打缓存标记（原地改 body）。
+
+        两条配合使用，缺一不可：
+
+        1. **顶层 `cache_control` = 自动缓存**。断点会自动前移到最后一个可缓存块，
+           随对话增长自己走 —— 多轮对话正是它的场景，不用手动维护断点位置。
+        2. **system 与 tools 上各一个显式断点**。因为自动缓存会被思考模式切换打掉
+           （快回复段关思考、主循环开思考 → 消息缓存失效），而 system / tools 的
+           缓存**不受思考参数影响**，是三段式下最稳的那部分。
+
+        显式断点共占 2 个槽（上限 4 个），自动缓存再占 1 个，不会撞上限。
+
+        低于最小可缓存长度（约 1024 token，Haiku 2048）时服务端静默跳过缓存、
+        不报错 —— 所以这里不用自己估算长度，够不着只是没收益，不会 400。
+        """
+        if not self._cache_enabled():
+            return
+
+        ttl = self._cache_ttl()
+        marker: Dict[str, Any] = {"type": "ephemeral"}
+        if ttl:
+            marker["ttl"] = ttl
+
+        # system：字符串 → block 数组，才能挂 cache_control
+        system_text = body.get("system")
+        if isinstance(system_text, str) and system_text:
+            body["system"] = [{"type": "text", "text": system_text,
+                               "cache_control": dict(marker)}]
+
+        # tools：断点打在**最后一个**工具上（缓存的是整个 tools 前缀）
+        tool_list = body.get("tools")
+        if isinstance(tool_list, list) and tool_list:
+            tool_list[-1] = {**tool_list[-1], "cache_control": dict(marker)}
+
+        # 顶层自动缓存：让断点跟着对话往前走
+        body["cache_control"] = dict(marker)
+
+    def _cache_enabled(self) -> bool:
+        """缓存开关（现读环境变量，可热切）。默认**开**。
+
+        关掉的理由：端点不支持（比如自建 Anthropic 兼容代理、Azure 代理）时
+        cache_control 是未知字段，可能 400。默认开是因为官方端点明确支持，
+        而不支持的端点可以用 NPC_PROMPT_CACHE=0 一键关掉。
+        """
+        return env_flag("NPC_PROMPT_CACHE", True)
+
+    def _cache_ttl(self) -> str:
+        """缓存 TTL（现读）：默认 5 分钟（不写 ttl 字段）；"1h" = 一小时。
+
+        5 分钟对本项目够用：NPC 陪伴是连续对话，回合间隔通常在几分钟内，
+        每次命中还会把 TTL 续上。一小时 TTL 写入贵一倍，只有缓存能复用 5 次以上
+        才划算 —— 陪伴场景下用户离开一小时后回来，缓存本来也用不上了。
+        """
+        raw = env_text("NPC_PROMPT_CACHE_TTL").strip().lower()
+        return "1h" if raw in ("1h", "1hour", "3600") else ""
 
     @staticmethod
     def _tool_choice(tool_choice: str) -> Optional[dict]:
