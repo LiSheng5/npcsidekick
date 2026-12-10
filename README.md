@@ -174,7 +174,7 @@ NPC 陪伴场景的 system（角色卡 + 规矩）与工具定义逐回合完全
 两个容易踩的点：
 
 - **思考模式切换会让消息缓存失效**。本服务是三段式（快回复段关思考、主循环开思考），每次切换都会打掉消息缓存 —— 所以显式断点必须打在 `system` 与 `tools` 上（**这两处不受思考参数影响**），不能只靠顶层自动缓存。
-- **前缀太短不会缓存也不报错**。Anthropic 最小约 1024 token（Haiku 2048）、OpenAI 1024 起；裸角色卡 + 3 个动作工具约 870 token，**单靠 system + tools 够不到门槛**，实际要靠自动缓存把历史也纳入前缀才有收益。
+- **前缀太短不会缓存也不报错**。Anthropic 最小约 1024 token（Haiku 2048）、OpenAI 1024 起。按项目自带的 `estimate_tokens` 口径（CJK 1 token/字、ASCII 4 字符/token，与 trace 里 `system` / `tools` 同源）实测，`cang` 卡 system **约 500**、`remember` + `recall` + 3 个动作工具 **约 580**（`remember` 一个就占近 300），合计 **约 1080** —— 正好卡在门槛边缘：只有记忆工具、没有动作时约 **900**（明确够不到），带上 `check_player_log` 时约 **1300**（明确过线）。所以别指望单靠 system + tools 稳定命中，且本地估算比真实分词器偏大（JSON schema 通常更省），实际要靠自动缓存把历史也纳入前缀才有收益。
 
 端点不认缓存标记（自建 Anthropic 兼容代理、部分云厂商代理）时，400 会被识别并**自动去掉标记重发一次**（日志 `anthropic_cache_rejected`）；要彻底关掉设 `NPC_PROMPT_CACHE=0`。TTL 默认 5 分钟（每次命中续上，陪伴场景够用），`NPC_PROMPT_CACHE_TTL=1h` 改一小时（写入贵一倍）。
 - 档位玩家自选，不做自动切换；对话场景推荐 `off` 或 `low`（控制台「模型」页有同样提示）。
@@ -370,7 +370,14 @@ MOD 侧配置（`NPCSidekickSims4.json`，默认关闭事件上报，完成游�
 
 ## 角色卡
 
-一张角色卡 = 一个 NPC = `personas/{id}.json` 一个文件，加文件即加角色，改完存盘即生效，不用重启。字段（身份、性格、说话风格、语气锚点、忌讳、兜底台词、同义词族、音色、关系网）见 [personas/_角色卡说明.md](personas/_角色卡说明.md)，空白模板在 `personas/_模板.json`。文件名即游戏侧认的 `npc_id`；以 `_` 开头的文件是模板/说明/备份（如 `_cang_原版备份.json` 是换主角前的原版卡留档），不算 NPC、不会被加载。
+一张角色卡 = 一个 NPC = `personas/{id}.json` 一个文件，加文件即加角色，改完存盘即生效，不用重启。文件名即游戏侧认的 `npc_id`；以 `_` 开头的文件是示例/说明/备份（如 `_cang_原版备份.json` 是换主角前的原版卡留档），不算 NPC、不会被加载。
+
+**除 `id` 外所有字段都是可选的**，人设有两条路线二选一：
+
+- **自由人设**（`profile`）：一段自由文本，原样进系统提示词 —— 想怎么写就怎么写；写了它，`identity` / `personality` / `speech_style` / `voice_samples` / `taboos` 全部忽略。
+- **结构化**（老字段）：不写 `profile` 就按老字段拼，老卡不用迁移。
+
+其余字段（兜底台词 `rules`、同义词族 `entity_synonyms`、音色 `voice`、关系网 `relations`）两条路线通用。逐字段说明见 [personas/_角色卡说明.md](personas/_角色卡说明.md)，填好的示例在 `personas/_模板.json`。
 
 ## 测试
 

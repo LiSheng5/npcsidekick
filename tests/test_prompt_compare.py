@@ -28,14 +28,20 @@ def test_legacy_prompt_keeps_persona_and_old_rules():
     current = pc.build_legacy_prompt(PERSONA)
     now = __import__("core.personas", fromlist=["build_system_prompt"]).build_system_prompt(PERSONA)
 
-    head = now.partition("规矩:")[0]
+    head = now.rpartition("规矩:")[0]                    # 与脚本同口径：真规矩段在最后
     assert current.startswith(head)                     # 人设前缀照搬
     assert current.endswith(pc.LEGACY_RULES)
     assert "先查记忆（recall）" in current               # 旧规矩的措辞
     assert "台词要短" not in current                     # 新加的规矩不在旧版里
     assert "【相关记忆】" not in current
     assert "台词要短" in now and "【相关记忆】" not in now
-    assert len(now) > len(current)                      # 规矩确实变长了
+    # 规矩段曾压到比旧版短，但 12-10 为了治「光说不做」加回了「台词和工具同一次回复
+    # 一起给」+「收尾/做不做由你判断」，现在又比旧版略长 —— 长度关系不再作为断言，
+    # 只钉行为锚点：这几个必须只在现规矩里、旧规矩里没有。
+    for anchor in ("把台词和工具调用一起给出来", "说不说收尾也由你判断",
+                   "recall 查记忆", "别重复下达"):
+        assert anchor in now
+        assert anchor not in current
 
 
 def test_sentence_count_handles_cjk_and_ascii():

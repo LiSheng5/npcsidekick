@@ -280,11 +280,63 @@ def test_build_system_prompt_includes_persona_fields():
         "voice_samples": ["别追跑得快的。"], "taboos": ["烧湿柴"],
     })
 
-    assert "部落的老猎手" in prompt and "寡言直接" in prompt and "短句" in prompt
+    assert "身份：部落的老猎手" in prompt
+    assert "性格：寡言直接" in prompt
+    assert "说话风格：短句" in prompt
     assert "别追跑得快的。" in prompt
-    assert "你绝不会烧湿柴" in prompt
+    assert "禁忌" in prompt and "- 烧湿柴" in prompt
+    assert "你绝不会烧湿柴" not in prompt       # 不再拼出「你绝不会绝不…」式双重否定
     assert "recall" in prompt                     # 接地：涉及往事直接 recall 查记忆
     assert "不知道" in prompt                     # 接地：查不到就说不知道，绝不编造
+
+
+def test_build_system_prompt_persona_lines_do_not_mangle_first_person():
+    """标签式人设行：第一人称 identity 不会被拼成「你是我是贝拉…。。」这种病句。"""
+    from core.personas import build_system_prompt
+
+    prompt = build_system_prompt({"identity": "我是贝拉，哥特家的女主人。"})
+
+    assert "身份：我是贝拉，哥特家的女主人。" in prompt
+    assert "你是我是" not in prompt
+    assert "。。" not in prompt
+
+
+def test_build_system_prompt_profile_wins_over_structured_fields():
+    """自由人设（profile）原样进提示词，结构化人设字段全部忽略。"""
+    from core.personas import build_system_prompt
+
+    prompt = build_system_prompt({
+        "profile": "你是一个嘴硬心软的钟表匠。\n说话爱用比喻。",
+        "identity": "不该出现的老猎手",
+        "personality": "不该出现的寡言",
+        "speech_style": "不该出现的短句",
+        "voice_samples": ["不该出现的台词"],
+        "taboos": ["不该出现的禁忌"],
+    })
+
+    assert "你是一个嘴硬心软的钟表匠。\n说话爱用比喻。" in prompt
+    for ghost in ("老猎手", "寡言", "短句", "不该出现的台词", "不该出现的禁忌"):
+        assert ghost not in prompt
+    assert "规矩:" in prompt                       # 规矩段照常追加
+
+
+def test_build_system_prompt_profile_accepts_list_of_lines():
+    """profile 也可以写成字符串数组（一行一条）。"""
+    from core.personas import build_system_prompt
+
+    prompt = build_system_prompt({"profile": ["你是钟表匠。", "", "说话爱用比喻。"]})
+
+    assert "你是钟表匠。\n说话爱用比喻。" in prompt
+
+
+def test_build_system_prompt_blank_card_still_works():
+    """一张只有 id 的卡也能跑：给个兜底身份，规矩照常。"""
+    from core.personas import build_system_prompt
+
+    prompt = build_system_prompt({"id": "x"})
+
+    assert "你是一个游戏角色。" in prompt
+    assert "规矩:" in prompt
 
 def test_build_system_prompt_drops_observation_param():
     """observation 参数已删 —— 观测走【当前情况】块，system 是固定层（利于前缀缓存）。"""
@@ -297,12 +349,16 @@ def test_build_system_prompt_drops_observation_param():
     assert "当前情况" not in prompt
 
 def test_system_prompt_rules_for_short_replies_and_pending():
-    """新规矩：动手前先出台词、台词要短、进行中/待确认的事别重复下达也别吹成做成了。"""
+    """新规矩：台词和工具调用同一次回复一起给、收尾由模型自己判断、台词要短、
+    进行中/待确认的事别重复下达也别吹成做成了。"""
     from core.personas import build_system_prompt
 
     prompt = build_system_prompt({"identity": "老猎手"})
 
-    assert "先用一句台词回应，再调用工具" in prompt
+    assert "把台词和工具调用一起给出来" in prompt
+    assert "却不调工具，等于没做" in prompt      # 光说不做是明确禁止的
+    assert "说不说收尾也由你判断" in prompt       # 收尾不强制，交给模型
+    assert "不想做、不该做或做不到就别调工具" in prompt   # 做不做也由模型判断
     assert "涉及往事或答应过的事" in prompt and "recall 查记忆" in prompt
     assert "台词要短" in prompt and "一到三句" in prompt
     assert "别重复下达" in prompt and "别说成已经做成了" in prompt

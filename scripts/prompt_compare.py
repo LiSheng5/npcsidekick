@@ -4,6 +4,14 @@
 「台词要短」「【最近发生】里的进行中别重复下达」。这些改动对回复长度、句数、
 recall 调用、先说话再调工具的比例有没有影响，靠这张表看。
 
+后来的改动：规矩段从 6 条压成 5 条（合并「不编造」两条、拆短执行模型那段长句），
+行为锚点一个没少 —— 所以现在「现规矩」比「旧规矩」**更短**，长度差是负的。
+
+再后来的改动（12-10）：第 2 条从「先说一句台词，再调用工具」改成「台词和工具调用在
+同一次回复里一起给；只说台词不调工具等于没做」，并把「工具完成后用一句台词收尾」
+单独提成第 3 条。起因是实测发现模型有约 30% 概率只给台词不给工具调用（台词说
+「拿去吧」但钱没给出去）。改后同一批真实历史 16 次实测从 11/16 提到 16/16。
+
 做法：
   · `LEGACY_RULES` 里存改动前的规矩文本（原文照抄）；
   · 人设前缀与现实现共用（`build_system_prompt` 的「规矩:」之前那段照搬），只换规矩段；
@@ -79,7 +87,8 @@ def build_legacy_prompt(persona: Dict[str, Any]) -> str:
     这样两版只在规矩上有差别，长度差就是规矩改动带来的。
     """
     current = build_system_prompt(persona)
-    head, marker, _tail = current.partition(_RULES_MARKER)
+    # rpartition：角色卡的自由人设（profile）里万一也写了「规矩:」，真正的规矩段在最后
+    head, marker, _tail = current.rpartition(_RULES_MARKER)
     if not marker:
         raise RuntimeError("现提示词里找不到「规矩:」段 —— 本脚本需要跟着 build_system_prompt 改")
     return head + LEGACY_RULES

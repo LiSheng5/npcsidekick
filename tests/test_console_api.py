@@ -41,6 +41,19 @@ def test_list_personas(tmp_store, write_persona, make_app_client):
     assert items[1]["name"] == "苍"
 
 
+def test_list_personas_shows_profile_when_no_identity(tmp_store, write_persona, make_app_client):
+    """只写 profile（自由人设）的卡：列表/关系网的简介取 profile 首行，不留空。"""
+    write_persona("cang", identity="", personality="", speech_style="",
+                  profile="你是钟表匠。\n说话爱用比喻。")
+    client = make_app_client()
+
+    item = client.get("/api/personas").json()["personas"][0]
+    assert item["identity"] == "你是钟表匠。"
+
+    node = client.get("/api/relationships").json()["nodes"][0]
+    assert node["identity"] == "你是钟表匠。"
+
+
 def test_list_personas_reports_broken_file(tmp_store, persona_dir, make_app_client):
     (persona_dir / "bad.json").write_text("{坏", encoding="utf-8")
     client = make_app_client()

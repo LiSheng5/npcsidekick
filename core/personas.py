@@ -60,41 +60,70 @@ def read_persona(path: Path) -> Dict[str, Any]:
     return data
 
 
+def _profile_text(persona: Dict[str, Any]) -> str:
+    """自由人设文本（`profile` 字段）：字符串原样；字符串列表按行拼。其它类型当没写。"""
+    raw = persona.get("profile")
+    if isinstance(raw, str):
+        return raw.strip()
+    if isinstance(raw, list):
+        return "\n".join(str(item).strip() for item in raw if str(item).strip()).strip()
+    return ""
+
+
+def persona_blurb(persona: Dict[str, Any]) -> str:
+    """一句话简介（控制台列表/关系网展示用，不进提示词）：优先 identity，其次 profile 首行。"""
+    identity = str(persona.get("identity") or "").strip()
+    if identity:
+        return identity
+    profile = _profile_text(persona)
+    return profile.splitlines()[0].strip() if profile else ""
+
+
+# 规矩段：整场不变的固定层，措辞在这里集中维护（scripts/prompt_compare.py 靠「规矩:」切分）。
+# 早期 6 条压成 4 条：合并"不编造"两条、把执行模型那段长句拆短。
+# 保留了与运行时耦合的锚点 —— recall 工具、【最近发生】的进行中/待确认，别再删。
+_RULES = """规矩:
+1. 只输出角色说的话（台词），不写旁白或舞台说明，也不要提“调用工具/函数/参数”。
+2. 决定要做一件事，就在这一次回复里把台词和工具调用一起给出来：先说台词，紧接着调工具。只说“我去煮饭”“拿去吧”却不调工具，等于没做。不想做、不该做或做不到就别调工具，直接用台词回绝。
+3. 工具返回的结果就是事实。说不说收尾也由你判断：台词已经说清了就直接结束；只有结果和台词说的不一样（没做成、做失败了）才补一句说明。
+4. 只说上文里有的事实；不知道就说不知道，绝不编造。涉及往事或答应过的事，先 recall 查记忆，查到就按原文回答。
+5. 台词要短：一到三句，别长篇大论。【最近发生】里标“进行中/待确认”的事还没有结果：别重复下达，也别说成已经做成了。"""
+
+# 人设三字段的标签（标签式而不是"你是{identity}。"：第一人称/第三人称都写得下，不会拼出病句）
+_PERSONA_FIELDS = (("identity", "身份"), ("personality", "性格"), ("speech_style", "说话风格"))
+
+
 def build_system_prompt(persona: Dict[str, Any]) -> str:
-    """角色卡 JSON 编译成系统提示词（含台词纪律与"查不到就说不知道"的接地要求）。
+    """角色卡 JSON 编译成系统提示词（人设段 + 规矩段，含"查不到就说不知道"的接地要求）。
+
+    人设段两种写法，二选一：
+      · 写了 `profile`（自由文本）→ **原样注入**，其余 identity/personality/speech_style/
+        voice_samples/taboos 全部忽略 —— 玩家想怎么写就怎么写；
+      · 没写 `profile` → 按老字段拼（标签式），老卡 100% 兼容，不用迁移。
 
     观测不进这里（system 是整场不变的固定层，利于前缀缓存）——
     游戏观测由 context.assemble 放进最后一条 user 的【当前情况】块。
     """
-    lines = [
-        f"你是{persona.get('identity') or '一个游戏角色'}。",
-        f"性格: {persona.get('personality') or '友善'}。",
-        f"说话风格: {persona.get('speech_style') or '自然'}。",
-    ]
-    samples = persona.get("voice_samples") or []
-    if isinstance(samples, list) and samples:
-        lines.append("你说过的台词（语气和用词严格按这些来）:")
-        lines.extend(f"- 「{s}」" for s in samples)
-    taboos = persona.get("taboos") or []
-    if isinstance(taboos, list) and taboos:
-        lines.append(f"禁忌: 你绝不会{'、'.join(str(t) for t in taboos)}。")
-
-    lines.extend([
-        "规矩:",
-        "1. 你只输出角色说的话（台词）。不要出现“调用工具/函数/参数”之类的说法，"
-        "也不要写旁白或舞台说明。",
-        "2. 动作就是你的工具调用：做不做由你自己判断——该做就直接调对应的工具，"
-        "它会在游戏里真的执行，拿到的结果就是事实（做成了就说做成了，没做成别假装）；"
-        "判断不该做、做不到或不想做，就别调工具，直接用台词回绝"
-        "（回绝也是你的回答，没有别人替你拍板，也不用等谁批准）。"
-        "台词用自然语言表达（例如“我去煮饭”），不要描述工具调用本身。"
-        "需要动手时，先用一句台词回应，再调用工具。",
-        "3. 只依据上文出现的事实回答。不知道就说不知道，绝不编造。",
-        "4. 涉及往事或答应过的事：不确定就直接 recall 查记忆，查到就按原文回答；"
-        "查不到就说不知道，绝不编造。",
-        "5. 台词要短：一般一到三句，不要长篇大论。",
-        "6. 【最近发生】里标「进行中」或「待确认」的事还没有结果：别重复下达，也别说成已经做成了。",
-    ])
+    profile = _profile_text(persona)
+    lines: List[str] = []
+    if profile:
+        lines.append(profile)
+    else:
+        for key, label in _PERSONA_FIELDS:
+            value = str(persona.get(key) or "").strip()
+            if value:
+                lines.append(f"{label}：{value}")
+        samples = persona.get("voice_samples") or []
+        if isinstance(samples, list) and samples:
+            lines.append("你说过的台词（语气和用词严格按这些来）:")
+            lines.extend(f"- 「{s}」" for s in samples)
+        taboos = persona.get("taboos") or []
+        if isinstance(taboos, list) and taboos:
+            lines.append("禁忌（绝不会做、也不会说）:")
+            lines.extend(f"- {t}" for t in taboos)
+        if not lines:                      # 一张完全空白的卡也给个身份，别让模型裸奔
+            lines.append("你是一个游戏角色。")
+    lines.append(_RULES)
     return "\n".join(lines)
 
 

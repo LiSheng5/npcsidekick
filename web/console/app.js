@@ -1253,22 +1253,23 @@ async function reportResult(npcId, actionName, ok, note, host) {
 
 // ── 页面：角色卡 ──────────────────────────────────────────
 
+// 新建卡的骨架：除 id 外全是可选的。想怎么写就怎么写，用不上的键直接删掉。
 const NEW_PERSONA_TPL = {
-  id: '', name: '', identity: '', personality: '', speech_style: '',
-  voice_samples: [], taboos: [], voice: '', relations: [],
+  id: '', name: '', profile: '', voice: '', relations: [],
   rules: { replies: {}, fallback: '嗯。' },
   entity_synonyms: {},
 }
 
 // 角色卡字段的中文说明（同一份内容也在 personas/_角色卡说明.md 里）
 const FIELD_HELP = [
-  ['id', '编号', '本文件的名字（不含 .json），可用字母（含大写）/数字/下划线/点/连字符，长度 1–64，必须与文件名一致'],
-  ['name', '显示名', '游戏里怎么称呼它，例如 哥特贝拉'],
-  ['identity', '身份', '它是谁、干什么的、处在什么处境（一两句话）'],
-  ['personality', '性格', '脾气秉性、在意什么、怕什么'],
-  ['speech_style', '说话风格', '长短句、口癖、语气（"短句不废话"比"很酷"管用）'],
-  ['voice_samples', '语气锚点', '写 2~3 句它真会说的话，让模型抓住语气'],
-  ['taboos', '忌讳', '它绝不会做的事 / 不会说的话'],
+  ['id', '编号', '唯一必填：本文件的名字（不含 .json），可用字母（含大写）/数字/下划线/点/连字符，长度 1–64，必须与文件名一致'],
+  ['profile', '自由人设', '一段自由文本，原样进系统提示词 —— 想怎么写就怎么写。写了它，下面 identity/personality/speech_style/voice_samples/taboos 全部忽略'],
+  ['name', '显示名', '游戏里怎么称呼它，例如 哥特贝拉（不填就显示 id）'],
+  ['identity', '身份', '不用 profile 时生效：它是谁、干什么的、处在什么处境'],
+  ['personality', '性格', '不用 profile 时生效：脾气秉性、在意什么、怕什么'],
+  ['speech_style', '说话风格', '不用 profile 时生效：长短句、口癖、语气（"短句不废话"比"很酷"管用）'],
+  ['voice_samples', '语气锚点', '不用 profile 时生效：写几句它真会说的话，让模型抓住语气'],
+  ['taboos', '忌讳', '不用 profile 时生效：它绝不会做的事 / 不会说的话'],
   ['rules', '降级兜底', '只在没接上大模型时用：replies = 关键词→回复，fallback = 万能回复'],
   ['entity_synonyms', '同义词族', '同一东西的多种叫法归到一个标准词，供记忆检索（可留空）'],
   ['voice', '音色', 'TTS 音色名（要装 edge-tts 才有声），留空用默认'],
@@ -1293,7 +1294,7 @@ const keptNote = () => (store.state && store.state.delete_kept_note)
   || '（数据在 store/ 保留，删卡不连带删记忆）'
 
 async function renderPersonas(view) {
-  view.replaceChildren(pageHead('角色卡', 'personas/{id}.json —— 一张卡一个 NPC；改完保存即生效（空白模板：personas/_模板.json）',
+  view.replaceChildren(pageHead('角色卡', 'personas/{id}.json —— 一张卡一个 NPC；改完保存即生效（示例：personas/_模板.json）',
     h('button', { class: 'btn', text: '刷新', onclick: () => route() })))
   const box = h('div', { class: 'mem-list' }, stateBlock('', '加载中…'))
   const newId = h('input', { class: 'input narrow', placeholder: '新 NPC id，如 cang' })
@@ -1382,7 +1383,7 @@ async function openPersona(box, npcId, tpl) {
         },
       })),
     area,
-    h('p', { class: 'hint', text: '逐字段中文说明见下表；空白模板在 personas/_模板.json（复制 → 改名成你的 id → 替换【…】文字）。' }),
+    h('p', { class: 'hint', text: '除 id 外字段全是可选的：写个 profile 自由文本就能跑，用不上的键直接删掉。完整示例在 personas/_模板.json（复制 → 改名成你的 id → 改成你的内容）。' }),
     fieldHelp()))
 }
 

@@ -32,7 +32,8 @@ from fastapi import APIRouter, HTTPException, Request
 
 from core.logging_config import log
 from core.paths import resolve_store, valid_npc_id
-from core.personas import PersonaError, persona_files, persona_path, read_persona
+from core.personas import (PersonaError, persona_blurb, persona_files, persona_path,
+                           read_persona)
 from http_util import json_body
 
 import chatlog
@@ -238,7 +239,7 @@ def _routes_personas(router: APIRouter, ctx: _ConsoleCtx) -> None:
                 item["error"] = str(exc)
             else:
                 item["name"] = data.get("name") or path.stem
-                item["identity"] = data.get("identity", "")
+                item["identity"] = persona_blurb(data)
             items.append(item)
         return {"personas": items}
 
@@ -335,7 +336,7 @@ def _routes_relationships(router: APIRouter, ctx: _ConsoleCtx) -> None:
                 nodes[pid] = node
                 continue
             node["name"] = data.get("name") or pid
-            node["identity"] = data.get("identity", "")
+            node["identity"] = persona_blurb(data)
             relations = data.get("relations")
             if isinstance(relations, list):
                 for rel in relations:
