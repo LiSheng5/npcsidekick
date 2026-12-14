@@ -10,8 +10,11 @@
   3. 待确认：同步等待超时、至今没回报（state=unknown）—— 「…— 没收到回应，
      不确定是否已做成，已 X 秒」
 两类分开写；保留优先级 = 观测 > 待确认 > 进行中 > 最近结果；
-过期清理（先写「没做成: 一直没等到结果」卡）在 /api/talk 开始时已完成，
+过期清理（只告警、不写卡）在 /api/talk 开始时已完成，
 近况层只读 pending.alive()，不会把已过期条目显示成进行中。
+
+动作结果**不写记忆卡**（2026-12-14 用户拍板「全不记」），所以「最近动作结果」这一组
+只会出现历史遗留的 category == "action" 条目，新动作不再往里写。
 """
 from __future__ import annotations
 
@@ -55,12 +58,11 @@ def test_timeout_action_lands_in_unknown_not_failure_card(tmp_store, write_perso
     assert "没做成" not in user
 
 
-# ── running → 「进行中」；回报到达 → 「最近结果」 ──────────
+# ── running → 「进行中」；回报到达 → 销账离开 ──────────────
 
-def test_running_moves_to_results_after_report(tmp_store, write_persona,
-                                               make_app_client, make_provider):
-    """running 动作出现在「进行中」；回报到达后，下一回合它出现在「最近结果」，
-    不再出现在进行中。"""
+def test_running_leaves_in_progress_after_report(tmp_store, write_persona,
+                                                make_app_client, make_provider):
+    """running 动作出现在「进行中」；回报到达后销账，下一回合不再出现（动作结果不写卡）。"""
     write_persona("cang")
     provider = make_provider(turns=[
         {"text": "", "tool_calls": [{"name": "cook", "arguments": {"dish": "面"}}]},
@@ -92,17 +94,17 @@ def test_running_moves_to_results_after_report(tmp_store, write_persona,
 
     assert kinds(res)[-1] == "done"
     user = provider.stream_calls[-1]["messages"][-1]["content"]
-    assert "最近动作结果：" in user
-    assert "完成: 面煮好了" in user                    # 回报写卡后进「最近结果」
     assert "进行中" not in user                       # 已销账，不再"进行中"
+    assert "最近动作结果：" not in user               # 动作结果不写卡 → 没有这一组
+    assert memory.load_card("cang", store_dir=tmp_store) == []
 
 
-# ── TTL 过期 → 「没做成: 一直没等到结果」，离开「待确认」 ──
+# ── TTL 过期 → 清掉待定、离开「待确认」（不写卡）────────────
 
-def test_expired_pending_becomes_failure_card_not_unknown(tmp_store, write_persona,
-                                                          make_app_client, make_provider,
-                                                          monkeypatch):
-    """TTL 过期后出现「没做成: 一直没等到结果」，且不再出现在待确认。"""
+def test_expired_pending_leaves_unknown_without_card(tmp_store, write_persona,
+                                                     make_app_client, make_provider,
+                                                     monkeypatch):
+    """TTL 过期后清掉待定、不再出现在待确认；动作结果不写卡（没有失败卡）。"""
     write_persona("cang")
     monkeypatch.setenv("NPC_EXECUTE_TIMEOUT", "0.05")
     monkeypatch.setenv("NPC_PENDING_TTL", "0")
@@ -122,11 +124,9 @@ def test_expired_pending_becomes_failure_card_not_unknown(tmp_store, write_perso
 
     assert kinds(res)[-1] == "done"
     user = provider.stream_calls[-1]["messages"][-1]["content"]
-    assert "最近动作结果：" in user
-    assert "没做成: 一直没等到结果" in user            # 过期 → 失败卡
     assert "待确认" not in user                       # 已出 pending，不再"待确认"
-    assert [e["content"] for e in memory.load_card("cang", store_dir=tmp_store)] == [
-        "没做成: 一直没等到结果"]
+    assert "没做成" not in user                       # 过期不写卡
+    assert memory.load_card("cang", store_dir=tmp_store) == []
 
 
 # ── 截断优先级 + 日志 ─────────────────────────────────────

@@ -11,10 +11,11 @@ from conftest import CAPS, FakeExecutor, frames, kinds, text_of
 
 # ── /api/talk：动作 = LLM 直接调用的工具（大脑同步转发 mod 执行）──
 
-def test_talk_action_executes_via_mod_then_writes_memory(tmp_store, write_persona,
-                                                         make_app_client, make_provider):
-    """大脑同步转发 mod 的 execute_url → 结果当场回上下文继续推理 + 写进记忆卡（协议 §3）。
+def test_talk_action_executes_via_mod_and_returns_tool_result(tmp_store, write_persona,
+                                                             make_app_client, make_provider):
+    """大脑同步转发 mod 的 execute_url → 结果当场回上下文继续推理（协议 §3）。
 
+    动作结果**不写记忆卡**（2026-12-14 用户拍板「全不记」）：结果已经作为工具消息回到上下文。
     流末尾的 action 帧只是"本回合已执行的动作"的记录，mod 不需要照它做任何事。
     """
     write_persona("cang")
@@ -43,15 +44,14 @@ def test_talk_action_executes_via_mod_then_writes_memory(tmp_store, write_person
     assert payload["call_id"] == record["call_id"]              # 帧里的 id 与发给 mod 的一致
     assert {k: v for k, v in payload.items() if k != "call_id"} == {
         "npc_id": "cang", "action": "cook", "params": {"dish": "面"}, "mod": "mygame"}
-    # 结果当场写卡 + 第二轮上下文里带上工具结果
-    assert [e["content"] for e in memory.load_card("cang",
-                                                   store_dir=tmp_store)] == ["完成: 面煮好了"]
+    # 结果不写卡（只作为工具消息回上下文）
+    assert memory.load_card("cang", store_dir=tmp_store) == []
     tool_msg = provider.stream_calls[1]["messages"][-1]
     assert tool_msg["role"] == "tool" and "面煮好了" in tool_msg["content"]
 
 def test_talk_action_failure_is_not_pretended(tmp_store, write_persona,
                                               make_app_client, make_provider):
-    """执行接口连不上 = 失败：不写"完成"，让 LLM 自己圆场（协议 §3）。"""
+    """执行接口连不上 = 失败：工具消息如实说没做成，让 LLM 自己圆场（协议 §3）。"""
     write_persona("cang")
     provider = make_provider(turns=[
         {"text": "", "tool_calls": [{"name": "cook", "arguments": {"dish": "面"}}]},
@@ -63,8 +63,7 @@ def test_talk_action_failure_is_not_pretended(tmp_store, write_persona,
 
     res = client.post("/api/talk", json={"npc_id": "cang", "message": "做饭", "mod": "mygame"})
 
-    assert [e["content"] for e in memory.load_card("cang", store_dir=tmp_store)] == [
-        "没做成: 执行接口没接上（RuntimeError）"]
+    assert memory.load_card("cang", store_dir=tmp_store) == []      # 动作结果不写卡
     tool_msg = provider.stream_calls[1]["messages"][-1]
     assert tool_msg["role"] == "tool" and tool_msg["content"].startswith("没做成")
     assert text_of(res) == "灶好像坏了，没做成。"
@@ -100,9 +99,9 @@ def test_talk_action_timeout_is_unknown_not_failure(tmp_store, write_persona, ma
     assert text_of(res) == "灶是不是坏了……"
     assert kinds(res).count("action") == 1
 
-def test_talk_action_timeout_late_report_writes_memory(tmp_store, write_persona, make_app_client,
+def test_talk_action_timeout_late_report_clears_pending(tmp_store, write_persona, make_app_client,
                                                        make_provider, monkeypatch):
-    """超时后 mod 晚到的成功回报（带 call_id）→ 正确写"完成"卡。"""
+    """超时后 mod 晚到的成功回报（带 call_id）→ 精确销账；动作结果不写卡。"""
     write_persona("cang")
     monkeypatch.setenv("NPC_EXECUTE_TIMEOUT", "0.05")
     provider = make_provider(turns=[
@@ -121,14 +120,13 @@ def test_talk_action_timeout_late_report_writes_memory(tmp_store, write_persona,
         "call_id": call_id, "mod": "mygame"})
 
     assert res.json()["matched"] is True
-    assert [e["content"] for e in memory.load_card("cang", store_dir=tmp_store)] == [
-        "完成: 其实煮好了"]
+    assert memory.load_card("cang", store_dir=tmp_store) == []      # 动作结果不写卡
     assert len(client.app.state.pending) == 0
 
-def test_talk_action_timeout_without_report_expires_into_failure(tmp_store, write_persona,
-                                                                 make_app_client, make_provider,
-                                                                 monkeypatch):
-    """超时登记的动作一直没回报 → TTL 到点写一条失败记忆（"没做成: 一直没等到结果"）。"""
+def test_talk_action_timeout_without_report_expires(tmp_store, write_persona,
+                                                    make_app_client, make_provider,
+                                                    monkeypatch):
+    """超时登记的动作一直没回报 → TTL 到点清掉待定（只告警，不写卡）。"""
     write_persona("cang")
     monkeypatch.setenv("NPC_EXECUTE_TIMEOUT", "0.05")
     monkeypatch.setenv("NPC_PENDING_TTL", "0")
@@ -148,8 +146,7 @@ def test_talk_action_timeout_without_report_expires_into_failure(tmp_store, writ
     client.post("/api/talk", json={"npc_id": "cang", "message": "好了没"})   # 下一轮开头顺手 expire
 
     assert len(client.app.state.pending) == 0
-    assert [e["content"] for e in memory.load_card("cang", store_dir=tmp_store)] == [
-        "没做成: 一直没等到结果"]
+    assert memory.load_card("cang", store_dir=tmp_store) == []      # 过期只告警，不写卡
 
 def test_talk_action_running_is_not_recorded(tmp_store, write_persona, make_app_client,
                                              make_provider):
@@ -172,10 +169,10 @@ def test_talk_action_running_is_not_recorded(tmp_store, write_persona, make_app_
     record = frames(res)[-2]["action"]
     assert record["ok"] is False and record["status"] == "running"   # 帧里如实带结果
 
-def test_talk_running_action_registers_pending_then_report_writes_once(tmp_store, write_persona,
-                                                                      make_app_client,
-                                                                      make_provider):
-    """mod 回 running → 登记 call_id；带 call_id 回报写卡**一次**；重复回报不再写（协议 §4）。"""
+def test_talk_running_action_registers_pending_then_report_clears_it(tmp_store, write_persona,
+                                                                    make_app_client,
+                                                                    make_provider):
+    """mod 回 running → 登记 call_id；带 call_id 回报精确销账（不写卡）；重复回报 matched=false。"""
     write_persona("cang")
     provider = make_provider(turns=[
         {"text": "", "tool_calls": [{"name": "cook", "arguments": {"dish": "面"}}]},
@@ -197,15 +194,14 @@ def test_talk_running_action_registers_pending_then_report_writes_once(tmp_store
         "call_id": call_id, "mod": "mygame"})
 
     assert first.status_code == 200 and first.json()["matched"] is True
-    assert [e["content"] for e in memory.load_card("cang", store_dir=tmp_store)] == [
-        "完成: 面煮好了"]
+    assert memory.load_card("cang", store_dir=tmp_store) == []      # 动作结果不写卡
     assert len(pending) == 0                                   # 精确销账
 
     again = client.post("/api/action_result", json={
         "npc_id": "cang", "action": "cook", "ok": True, "note": "面煮好了", "call_id": call_id})
 
     assert again.status_code == 200 and again.json()["matched"] is False
-    assert len(memory.load_card("cang", store_dir=tmp_store)) == 1   # 重复回报不写第二遍
+    assert memory.load_card("cang", store_dir=tmp_store) == []      # 重复回报照样不写
 
 def test_talk_action_unknown_status_is_not_recorded_as_done(tmp_store, write_persona,
                                                             make_app_client, make_provider):
@@ -223,8 +219,7 @@ def test_talk_action_unknown_status_is_not_recorded_as_done(tmp_store, write_per
 
     record = frames(res)[-2]["action"]
     assert record["status"] == "failed" and record["ok"] is False
-    assert [e["content"] for e in memory.load_card("cang", store_dir=tmp_store)] == [
-        "没做成: 回了个怪词"]
+    assert memory.load_card("cang", store_dir=tmp_store) == []      # 动作结果不写卡
 
 def test_talk_action_failed_status_is_not_recorded_as_done(tmp_store, write_persona,
                                                            make_app_client, make_provider):
@@ -242,13 +237,12 @@ def test_talk_action_failed_status_is_not_recorded_as_done(tmp_store, write_pers
 
     record = frames(res)[-2]["action"]
     assert record["status"] == "failed" and record["ok"] is False
-    assert [e["content"] for e in memory.load_card("cang", store_dir=tmp_store)] == [
-        "没做成: 锅烧干了"]
+    assert memory.load_card("cang", store_dir=tmp_store) == []      # 动作结果不写卡
 
 def test_talk_chat_action_roundtrip_with_report(tmp_store, write_persona,
                                                 make_app_client, make_provider):
     """chat 动作（CAPS 第三个动作）全链路：下发执行 → running 登记 → action 帧 →
-    带 call_id 回报写卡销账。此前 chat 只有"工具定义包含"断言，执行路径零覆盖。
+    带 call_id 回报销账。此前 chat 只有"工具定义包含"断言，执行路径零覆盖。
     """
     write_persona("cang")
     provider = make_provider(turns=[
@@ -276,19 +270,18 @@ def test_talk_chat_action_roundtrip_with_report(tmp_store, write_persona,
     assert record["ok"] is True
     assert text_of(res) == "她说了想喝汤。"
 
-    # 带 call_id 回报 → 写卡一次并精确销账
+    # 带 call_id 回报 → 精确销账（动作结果不写卡）
     report = client.post("/api/action_result", json={
         "npc_id": "cang", "action": "chat", "ok": True, "note": "聊过了，她说想喝汤",
         "call_id": call["payload"]["call_id"], "mod": "mygame"})
 
     assert report.json()["matched"] is True
-    assert [e["content"] for e in memory.load_card("cang", store_dir=tmp_store)] == [
-        "完成: 聊过了，她说想喝汤"]
+    assert memory.load_card("cang", store_dir=tmp_store) == []
     assert len(client.app.state.pending) == 0
 
 def test_talk_two_action_rounds_emit_two_frames(tmp_store, write_persona, make_app_client,
                                                 make_provider):
-    """同一回合连续调两个动作工具：两轮转发、两条写卡、两个 action 帧。"""
+    """同一回合连续调两个动作工具：两轮转发、两个 action 帧（动作结果不写卡）。"""
     write_persona("cang")
     provider = make_provider(turns=[
         {"text": "", "tool_calls": [{"name": "cook", "arguments": {"dish": "面"}}]},
@@ -307,8 +300,7 @@ def test_talk_two_action_rounds_emit_two_frames(tmp_store, write_persona, make_a
 
     assert len(executor.calls) == 2
     assert kinds(res).count("action") == 2
-    assert [e["content"] for e in memory.load_card("cang", store_dir=tmp_store)] == [
-        "完成: 面煮好了", "完成: 走到厨房了"]
+    assert memory.load_card("cang", store_dir=tmp_store) == []      # 动作结果不写卡
 
 def test_talk_tool_budget_exhausted_still_speaks(tmp_store, write_persona, make_app_client,
                                                  make_provider):
@@ -405,7 +397,7 @@ def test_talk_mixed_memory_and_action_in_one_round(tmp_store, write_persona, mak
                                    "mod": "mygame"})
 
     assert [e["content"] for e in memory.load_card("cang", store_dir=tmp_store)] == [
-        "玩家爱吃面", "完成: 面煮好了"]
+        "玩家爱吃面"]                                          # 只剩 remember 写的这条
 
 def test_talk_without_execute_url_gets_no_action_tools(tmp_store, write_persona,
                                                        make_app_client, make_provider):
@@ -637,8 +629,7 @@ def test_invalid_action_args_blocked_before_mod(tmp_store, write_persona, make_a
     assert kinds(res).count("action") == 1                 # 只有合法那次进帧
     trace = json.loads(trace_file.read_text("utf-8").splitlines()[0])
     assert trace["tools"][0]["status"] == "invalid_args" and trace["tools"][0]["ok"] is False
-    assert [e["content"] for e in memory.load_card("cang", store_dir=tmp_store)] == [
-        "完成: 面煮好了"]
+    assert memory.load_card("cang", store_dir=tmp_store) == []      # 动作结果不写卡
 
 def test_validate_off_keeps_old_passthrough(tmp_store, write_persona, make_app_client,
                                             make_provider, monkeypatch):

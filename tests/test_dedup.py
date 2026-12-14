@@ -61,8 +61,7 @@ def test_same_name_different_params_goes_through(tmp_store, write_persona, make_
     assert len(executor.calls) == 1                    # 煮汤正常下发给 mod
     record = [f["action"] for f in frames(res) if f["type"] == "action"][0]
     assert record["params"] == {"dish": "汤"} and record["status"] == "done"
-    assert [e["content"] for e in memory.load_card("cang",
-                                                   store_dir=tmp_store)] == ["完成: 面煮好了"]
+    assert memory.load_card("cang", store_dir=tmp_store) == []      # 动作结果不写卡
     tool_msg = provider.stream_calls[-1]["messages"][-1]
     assert "没有重复下达" not in tool_msg["content"]
 

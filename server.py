@@ -3,7 +3,7 @@
 端点：
   POST /api/capabilities   mod 报到：声明能力清单（白名单唯一闸门）+ 执行接口 + 心跳
   POST /api/talk           对话：SSE 流式（delta / action / audio / done 帧）
-  POST /api/action_result  动作结果回报 → 确定性写记忆卡（可选通道，长动作才用）
+  POST /api/action_result  动作结果回报 → 只销账，不写记忆卡（可选通道，长动作才用）
   POST /api/events         玩家行为库写入（Sims 4 mod：对这个 NPC 的互动 + 一般行为）
   GET  /api/events         玩家行为库调试查询（kind=to_npc / by_player）
   POST /api/tts            语音合成（独立输出通道，不属于 mod 契约）
@@ -12,9 +12,9 @@
 
 执行模型：**动作 = LLM 直接调用的工具**。
   记忆工具由本进程执行；动作工具由本服务**同步调用** mod 的 `execute_url`（协议 §3），
-  结果作为工具消息回上下文继续推理，并**当场写进记忆卡** —— 同步拿到结果就不用回报；
+  结果作为工具消息回上下文继续推理（**不写记忆卡** —— 2026-12-14 用户拍板「全不记」）；
   长动作 / 结果不确定（running / 超时 unknown）除外，按 call_id 走 `/api/action_result`
-  回报对账（详见 README「执行结果与『不确定』契约」）。
+  回报销账（详见 README「执行结果与『不确定』契约」）。
 
 两条通道严格分离（台词只走 delta 帧，流末尾的 action 帧只是"已执行动作"的记录）：
   · 台词通道 = SSE 的 delta 帧，只有角色说的话
@@ -30,7 +30,6 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -204,24 +203,6 @@ def _require_npc_id(npc_id: str) -> str:
     return npc_id
 
 
-def _note_from_params(action: str, params: Any) -> str:
-    """回报没带 note 时，用登记的动作参数拼一句描述（没参数就返回空串 → 写卡回落到动作名）。"""
-    if isinstance(params, dict) and params:
-        detail = "，".join(f"{k}={v}" for k, v in params.items())
-        return f"{action}（{detail}）"
-    return ""
-
-
-# 待定动作 TTL 到点还没回报时的失败文案（"没做成: " 前缀由 memory.add_action_result 加）
-PENDING_EXPIRED_NOTE = "一直没等到结果"
-
-# 旧 mod 回报不带 call_id，HTTP 重试会把同一份回报投递多遍 —— 同 key 短窗内只写一次卡
-LEGACY_REPORT_DEDUP_S = 10.0
-
-# "迟到回报可覆盖的过期失败卡"登记上限（call_id → 失败卡；超出丢最老的）
-_EXPIRED_CARDS_MAX = 256
-
-
 # ── 应用 ─────────────────────────────────────────────────
 
 @dataclass
@@ -239,56 +220,19 @@ class _GameCtx:
     executor: Optional[Any]
     started_at: float
     summary_scheduler: turn.SummaryScheduler = field(default_factory=turn.SummaryScheduler)
-    # 迟到回报要能纠正"TTL 到点已写下的失败卡"：call_id → {npc_id, action, entry_id}，取一次即弃
-    expired_cards: "OrderedDict[str, Dict[str, Any]]" = field(default_factory=OrderedDict)
-    # 旧 mod 回报（无 call_id）的短窗去重账：(npc_id, action, ok, note) → 最近一次回报时间
-    legacy_reports: Dict[tuple, float] = field(default_factory=dict)
     locks: Dict[str, asyncio.Lock] = field(default_factory=dict)
 
     def lock_for(self, npc_id: str) -> asyncio.Lock:
         return self.locks.setdefault(npc_id, asyncio.Lock())
 
     async def expire_pending_actions(self) -> None:
-        """TTL 到点还没等到回报的动作 → 写一条失败记忆（顺手清理，不开后台任务）。
+        """TTL 到点还没等到回报的动作 → 顺手清掉（不开后台任务），只告警不写卡。
 
-        `/api/talk` 开始与 `/api/action_result` 到达时各调一次；写卡在 `lock_for(npc_id)` 内
-        （与正在跑的回合串行），失败不连累请求本身。写下的失败卡登记进 `expired_cards` ——
-        回报迟到几秒才到的话可以来覆盖这张卡（同一动作不留两条记录）。
+        动作结果全不记（2026-12-14 用户拍板），所以这里没有"写失败卡 / 迟到回报覆盖"那套。
         """
         for info in self.pending_actions.expire():
             log.warning("pending_action_expired", call_id=info["call_id"],
                         npc_id=info["npc_id"], action=info["action"])
-            entry_id = None
-            try:
-                async with self.lock_for(info["npc_id"]):
-                    entry = await asyncio.to_thread(
-                        memory.add_action_result, info["npc_id"], info["action"], False,
-                        PENDING_EXPIRED_NOTE, store_dir=self.store_dir)
-                entry_id = entry.get("id") if isinstance(entry, dict) else None
-            except Exception as exc:    # 写卡失败只是少一条记忆，别把请求打挂
-                log.warning("pending_expire_memory_failed", npc_id=info["npc_id"],
-                            action=info["action"],
-                            error=short_err(exc, store_dir=self.store_dir))
-            self.expired_cards[info["call_id"]] = {"npc_id": info["npc_id"],
-                                                   "action": info["action"],
-                                                   "params": info.get("params"),
-                                                   "entry_id": entry_id}
-            while len(self.expired_cards) > _EXPIRED_CARDS_MAX:
-                self.expired_cards.popitem(last=False)
-
-    def replace_expired_card(self, stale: Dict[str, Any], ok: bool, note: str) -> Dict[str, Any]:
-        """迟到的真实回报覆盖 TTL 到点写下的失败卡：删旧卡按真实结果重写（同步，交线程池）。
-
-        entry_id 为空 = 当时失败卡就没写成 —— 直接按真实结果补一条即可。
-        """
-        if stale.get("entry_id"):
-            try:
-                memory.delete_entry(stale["npc_id"], stale["entry_id"], store_dir=self.store_dir)
-            except Exception as exc:
-                log.warning("expired_card_delete_failed", npc_id=stale["npc_id"],
-                            error=short_err(exc, store_dir=self.store_dir))
-        return memory.add_action_result(stale["npc_id"], stale["action"], ok, note,
-                                        store_dir=self.store_dir)
 
 
 def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
@@ -374,18 +318,13 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
 
     @app.post("/api/action_result")
     async def action_result(request: Request):
-        """长动作回报。匹配规则（协议 §4）：
+        """长动作回报（协议 §4）：**只销账，不写记忆卡**。
 
-        1. 带 `call_id` 且命中登记 → 写卡；`note` 为空时用登记的 `params` 拼一句描述。
-           **先销账、后清理过期** —— 反过来会让 TTL 边界秒级迟到的回报被 expire 先扫掉
-        2. 带 `call_id` 但登记已被 TTL 清掉（失败卡已写）→ 迟到的真实结果**覆盖**那张失败卡
-           （同一动作不留两条记录），`matched=true`
-        3. 带 `call_id` 但没命中（重复回报 / 未知）→ **不写卡**（同一次动作不能写两遍），
-           仍返回 200，`matched=false`
-        4. 不带 `call_id`（旧 mod）→ 先按 `(npc_id, action)` 取最早的登记（FIFO），
-           **无论命中与否都写卡** —— 旧 mod 的回报不能丢；但同一 `(npc_id, action, ok, note)`
-           短窗（`LEGACY_REPORT_DEDUP_S`）内的重复投递只写一次（旧 mod 重试会投递多遍），
-           这种被去重的回报返回 `deduped=true`
+        动作结果全不记（2026-12-14 用户拍板）：回报只是把 pending 里那条销掉，
+        让它离开近况层的「进行中 / 待确认」。
+        1. 带 `call_id` 且命中登记 → 销账，`matched=true`
+        2. 带 `call_id` 但没命中（重复回报 / 未知 / 已被 TTL 清掉）→ 仍返回 200，`matched=false`
+        3. 不带 `call_id`（旧 mod）→ 按 `(npc_id, action)` 取最早的登记（FIFO）
         """
         body = await json_body(request)
         npc_id = _require_npc_id(_require_text(body, "npc_id"))
@@ -410,51 +349,19 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
             # 只刷新已报到过的 mod；不带 mod 就不猜是哪一个。
             ctx.registry.touch(mod.strip())
 
-        stale: Optional[Dict[str, Any]] = None
         if call_id:
-            # 先销账再清理过期（顺序见 docstring 1/2）
-            info = ctx.pending_actions.resolve(call_id)
-            if info is None:
-                stale = ctx.expired_cards.pop(call_id, None)
-                if stale is not None and (stale["npc_id"], stale["action"]) != (npc_id, action):
-                    log.warning("action_result_stale_mismatch", npc_id=npc_id,
-                                action=action, call_id=call_id)
-                    stale = None
-            if info is None and stale is None:
+            matched = ctx.pending_actions.resolve(call_id) is not None
+            if not matched:
                 log.warning("action_result_unmatched", npc_id=npc_id, action=action,
                             call_id=call_id)
                 return {"ok": True, "npc_id": npc_id, "entry": None, "matched": False}
-            matched = True
         else:
-            key = (npc_id, action, ok, note.strip())
-            seen_at = ctx.legacy_reports.get(key)
-            now = time.time()
-            if seen_at is not None and now - seen_at <= LEGACY_REPORT_DEDUP_S:
-                log.warning("action_result_legacy_deduped", npc_id=npc_id,
-                            action=action, ok=ok)
-                return {"ok": True, "npc_id": npc_id, "entry": None,
-                        "matched": False, "deduped": True}
-            ctx.legacy_reports[key] = now
-            for old_key, ts in list(ctx.legacy_reports.items()):
-                if now - ts > LEGACY_REPORT_DEDUP_S:
-                    del ctx.legacy_reports[old_key]
-            info = ctx.pending_actions.resolve_legacy(npc_id, action)
-            matched = info is not None
+            matched = ctx.pending_actions.resolve_legacy(npc_id, action) is not None
 
         await ctx.expire_pending_actions()  # 每个回报到达顺手清理过期待定动作（§4）
-        record = info or stale
-        if record is not None and not note.strip():
-            note = _note_from_params(action, record.get("params"))   # 回报没写 note → 用登记信息补
-
-        async with ctx.lock_for(npc_id):
-            if stale is not None:
-                entry = await asyncio.to_thread(ctx.replace_expired_card, stale, ok, note)
-            else:
-                entry = await asyncio.to_thread(memory.add_action_result, npc_id, action,
-                                                ok, note, store_dir=ctx.store_dir)
-        log.info("action_result_recorded", npc_id=npc_id, action=action, ok=ok,
+        log.info("action_result_received", npc_id=npc_id, action=action, ok=ok,
                  matched=matched, call_id=call_id or None)
-        return {"ok": True, "npc_id": npc_id, "entry": entry, "matched": matched}
+        return {"ok": True, "npc_id": npc_id, "entry": None, "matched": matched}
 
 
 def _routes_events(app: FastAPI, ctx: _GameCtx) -> None:

@@ -633,21 +633,15 @@ async def _run_action_call(c: Dict[str, Any], *, npc_id: str,
                          "status": outcome["status"],
                          "call_id": outcome["call_id"]})
     if outcome["status"] in ("running", "unknown"):
-        # 结果还没定（mod 说在做 / 超时没等到回应）：登记 call_id 等 §4 的回报，
-        # 不写卡 —— 超时不能当成"没做成"（mod 可能已经做了）。
+        # 结果还没定（mod 说在做 / 超时没等到回应）：登记 call_id 等 §4 的回报。
         # state 记下"是 running 还是 unknown"：近况层据此把
         # 「进行中」和「待确认」分开写
         if pending_actions is not None:
             pending_actions.register(outcome["call_id"], npc_id, c["name"], c["args"],
                                      mod, state=outcome["status"])
-    else:
-        # 当场写卡（协议 §3）：成功/失败都写
-        try:
-            await asyncio.to_thread(memory.add_action_result, npc_id, c["name"],
-                                    outcome["ok"], outcome["note"], store_dir=store_dir)
-        except Exception as exc:        # 写卡失败不连累这一回合
-            log.warning("action_memory_write_failed", npc_id=npc_id, action=c["name"],
-                        error=short_err(exc, store_dir=store_dir))
+    # 动作结果**不写记忆卡**（2026-12-14 用户拍板「全不记」）：结果已经作为工具消息
+    # 回到上下文；写卡只会留下「完成: 已让 NPC 去做 X」这种误导 —— mod 只报"已入队"，
+    # 模型会把"已安排"读成"已经做完"，下回就不肯再调工具了。
     return action_tool_text(c["name"], outcome)
 
 
