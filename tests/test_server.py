@@ -363,6 +363,15 @@ def test_system_prompt_rules_for_short_replies_and_pending():
     assert "台词要短" in prompt and "一到三句" in prompt
     assert "别重复下达" in prompt and "别说成已经做成了" in prompt
 
+def test_system_prompt_rules_for_grounding_unknown_details():
+    """接地规矩：资料里没有的细节直接说不知道/没看见，不顺着玩家的话或气氛往下编。"""
+    from core.personas import build_system_prompt
+
+    prompt = build_system_prompt({"identity": "老猎手"})
+
+    assert "资料里没有的细节" in prompt
+    assert "别顺着玩家的话或气氛往下编" in prompt
+
 def test_system_prompt_matches_new_execution_model():
     """执行模型只有一种：LLM 调用工具执行（动作 = 工具调用）。
 
