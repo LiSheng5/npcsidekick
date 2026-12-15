@@ -330,12 +330,15 @@ def apply_llm_settings(patch: Dict[str, Any],
 
     api_key 是唯一允许的凭据字段：填了就明文存 store/llm_config.json（页面优先），
     传空串 = 删掉它、回到环境变量那一层。
+    context_window 传空串 = 清掉页面设置（文件与内存），回落到环境变量 / 默认窗口；
+    不传（或 None）= 不改。
     """
     for key in patch:                       # 护栏：凭据类字段（token/secret…）一律拒绝
         if str(key).lower() in _FORBIDDEN_KEYS:
             raise ValueError(f"字段 {key} 不接受 —— 要配 key 请用 api_key，或放环境变量 NPC_API_KEY")
 
     clear_key = False
+    clear_window = False
     clean: Dict[str, Any] = {}
     for key in ("model", "base_url", "api_key", "reasoning_effort"):
         if key not in patch or patch[key] is None:
@@ -357,16 +360,24 @@ def apply_llm_settings(patch: Dict[str, Any],
     if patch.get("context_window") is not None:
         from core import config
 
-        number = config.valid_context_window(patch["context_window"])
-        if number is None:
-            # 下限 8000，低于它/非整数一律拒绝并提示（调用方转 400）
-            raise ValueError("上下文窗口必须是 ≥ 8000 的整数（token）")
-        clean["context_window"] = number
+        raw_window = patch["context_window"]
+        if isinstance(raw_window, str) and not raw_window.strip():
+            clear_window = True                 # 空串 = 清掉页面设置（控制台清空输入框保存）
+        else:
+            number = config.valid_context_window(raw_window)
+            if number is None:
+                # 下限 8000，低于它/非整数一律拒绝并提示（调用方转 400）
+                raise ValueError("上下文窗口必须是 ≥ 8000 的整数（token）")
+            clean["context_window"] = number
 
+    if clear_window:
+        _LLM_RUNTIME.pop("context_window", None)
     _LLM_RUNTIME.update(clean)
     saved = _persisted_llm_config(store_dir=store_dir)
     if clear_key:
         saved.pop("api_key", None)
+    if clear_window:
+        saved.pop("context_window", None)
     _save_llm_file(saved, store_dir=store_dir)
     if holder is not None:
         rebuild_llm(holder, store_dir=store_dir)

@@ -86,16 +86,23 @@ async function api(path, { method = 'GET', body } = {}) {
 }
 
 /** POST + SSE 逐帧回调（/api/talk 专用）：帧切分/解析集中在这里，
- *  单帧 JSON 坏了跳过该帧不中断整流；非 2xx 抛错（与 api() 同风格）。 */
-async function apiSSE(path, body, onFrame) {
+ *  单帧 JSON 坏了跳过该帧不中断整流；非 2xx 抛错（与 api() 同风格）。
+ *  signal 用于「停止」按钮中止流式读取（AbortError 由调用方识别）。 */
+async function apiSSE(path, body, onFrame, signal) {
   const res = await fetch(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
+    signal,
   })
   if (!res.ok) {
     const t = await res.text()
-    throw new Error(`HTTP ${res.status} ${t.slice(0, 200)}`)
+    let detail = t.slice(0, 200)
+    try {
+      const j = JSON.parse(t)
+      detail = j.detail || j.error || detail
+    } catch (_) { /* 非 JSON 就用原文 */ }
+    throw new Error(`HTTP ${res.status} ${typeof detail === 'string' ? detail : JSON.stringify(detail)}`)
   }
   const reader = res.body.getReader()
   const dec = new TextDecoder()
@@ -324,8 +331,8 @@ async function renderOverview(view) {
     if (!state) throw new Error('服务器状态不可用（/api/state 获取失败）')
     const npcs = await api('/api/npcs')
     const mods = Object.entries(state.mods || {})
-    const totalMem = npcs.npcs.reduce((a, n) => a + n.memory_entries, 0)
-    const totalMsg = npcs.npcs.reduce((a, n) => a + n.chat_messages, 0)
+    const totalMem = npcs.npcs.reduce((a, n) => a + (n.memory_entries || 0), 0)
+    const totalMsg = npcs.npcs.reduce((a, n) => a + (n.chat_messages || 0), 0)
     const llm = llmSummary(state)
     const cards = [
       h('div', { class: 'metrics' },
@@ -352,7 +359,9 @@ async function renderOverview(view) {
         npcs.npcs.length
           ? npcs.npcs.map((n) => h('div', { class: 'kv' },
               h('span', { class: 'k', text: n.npc_id }),
-              h('span', { class: 'v', text: `记忆 ${n.memory_entries} 条　聊天 ${n.chat_messages} 条　最后活动 ${fmtClock(n.last_activity)}` })))
+              h('span', { class: 'v', text: n.error
+                ? `读取失败：${n.error}`
+                : `记忆 ${n.memory_entries} 条　聊天 ${n.chat_messages} 条　最后活动 ${fmtClock(n.last_activity)}` })))
           : h('div', { class: 'hint', text: '还没有 NPC —— personas/ 下加一个 JSON 就多一个' }))
     ]
     // 没配齐三件套 → 顶部一条红字说清缺什么（/api/talk 此时走角色卡 rules 兜底）
@@ -374,7 +383,7 @@ const NODE_R = 36
 
 function svgEl(tag, attrs, ...kids) {
   const node = document.createElementNS(SVG_NS, tag)
-  applyAttrs(node, attrs, { svg: true })
+  applyAttrs(node, attrs, true)
   for (const kid of kids) if (kid) node.append(kid)
   return node
 }
@@ -474,8 +483,17 @@ const GRAPH_MIN_SCALE = 0.3
 const GRAPH_MAX_SCALE = 4
 const ZOOM_STEP = 1.15            // 每次滚轮缩放系数
 const DRAG_SLOP_PX = 4            // 小于这个位移算手抖，不算拖拽
-const EDGE_LBL_CHAR_W = 7         // 关系标签估宽（每字符 px）
+const EDGE_LBL_CHAR_W = 6.6       // 关系标签估宽：半角字符（11px 字号，px）
+const EDGE_LBL_CJK_W = 11         // 中文/全角按 11px 算 —— 用 label.length 会把中文标签算窄、溢出背景框
 const EDGE_LBL_PAD = 12
+const EDGE_LBL_CJK_RE = /[\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]/
+
+/** 关系标签估宽（px）：全角按 11px、半角按 6.6px，再加左右内边距。 */
+function edgeLabelWidth(label) {
+  let w = 0
+  for (const ch of String(label)) w += EDGE_LBL_CJK_RE.test(ch) ? EDGE_LBL_CJK_W : EDGE_LBL_CHAR_W
+  return Math.ceil(w) + EDGE_LBL_PAD
+}
 
 /** 搜索命中：名字 / id / 身份任一处包含搜索词（q 已小写）。 */
 function graphHit(n, q) {
@@ -682,7 +700,7 @@ function renderGraphContent(g) {
     const line = svgEl('line', { 'marker-end': 'url(#rel-arrow)' })
     const label = e.weight === null || e.weight === undefined
       ? e.type : `${e.type} ${e.weight}`
-    const tw = label.length * EDGE_LBL_CHAR_W + EDGE_LBL_PAD
+    const tw = edgeLabelWidth(label)
     const rect = svgEl('rect', { class: 'lbl-bg', width: tw, height: 20, rx: 6 })
     const text = svgEl('text', { class: 'lbl' })
     text.textContent = label
@@ -903,9 +921,9 @@ async function renderMods(view) {
             const body = { mod: modName.value.trim(), actions }
             if (executeUrl.value.trim()) body.execute_url = executeUrl.value.trim()
             const r = await api('/api/capabilities', { method: 'POST', body })
-            bannerFlash(box, `已登记 ${r.mod}：${r.actions.join(' / ')}`, 'ok')
-            await refreshGlobals()
-            renderMods(view)
+            // 走全局 flash + route()：直接 bannerFlash(box) 会被下面整页重渲染冲掉
+            store.flash = { text: `已登记 ${r.mod}：${r.actions.join(' / ')}`, kind: 'ok' }
+            await route()
           } catch (e) { bannerFlash(box, e.message, 'error') }
         },
       })),
@@ -1072,32 +1090,75 @@ async function renderChat(view) {
   await loadChat(box, store.npcId, 0)
 }
 
-async function loadChat(box, npcId, offset) {
+function chatTurnRow(m) {
+  return h('div', { class: 'turn' },
+    h('div', { class: m.role === 'user' ? 'bubble me' : 'bubble npc', text: m.content }),
+    h('div', { class: 'turn-meta', text: `${m.role === 'user' ? '玩家' : 'NPC'}　${fmtClock(m.ts)}` }))
+}
+
+function chatSummaryCard(d) {
+  const pct = Math.min(100, (d.estimated_tokens / d.summary_threshold) * 100)
+  return card(
+    h('div', { class: 'sec-title', text: `摘要状态　${d.estimated_tokens} / ${d.summary_threshold} token（提示超限触发滚动摘要）` }),
+    h('div', { class: 'bar' }, h('i', { style: `width:${pct}%` })),
+    h('div', { class: 'kv' }, h('span', { class: 'k', text: '已折进摘要' }),
+      h('span', { class: 'v', text: `${d.summary.covered} 条消息` })),
+    d.summary.summary
+      ? h('div', { class: 'dbg-box', text: d.summary.summary })
+      : h('div', { class: 'hint', text: '还没有摘要（未到压缩阈值）' }))
+}
+
+/** 加载聊天记录。offset = 已看过的最新条数；append=true 时把更早的一页 prepend 到上方
+ *  （不再整页替换，阅读位置靠 scrollTop 补偿保持不动）。
+ *  box._chatSeq 防切 NPC 后旧请求迟到覆盖新选择。 */
+async function loadChat(box, npcId, offset, append = false) {
   if (!npcId) { box.replaceChildren(banner('先建一张角色卡', 'error')); return }
+  const seq = (box._chatSeq = (box._chatSeq || 0) + 1)
+  const moreHost = append ? box.querySelector('.chat-more') : null
+  const moreBtn = moreHost && moreHost.querySelector('button')
+  if (moreBtn) moreBtn.disabled = true
   try {
     const d = await api(`/api/npcs/${npcId}/chat?limit=${CHAT_PAGE_SIZE}&offset=${offset}`)
-    const pct = Math.min(100, (d.estimated_tokens / d.summary_threshold) * 100)
-    const head = card(
-      h('div', { class: 'sec-title', text: `摘要状态　${d.estimated_tokens} / ${d.summary_threshold} token（提示超限触发滚动摘要）` }),
-      h('div', { class: 'bar' }, h('i', { style: `width:${pct}%` })),
-      h('div', { class: 'kv' }, h('span', { class: 'k', text: '已折进摘要' }),
-        h('span', { class: 'v', text: `${d.summary.covered} 条消息` })),
-      d.summary.summary
-        ? h('div', { class: 'dbg-box', text: d.summary.summary })
-        : h('div', { class: 'hint', text: '还没有摘要（未到压缩阈值）' }))
+    if (seq !== box._chatSeq) return
+    const startNo = Math.max(0, d.total - offset - d.turns.length) + 1
+    const endNo = append ? d.total : d.total - offset
+    const hintText = `共 ${d.total} 条消息，已显示第 ${startNo}–${endNo} 条${append ? '（更早的在上方）' : ''}`
+    const hasMore = offset + d.limit < d.total
 
-    const turns = d.turns.map((m) => h('div', { class: 'turn' },
-      h('div', { class: m.role === 'user' ? 'bubble me' : 'bubble npc', text: m.content }),
-      h('div', { class: 'turn-meta', text: `${m.role === 'user' ? '玩家' : 'NPC'}　${fmtClock(m.ts)}` })))
-
-    box.replaceChildren(head,
-      h('p', { class: 'hint', text: `共 ${d.total} 条消息，本页显示第 ${Math.max(0, d.total - offset - turns.length) + 1}–${d.total - offset} 条` }),
-      ...(turns.length ? turns : [h('div', { class: 'state' }, h('p', { text: '还没有聊天记录' }))]),
-      offset + d.limit < d.total
-        ? h('button', { class: 'btn load-more', text: '加载更早', onclick: () => loadChat(box, npcId, offset + d.limit) })
+    if (append && moreHost) {
+      const turnsHost = box.querySelector('.chat-turns')
+      const fromBottom = box.scrollHeight - box.scrollTop
+      if (turnsHost) turnsHost.prepend(...d.turns.map(chatTurnRow))
+      const hintEl = box.querySelector('.chat-range')
+      if (hintEl) hintEl.textContent = hintText
+      moreHost.replaceChildren(hasMore
+        ? h('button', { class: 'btn load-more', text: '加载更早', onclick: () => loadChat(box, npcId, offset + d.limit, true) })
         : h('div', { class: 'act-end', text: '没有更早的了' }))
+      box.scrollTop = box.scrollHeight - fromBottom      // 视口停在原来看的位置
+      return
+    }
+
+    const turns = d.turns.map(chatTurnRow)
+    const kids = [
+      chatSummaryCard(d),
+      ...(turns.length ? [h('p', { class: 'hint chat-range', text: hintText })] : []),
+      h('div', { class: 'chat-turns' },
+        ...(turns.length ? turns : [h('div', { class: 'state' }, h('p', { text: '还没有聊天记录' }))])),
+      h('div', { class: 'chat-more' }, hasMore
+        ? h('button', { class: 'btn load-more', text: '加载更早', onclick: () => loadChat(box, npcId, offset + d.limit, true) })
+        : h('div', { class: 'act-end', text: '没有更早的了' })),
+    ]
+    box.replaceChildren(...kids)
   } catch (e) {
-    box.replaceChildren(loadFail(e))
+    if (seq !== box._chatSeq) return
+    if (append) {
+      if (moreBtn) moreBtn.disabled = false
+      if (moreHost && !moreHost.querySelector('.hint')) {
+        moreHost.prepend(h('p', { class: 'hint', text: `加载更早失败：${e.message}` }))
+      }
+    } else {
+      box.replaceChildren(loadFail(e))
+    }
   }
 }
 
@@ -1106,11 +1167,13 @@ async function loadChat(box, npcId, offset) {
 let playBusy = false
 
 async function renderPlay(view) {
-  view.replaceChildren(pageHead('试对话', 'POST /api/talk 真流式（delta / action / audio / done）；动作由大脑同步调 mod 执行、结果当场写卡',
+  let activeAbort = null          // 当前流式请求的 AbortController（停止按钮 / 清屏用）
+  view.replaceChildren(pageHead('试对话', 'POST /api/talk 真流式（delta / action / audio / done）；动作由大脑同步调 mod 执行（结果不写记忆卡，只回到本轮上下文）',
     h('button', {
       class: 'btn', text: '清屏',
       // 只清对话与帧序列 —— 调试栏（NPC 选择 / observation）要留着
       onclick: () => {
+        activeAbort?.abort()      // 流式中清屏：先中止当前请求，避免后台继续写
         $('#play-turns')?.replaceChildren()
         const f = $('#play-frames')
         if (f) f.textContent = '帧序列会显示在这里'
@@ -1121,6 +1184,11 @@ async function renderPlay(view) {
     h('div', { class: 'state' }, h('p', { text: '选好 NPC，发一句话试试。流式台词会实时出现在这里。' })))
   const input = h('textarea', { class: 'input', rows: '2', placeholder: '玩家说的话（Ctrl+Enter 发送）' })
   const sendBtn = h('button', { class: 'btn primary', text: '发送', onclick: () => send() })
+  const stopBtn = h('button', {
+    class: 'btn', text: '停止', disabled: true,
+    title: '中止当前流式请求（已经收到的台词保留）',
+    onclick: () => activeAbort?.abort(),
+  })
   input.addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); send() }
   })
@@ -1129,9 +1197,31 @@ async function renderPlay(view) {
   const ttsReady = Boolean(store.state && store.state.tts)
   const voiceOn = h('input', { type: 'checkbox' })
   if (!ttsReady) voiceOn.disabled = true
+
+  // mod 选择：只把在线 mod 传给 /api/talk。
+  // 传离线 mod 会刷新它的心跳（后端 touch），页面上会假装在线 —— 离线项直接禁用。
+  const modsState = (store.state && store.state.mods) || {}
+  const modNames = Object.keys(modsState)
+  const onlineMods = modNames.filter((m) => modsState[m].online)
+  let modChoice = onlineMods[0] || ''
+  const modSelect = modNames.length
+    ? h('select', { class: 'input', style: 'width:100%' },
+        h('option', { value: '', text: onlineMods.length ? '不指定（仅一个在线 mod 时自动用它）' : '不指定（当前没有在线 mod）' }),
+        ...modNames.map((m) => h('option', {
+          value: m,
+          text: `${m}（${modsState[m].online ? '在线' : '离线'} · ${modsState[m].actions} 动作）`,
+          disabled: !modsState[m].online,
+        })))
+    : h('span', { class: 'hint', text: '还没有 mod 报到 —— 去「Mod / 能力」页模拟一次' })
+  if (modNames.length) {
+    modSelect.value = modChoice
+    modSelect.addEventListener('change', () => { modChoice = modSelect.value })
+  }
+
   const debug = h('div', { class: 'play-debug', id: 'play-debug' },
     h('div', { class: 'sec-title', text: '调试' }),
     h('div', { class: 'kv' }, h('span', { class: 'k', text: 'NPC' }), h('span', { class: 'v' }, npcSelect(() => { }))),
+    h('div', { class: 'kv' }, h('span', { class: 'k', text: 'Mod' }), h('span', { class: 'v', style: 'flex:1' }, modSelect)),
     h('label', { class: 'fld' }, h('span', { text: 'observation' }), obs),
     h('label', { class: 'fld' },
       h('span', { text: `语音播报${ttsReady ? '' : '（未装 edge-tts）'}` }),
@@ -1142,7 +1232,7 @@ async function renderPlay(view) {
     h('div', { class: 'dbg-box', id: 'play-frames', text: '帧序列会显示在这里' }))
 
   view.append(h('div', { class: 'play-wrap' },
-    h('div', { class: 'play-chat' }, turns, h('div', { class: 'composer' }, input, sendBtn)),
+    h('div', { class: 'play-chat' }, turns, h('div', { class: 'composer' }, input, stopBtn, sendBtn)),
     debug))
 
   async function send() {
@@ -1153,6 +1243,9 @@ async function renderPlay(view) {
     if (!message) return
     playBusy = true
     sendBtn.disabled = true
+    stopBtn.disabled = false
+    const controller = new AbortController()
+    activeAbort = controller
     input.value = ''
     const frames = $('#play-frames', debug)
     const frameLog = []
@@ -1172,26 +1265,41 @@ async function renderPlay(view) {
     turns.scrollTop = turns.scrollHeight
 
     const t0 = performance.now()
+    let firstTokenAt = null
+    let stopped = false
     let text = ''
     const actions = []
     let audio = null
     try {
       await apiSSE('/api/talk',
         { npc_id: npcId, message, observation, voice: voiceOn.checked,
-          mod: store.state?.mods && Object.keys(store.state.mods)[0] },
+          mod: modChoice || undefined },
         (frame) => {
           frameLog.push(frame.type)
-          if (frame.type === 'delta') { text += frame.text; npc.textContent = text; turns.scrollTop = turns.scrollHeight }
+          if (frame.type === 'delta') {
+            if (firstTokenAt === null) firstTokenAt = performance.now() - t0
+            text += frame.text; npc.textContent = text; turns.scrollTop = turns.scrollHeight
+          }
           else if (frame.type === 'action') actions.push(frame.action)
           else if (frame.type === 'audio') audio = frame.audio
-        })
-      meta.textContent = `${((performance.now() - t0) / 1000).toFixed(1)}s`
+        }, controller.signal)
+      const ttft = firstTokenAt === null ? '—' : `${(firstTokenAt / 1000).toFixed(2)}s`
+      meta.textContent = `首字 ${ttft} · 总耗时 ${((performance.now() - t0) / 1000).toFixed(1)}s`
       if (!text) npc.textContent = '（这一轮没有台词）'
     } catch (e) {
-      npc.append(h('span', { class: 'err', text: `\n[出错] ${e.message}` }))
-      meta.textContent = '失败'
+      if (e.name === 'AbortError') {
+        stopped = true
+        const ttft = firstTokenAt === null ? '—' : `${(firstTokenAt / 1000).toFixed(2)}s`
+        meta.textContent = `已停止 · 首字 ${ttft} · 已流 ${((performance.now() - t0) / 1000).toFixed(1)}s`
+        if (!text) npc.textContent = '（已停止，这一轮没有台词）'
+      } else {
+        npc.append(h('span', { class: 'err', text: `\n[出错] ${e.message}` }))
+        meta.textContent = '失败'
+      }
     } finally {
+      activeAbort = null
       playBusy = false
+      stopBtn.disabled = true
       sendBtn.disabled = false
       if (frames) frames.textContent = `帧序列：${frameLog.join(' → ') || '（无）'}`
     }
@@ -1203,14 +1311,14 @@ async function renderPlay(view) {
       turn.append(h('div', { class: 'turn-meta' },
         h('button', { class: 'btn tiny', text: '重播语音', onclick: play })))
       turns.scrollTop = turns.scrollHeight
-    } else if (voiceOn.checked && frames) {
+    } else if (!stopped && voiceOn.checked && frames) {
       frames.append(h('div', { class: 'hint', text: '这一轮没有 audio 帧（未装 edge-tts / 合成失败 / 超时）—— 纯文本保底' }))
     }
 
     let memAfter = memBefore
     try { memAfter = (await api(`/api/npcs/${npcId}/memory`)).count } catch (_) { }
     if (frames && memAfter !== memBefore) {
-      frames.append(h('div', { class: 'hint', text: `记忆卡：${memBefore} → ${memAfter} 条（remember / 动作写卡生效）` }))
+      frames.append(h('div', { class: 'hint', text: `记忆卡：${memBefore} → ${memAfter} 条（remember 生效）` }))
     }
 
     for (const act of actions) {
@@ -1220,35 +1328,51 @@ async function renderPlay(view) {
   }
 }
 
-/** 试对话页：一条已执行动作的记录卡 + 协议 §4 的「长动作异步回报」按钮（可选通道）。 */
+/** 试对话页：一条动作记录卡。
+ *
+ * 后端只给 running / unknown 登记待定动作（pending），也只有这两种需要走
+ * 协议 §4 的 /api/action_result 销账；done / failed 结果已定，回报接口不会命中。
+ * 动作结果不写记忆卡 —— 结果已作为工具消息回到本轮上下文。
+ */
 function actionReportCard(npcId, act) {
-  const note = h('input', { class: 'input', placeholder: 'note（可选，会进记忆卡）' })
+  const status = act.status || (act.ok ? 'done' : 'failed')
+  const pending = status === 'running' || status === 'unknown'
+  const desc = {
+    done: act.ok ? '已完成 —— 结果已作为工具消息回到本轮上下文（不写记忆卡）' : '已执行但失败 —— 结果已回到本轮上下文',
+    failed: '没做成（mod 连不上 / 响应非法）—— 结果已回到本轮上下文',
+    running: 'mod 说还在做 —— 已登记为待定动作，等 mod 回报后销账',
+    unknown: '同步等待超时 —— 不代表没做成，已登记为待定动作，等 mod 回报后销账',
+  }[status] || `状态：${status}`
   const report = h('div', { class: 'card', style: 'padding:12px 14px;margin-top:10px' },
-    h('div', { class: 'sec-title', text: `本回合已执行的动作记录：${act.name}` }),
+    h('div', { class: 'sec-title', text: `本回合动作：${act.name}（${status}${act.ok ? ' · ok' : ''}）` }),
     h('div', { class: 'dbg-box', text: JSON.stringify(act.params || {}, null, 2) }),
-    h('div', { class: 'hint', text: '记忆卡已由大脑当场写入；下面两个按钮是协议 §4 的「长动作异步回报」通道（可选，只有 mod 回了 status:"running" 时才需要）' }),
-    h('div', { class: 'fld-row', style: 'margin-top:8px' }, note,
-      h('button', {
-        class: 'btn tiny', text: '回报成功',
-        onclick: () => reportResult(npcId, act.name, true, note.value, report),
-      }),
-      h('button', {
-        class: 'btn tiny danger', text: '回报失败',
-        onclick: () => reportResult(npcId, act.name, false, note.value, report),
-      })))
+    h('p', { class: 'hint', text: desc }))
+  if (!pending) return report
+  report.append(h('div', { class: 'fld-row act-report', style: 'margin-top:8px' },
+    h('button', { class: 'btn tiny', text: '回报成功', onclick: () => reportResult(npcId, act, true, report) }),
+    h('button', { class: 'btn tiny danger', text: '回报失败', onclick: () => reportResult(npcId, act, false, report) }),
+    h('span', { class: 'hint', text: '协议 §4 异步回报：只销账，不写记忆卡' })))
   return report
 }
 
-/** 长动作回报（协议 §4）。matched=false 时 entry 为 null（没登记/已过期，不重复写卡）—— 不能直接读 .content。 */
-async function reportResult(npcId, actionName, ok, note, host) {
+/** 长动作回报（协议 §4）：带 call_id 精确销账；不带会退化成按 (npc, action) FIFO 匹配。 */
+async function reportResult(npcId, act, ok, host) {
+  const body = { npc_id: npcId, action: act.name, ok }
+  if (act.call_id) body.call_id = act.call_id
   try {
-    const r = await api('/api/action_result', {
-      method: 'POST', body: { npc_id: npcId, action: actionName, ok, note },
-    })
-    host.replaceWith(banner(
-      r.entry ? `已写进记忆卡：${r.entry.content}` : '该动作已销账',
-      ok ? 'ok' : 'error'))
-  } catch (e) { bannerFlash(host, e.message, 'error') }
+    const r = await api('/api/action_result', { method: 'POST', body })
+    const line = banner(
+      r.matched
+        ? '已销账：这条待定动作已从「进行中 / 待确认」移除'
+        : '没有匹配到待定动作（可能已回报过、已过期，或这条不是 running / unknown）',
+      r.matched ? 'ok' : 'warn')
+    line.style.margin = '8px 0 0'
+    host.querySelector('.act-report')?.replaceWith(line)
+  } catch (e) {
+    const line = banner(`回报失败：${e.message}`, 'error')
+    line.style.margin = '8px 0 0'
+    host.append(line)
+  }
 }
 
 // ── 页面：角色卡 ──────────────────────────────────────────
@@ -1258,6 +1382,18 @@ const NEW_PERSONA_TPL = {
   id: '', name: '', profile: '', voice: '', relations: [],
   rules: { replies: {}, fallback: '嗯。' },
   entity_synonyms: {},
+}
+
+// 与后端 core/paths.py 的 NPC_ID_RE 同口径（Python 的 \w 含中文，JS 用 Unicode 属性转义）。
+// `_` 开头是模板/说明文件的保留前缀，不能当 NPC id。
+const NPC_ID_RE = /^[\p{L}\p{N}_.-]{1,64}$/u
+
+function npcIdProblem(id) {
+  if (!id) return 'id 不能为空'
+  if (id === '.' || id === '..') return 'id 不能是 . 或 ..'
+  if (id.startsWith('_')) return 'id 不能以下划线开头（那是模板/说明文件的保留前缀）'
+  if (!NPC_ID_RE.test(id)) return 'id 只能用字母（含中文）/数字/下划线/点/连字符，长度 1–64'
+  return ''
 }
 
 // 角色卡字段的中文说明（同一份内容也在 personas/_角色卡说明.md 里）
@@ -1306,15 +1442,27 @@ async function renderPersonas(view) {
     })))
   if (store.npcId) delSel.value = store.npcId
 
+  const openSel = npcSelect((id) => openPersona(box, id), store.npcId)
+
   view.append(
     h('div', { class: 'filter-row' },
-      h('span', { class: 'hint', text: '打开：' }), npcSelect((id) => openPersona(box, id), store.npcId),
+      h('span', { class: 'hint', text: '打开：' }), openSel,
       h('span', { class: 'spacer' }), newId,
       h('button', {
         class: 'btn', text: '新建',
         onclick: async () => {
           const id = newId.value.trim()
-          if (!id) return
+          const problem = npcIdProblem(id)
+          if (problem) { bannerFlash(box, problem, 'error'); return }
+          if (store.personas.some((p) => p.id === id)) {
+            // 已存在：打开现有卡，绝不拿空模板覆盖它
+            newId.value = ''
+            store.npcId = id
+            if (openSel.tagName === 'SELECT') openSel.value = id
+            await openPersona(box, id)
+            bannerFlash(box, `「${id}」已存在，已打开现有角色卡（没有覆盖）`, 'warn')
+            return
+          }
           await openPersona(box, id, { ...NEW_PERSONA_TPL, id })
         },
       })),
@@ -1342,8 +1490,7 @@ async function renderPersonas(view) {
           } catch (e) {
             store.flash = { text: `删除失败：${e.message}`, kind: 'error' }
           }
-          await refreshGlobals()
-          route()
+          await route()
         },
       }),
       h('span', { class: 'hint', text: keptNote() })),
@@ -1353,32 +1500,42 @@ async function renderPersonas(view) {
 
 async function openPersona(box, npcId, tpl) {
   if (!npcId) { box.replaceChildren(banner('先建一张角色卡', 'error')); return }
-  let persona = tpl
-  if (!persona) {
-    try { persona = (await api(`/api/personas/${npcId}`)).persona }
-    catch (e) {
-      // 只有 404（真没这张卡）才当「新建」进编辑器；其余失败（网络/500/坏响应）
-      // 一律不进编辑器 —— 否则点保存会把真卡覆盖成空模板
-      if (e.status !== 404) {
-        box.replaceChildren(banner(`角色卡加载失败：${e.message}（已禁用保存，避免覆盖真卡）`, 'error'))
-        return
-      }
-      persona = { ...NEW_PERSONA_TPL, id: npcId }
+  // 总是先问服务端：即使点了「新建」也要确认这张卡真的不存在，
+  // 否则列表缓存过期时会拿空模板覆盖真卡。
+  let persona = null
+  let existed = false
+  try {
+    persona = (await api(`/api/personas/${encodeURIComponent(npcId)}`)).persona
+    existed = true
+  } catch (e) {
+    // 只有 404（真没这张卡）才当「新建」进编辑器；其余失败（网络/500/坏响应）
+    // 一律不进编辑器 —— 否则点保存会把真卡覆盖成空模板
+    if (e.status !== 404) {
+      box.replaceChildren(banner(`角色卡加载失败：${e.message}（已禁用保存，避免覆盖真卡）`, 'error'))
+      return
     }
   }
+  if (!persona) persona = tpl || { ...NEW_PERSONA_TPL, id: npcId }
+  const existedNotice = tpl && existed
+    ? h('p', { class: 'hint', text: `「${npcId}」已存在，已打开现有角色卡（新建未覆盖）` })
+    : null
   const area = h('textarea', { class: 'input json-area', rows: '22', value: JSON.stringify(persona, null, 2) })
   box.replaceChildren(h('div', { class: 'editor-json' },
+    existedNotice,
     h('div', { class: 'fld-row' },
       h('span', { class: 'hint', text: `personas/${npcId}.json` }),
       h('span', { class: 'spacer' }),
       h('button', {
         class: 'btn primary', text: '保存',
         onclick: async () => {
+          let parsed
+          try { parsed = JSON.parse(area.value) }
+          catch (err) { bannerFlash(box, `JSON 语法错误：${err.message}`, 'error'); return }
           try {
-            const parsed = JSON.parse(area.value)
             const r = await api(`/api/personas/${npcId}`, { method: 'PUT', body: parsed })
-            bannerFlash(box, `已保存 ${r.npc_id}`, 'ok')
-            await refreshGlobals()
+            store.npcId = r.npc_id || npcId
+            store.flash = { text: `已保存 ${store.npcId}`, kind: 'ok' }
+            await route()          // 重渲染整页：刷新「打开 / 删除」下拉并显示保存结果
           } catch (e) { bannerFlash(box, e.message, 'error') }
         },
       })),
@@ -1453,8 +1610,15 @@ async function renderModel(view) {
     return AGGREGATOR_HINTS.some((s) => low.includes(s)) ? 'aggregator' : 'custom'
   }
   let mode = guessMode(cur.base_url)
+  // 每个连接方式各留一份端点草稿：来回切换模式不丢已填内容
+  const urlByMode = { preset: '', custom: '', aggregator: '' }
+  if (mode === 'preset') {
+    const matched = presetByUrl(cur.base_url)
+    urlByMode.preset = matched ? normUrl(matched.base_url) : ''
+  } else {
+    urlByMode[mode] = cur.base_url || ''
+  }
   const draft = {
-    base_url: cur.base_url || '',
     api_key: '',                      // 永不回显原文；留空 = 用已保存 / 环境变量那把
     model: cur.model || '',
   }
@@ -1481,13 +1645,13 @@ async function renderModel(view) {
   const vendorSel = h('select', { class: 'input' },
     vendors.map((v) => h('option', { value: v.base_url, text: v.label })))
   vendorSel.addEventListener('change', () => {
-    draft.base_url = vendorSel.value
+    urlByMode.preset = vendorSel.value
     base.value = vendorSel.value
   })
   const vendorRow = h('div', { class: 'filter-row' }, h('span', { class: 'hint', text: '厂商：' }), vendorSel)
 
   const base = h('input', { class: 'input' })
-  base.addEventListener('input', () => { draft.base_url = base.value.trim() })
+  base.addEventListener('input', () => { urlByMode[mode] = base.value.trim() })
 
   const apiKey = h('input', {
     class: 'input', type: 'password', autocomplete: 'off',
@@ -1630,7 +1794,7 @@ async function renderModel(view) {
   const pullHint = h('p', { class: 'hint', text: '' })
   async function pullModels({ useDraft = true } = {}) {
     const body = useDraft ? {
-      ...(normUrl(draft.base_url) ? { base_url: draft.base_url } : {}),
+      ...(normUrl(base.value) ? { base_url: base.value.trim() } : {}),
       ...(draft.api_key ? { api_key: draft.api_key } : {}),
     } : {}
     pullHint.textContent = '拉取模型列表中…'
@@ -1663,15 +1827,15 @@ async function renderModel(view) {
     vendorRow.style.display = mode === 'preset' && hasVendors ? '' : 'none'
     aggregatorWarn.style.display = mode === 'aggregator' ? '' : 'none'
     if (mode === 'preset' && hasVendors) {
-      const match = presetByUrl(draft.base_url) || presetByUrl(cur.base_url)
+      const match = presetByUrl(urlByMode.preset) || presetByUrl(cur.base_url)
       if (match) vendorSel.value = match.base_url
+      urlByMode.preset = vendorSel.value
       base.value = vendorSel.value
-      draft.base_url = vendorSel.value
       base.readOnly = true
       base.placeholder = '选厂商自动填官方端点'
     } else {
       base.readOnly = false
-      base.value = draft.base_url
+      base.value = urlByMode[mode] || ''
       base.placeholder = mode === 'aggregator'
         ? '聚合网关地址，例：https://openrouter.ai/api/v1'
         : mode === 'preset'
@@ -1686,19 +1850,21 @@ async function renderModel(view) {
   effort.value = cur.reasoning_effort || ''
   const noThink = h('input', { type: 'checkbox' })
   noThink.checked = !!cur.thinking_unsupported
-  // 上下文窗口：整数 ≥ 8000，留空 = 不改；预设 32K / 128K / 300K / 1M
+  // 上下文窗口：整数 ≥ 8000；留空 = 清掉页面设置，回落到环境变量 / 默认；预设 32K / 128K / 300K / 1M
   const win = h('input', {
     class: 'input narrow', type: 'number', min: '8000', step: '1',
-    placeholder: '上下文窗口（token），最低 8000',
+    placeholder: '上下文窗口（token），最低 8000；留空 = 跟随环境变量 / 默认',
   })
   win.value = cur.context_window != null ? String(cur.context_window) : ''
   const WINDOW_PRESETS = [['32K', 32000], ['128K', 128000], ['300K', 300000], ['1M', 1000000]]
   const ratio = (store.state && store.state.summary_ratio != null) ? store.state.summary_ratio : 0.4
   const winHint = () => {
-    const n = parseInt(win.value, 10)
+    const raw = win.value.trim()
+    if (!raw) return `留空 = 清掉页面设置，回落到环境变量 / 默认窗口（触发线 = 窗口 × ${ratio}）`
+    const n = parseInt(raw, 10)
     return Number.isFinite(n) && n >= 8000
       ? `触发线 = 窗口 × ${ratio} ≈ ${Math.round(n * ratio)} token（提示估算到这个数就滚动压缩）`
-      : `触发线 = 窗口 × ${ratio}（窗口要 ≥ 8000 的整数）`
+      : `触发线 = 窗口 × ${ratio}（窗口要 ≥ 8000 的整数；留空 = 跟随环境变量 / 默认）`
   }
   const winHintEl = h('p', { class: 'hint', text: winHint() })
   win.addEventListener('input', () => { winHintEl.textContent = winHint() })
@@ -1720,7 +1886,7 @@ async function renderModel(view) {
         base_url: mode === 'preset' && vendors.length ? vendorSel.value : base.value.trim(),
         reasoning_effort: effort.value, thinking_unsupported: noThink.checked,
         ...(apiKey.value ? { api_key: apiKey.value } : {}),   // 留空 = 不动已保存的
-        ...(win.value.trim() ? { context_window: win.value.trim() } : {}),  // 留空 = 不改
+        context_window: win.value.trim(),   // 空串 = 清掉页面设置（后端回落到环境变量 / 默认）
       },
     })
     return next.ready
@@ -1728,16 +1894,22 @@ async function renderModel(view) {
       : { text: `已保存，但仍缺 ${(next.missing || []).join('、')} —— /api/talk 走角色卡 rules 回复`, kind: 'error' }
   })
 
-  const reset = () => runOp(async () => {
-    await api('/api/llm', { method: 'DELETE' })
-    return { text: '已清掉页面设置，回到环境变量那一层', kind: 'ok' }
-  }, '清除失败')
+  const reset = () => {
+    if (!window.confirm('恢复环境变量默认？\n\n会清掉页面保存的模型 / 端点 / 思考档位 / 上下文窗口 / 明文 key，回到环境变量那一层。')) return
+    return runOp(async () => {
+      await api('/api/llm', { method: 'DELETE' })
+      return { text: '已清掉页面设置，回到环境变量那一层', kind: 'ok' }
+    }, '清除失败')
+  }
 
   // 只删 key，模型/端点/思考档位留着
-  const clearKey = () => runOp(async () => {
-    await api('/api/llm', { method: 'PUT', body: { api_key: '' } })
-    return { text: '已删掉明文 key，改回环境变量 / api_key.txt 那一把', kind: 'ok' }
-  }, '清除失败')
+  const clearKey = () => {
+    if (!window.confirm('删掉页面保存的明文 key？\n\n模型 / 端点 / 思考档位会保留；key 将回落到环境变量或 api_key.txt。')) return
+    return runOp(async () => {
+      await api('/api/llm', { method: 'PUT', body: { api_key: '' } })
+      return { text: '已删掉明文 key，改回环境变量 / api_key.txt 那一把', kind: 'ok' }
+    }, '清除失败')
+  }
 
   syncMode()
   renderModelPicker([])   // 先把手输框填上已配的模型名；拉到列表后再换成下拉
@@ -1746,8 +1918,8 @@ async function renderModel(view) {
     .then((r) => renderCatalog(r.catalog))
     .catch(() => { catalogText.textContent = '模型目录：读取失败（不影响对话）' })
 
+  // 跨页一次性提示统一由 route() 消费（保存 / 删除 / 重置统计都走那里）
   const kids = []
-  if (store.flash) { kids.push(banner(store.flash.text, store.flash.kind)); store.flash = null }
   kids.push(
     modelStatusCard(cur),
     usagePanelNode(),
@@ -1835,9 +2007,11 @@ function usagePanelNode() {
     if (!window.confirm('清空花费统计？只删 store/usage_ledger.jsonl，聊天记录与记忆都不动。')) return
     try {
       await api('/api/usage/reset', { method: 'POST' })
+      store.flash = { text: '花费统计已清空', kind: 'ok' }
       await route()
     } catch (e) {
-      banner(`重置失败：${e.message}`, 'error')
+      store.flash = { text: `重置失败：${e.message}`, kind: 'error' }
+      await route()
     }
   }
   return usagePanel(usage, onReset)
@@ -1863,19 +2037,35 @@ function renderNav() {
   const key = currentKey()
   $('#nav').replaceChildren(...PAGES.map((p) => h('button', {
     class: `nav-item${p.key === key ? ' active' : ''}`,
+    'aria-current': p.key === key ? 'page' : null,
     onclick: () => { location.hash = `#/${p.key}` },
   }, h('span', { class: 'label', text: p.label }))))
 }
 
+let routeSeq = 0
+
 async function route() {
+  const seq = ++routeSeq
   renderNav()
   const page = PAGES.find((p) => p.key === currentKey())
   const view = $('#view')
   view.replaceChildren(stateBlock('', '加载中…'))
   try {
     await refreshGlobals()
+    if (seq !== routeSeq) return          // 期间又切了页：旧路由作废，别把旧页面画到新页面上
     await page.render(view)
+    if (seq !== routeSeq) return
+    // 跨页一次性提示统一在这里消费（删卡 / 保存 / 重置统计 / 模拟报到…）
+    if (store.flash) {
+      const flash = store.flash
+      store.flash = null
+      const b = banner(flash.text, flash.kind)
+      const head = view.querySelector('.page-head')
+      if (head) head.after(b)          // 放在页头下方，与正文同一缩进
+      else view.prepend(b)
+    }
   } catch (e) {
+    if (seq !== routeSeq) return
     view.replaceChildren(pageHead(page.label, '出错了'), banner(e.message, 'error'))
   }
 }

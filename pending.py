@@ -1,8 +1,8 @@
 """待定动作登记 —— 结果还没定的动作按 `call_id` 存一张关联表。
 
-同步做完的动作（`status: "done"` / 失败）当场写卡，**不经过这里**；本模块只管"还没定论"的：
+同步做完的动作（`status: "done"` / 失败）结果已作为工具消息回到上下文，**不写卡**、不经过这里；本模块只管"还没定论"的：
   · mod 回 `status: "running"`（协议 §3）→ 登记，等 §4 的 `/api/action_result` 回报
-  · 同步等待超时（不知道 mod 到底做没做）→ 登记，等回报；TTL 到点还没回报就当没做成
+  · 同步等待超时（不知道 mod 到底做没做）→ 登记，等回报；TTL 到点还没回报就只告警并移除登记（不写记忆卡）
 
 关联规则（协议 §4）：
   · 回报带 `call_id` → 精确取出（同一 NPC 同名动作并发也不会串）
@@ -22,7 +22,7 @@ from uuid import uuid4
 from core.config_flags import env_num
 from core.logging_config import log
 
-# 待定动作存活上限（秒）：超过 = 认定没做成，写一条失败记忆（清理是顺手做，不开后台任务）
+# 待定动作存活上限（秒）：超过 = 认定没做成，告警并移除登记（不写记忆卡；清理是顺手做，不开后台任务）
 DEFAULT_PENDING_TTL = 120.0
 _ENV_PENDING_TTL = "NPC_PENDING_TTL"
 
@@ -87,7 +87,7 @@ class PendingActions:
         """未过期的待定动作（按登记序），可按 npc_id 过滤 —— 近况层读这个。
 
         过期条目在这里就被过滤（调用方没跑 `expire()` 也不会混进返回值，
-        直接调 `stream_turn` 的路径同样安全）；把过期项落成失败卡的清理职责仍在 `expire()`。
+        直接调 `stream_turn` 的路径同样安全）；把过期项移除登记的清理职责仍在 `expire()`。
         """
         moment = time.time() if now is None else now
         ttl = self.ttl()
@@ -121,7 +121,7 @@ class PendingActions:
         return None
 
     def expire(self, now: Optional[float] = None) -> List[Dict[str, Any]]:
-        """取出并移除超过 TTL 的条目（按登记序返回）；写失败记忆由调用方负责。"""
+        """取出并移除超过 TTL 的条目（按登记序返回）；调用方只记告警，不写记忆卡。"""
         moment = time.time() if now is None else now
         ttl = self.ttl()
         expired = [info for info in self._items.values()

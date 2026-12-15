@@ -673,6 +673,13 @@ select {
   color: var(--text-dim);
 }
 
+/* 聊天记录：翻页容器（逐页 prepend，保持 .mem-list 原来的 10px 间距） */
+.chat-turns {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
 /* ── 试对话 ── */
 .play-wrap {
   flex: 1;

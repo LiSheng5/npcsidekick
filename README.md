@@ -16,8 +16,8 @@
 ```
 游戏 mod ──POST /api/capabilities──▶ 报到：能力白名单 + 执行接口（之后请求带 mod 即续心跳）
          ──POST /api/talk────────▶ 对话：SSE 流（delta 台词 / action 记录 / audio 语音 / done）
-         ◀──POST execute_url─────  动作执行（大脑同步请求 mod，结果当场写记忆卡）
-         ──POST /api/action_result▶ 长动作结果回报（可选通道，按 call_id 对账）
+         ◀──POST execute_url─────  动作执行（大脑同步请求 mod，结果作为工具消息回到本轮上下文，不写记忆卡）
+         ──POST /api/action_result▶ 长动作结果回报（可选通道，只销账，按 call_id 对账）
          ──POST /api/events──────▶ 玩家行为库写入（Sims 4：对这个 NPC 的互动 + 一般行为）
 本地浏览器 ──/console──────────▶ 调试面：角色卡 / 记忆 / 聊天记录 / 关系网
 ```
@@ -28,24 +28,24 @@
 
 ## 执行结果与「不确定」契约
 
-一次动作调用的结果分四种，写不写记忆卡由结果决定：
+一次动作调用的结果分四种（外加去重）：
 
-| `status` | 含义 | 写记忆卡 | pending |
-|---|---|---|---|
-| `done` | mod 明确回了结果（成功/失败都算） | 是（`完成: …` / `没做成: …`） | 不登记 |
-| `failed` | 连不上 mod / 响应非法（请求大概率没到） | 是（`没做成: …`） | 不登记 |
-| `running` | mod 说还在做 | 否（等回报） | 登记 `state=running` |
-| `unknown` | 同步等待超时（`NPC_EXECUTE_TIMEOUT`），**不代表没做成** | 否（等回报） | 登记 `state=unknown` |
-| `deduped` | 同名同参的动作已在途，本次没下发给 mod | 否 | 不登记 |
+| `status` | 含义 | pending |
+|---|---|---|
+| `done` | mod 明确回了结果（成功/失败都算） | 不登记 |
+| `failed` | 连不上 mod / 响应非法（请求大概率没到） | 不登记 |
+| `running` | mod 说还在做 | 登记 `state=running` |
+| `unknown` | 同步等待超时（`NPC_EXECUTE_TIMEOUT`），**不代表没做成** | 登记 `state=unknown` |
+| `deduped` | 同名同参的动作已在途，本次没下发给 mod | 不登记 |
 
+- **动作结果不写记忆卡**（2026-12-14 拍板「全不记」）：`done` / `failed` 的结果已经作为工具消息回到本轮上下文；写卡只会留下「完成: 已让 NPC 去做 X」这种误导（mod 常只报"已入队"，模型会把"已安排"读成"已经做完"）。
 - `call_id` 由服务端生成（`uuid4().hex`），随执行请求发给 mod，也出现在 `action` 帧里；mod 回报时原样带回。不复用 LLM 的 tool_call id（那个不保证唯一）。
 - mod 的执行回应只认 `status: done / running`（`failed` 按失败收、`ok` 压成假）；别的取值是协议误用——告警后落 `failed`，**绝不静默记完成**。
-- 回报匹配（`POST /api/action_result`）：
-  1. 带 `call_id` 且命中登记 → 写卡；`note` 为空时用登记的 `params` 拼一句描述
-  2. 带 `call_id` 但登记已被 TTL 清掉（失败卡已写）→ 迟到的真实结果**覆盖**那张失败卡（同一动作不留两条记录），`matched=true`
-  3. 带 `call_id` 但没命中（重复回报 / 未知）→ **不写卡**（同一次动作不能写两遍），仍返回 200，`matched=false`
-  4. 不带 `call_id`（旧 mod）→ 按 `(npc_id, action)` 取最早一条登记（FIFO），**无论命中与否都写卡**——旧 mod 的回报不能丢；同一 `(npc_id, action, ok, note)` 短窗（10 秒）内的重复投递只写一次（旧 mod 重试会投递多遍），被去重的回报返回 `deduped=true`
-- 待定动作存活上限 `NPC_PENDING_TTL`（默认 120 秒）。`/api/talk` 开始与 `/api/action_result` 到达时各清理一次（回报**先销账、后清理**，TTL 边界秒级迟到的回报仍能命中）；TTL 到点仍没回报 → 写一条 `没做成: 一直没等到结果` 并移除登记。
+- 回报匹配（`POST /api/action_result`，**只销账、不写记忆卡**）：
+  1. 带 `call_id` 且命中登记 → 销账，`matched=true`
+  2. 带 `call_id` 但没命中（重复回报 / 未知 / 已被 TTL 清掉）→ 仍返回 200，`matched=false`
+  3. 不带 `call_id`（旧 mod）→ 按 `(npc_id, action)` 取最早一条登记（FIFO），命中与否都返回 200；`matched` 表示是否销掉了登记
+- 待定动作存活上限 `NPC_PENDING_TTL`（默认 120 秒）。`/api/talk` 开始与 `/api/action_result` 到达时各清理一次（回报**先销账、后清理**，TTL 边界秒级迟到的回报仍能命中）；TTL 到点仍没回报 → 只告警（`pending_action_expired`）并移除登记，不写记忆卡。
 - 重复动作保护：同 NPC、同名、同参数的动作还在 `running` / `unknown` → 不下发，回 `deduped`（LLM 重发新 `call_id` 时幂等拦不住，只能按名 + 参识别；参数不同 = 新指令）。
 - 工具调用轮次上限 3 轮（记忆与动作共用）；用满后追加一个**不带工具**的收尾轮，避免"动作做了、台词一句没有"。`NPC_SILENT_REMEMBER`（默认关）开启后，一轮里只有 `remember` 且台词已出时**当场收尾**（不再多跑一轮）；只有 remember、一句台词没有时，之后各轮不再给记忆工具（动作工具照给，没有动作就不带工具），防止连环 remember。
 
@@ -187,7 +187,7 @@ NPC 陪伴场景的 system（角色卡 + 规矩）与工具定义逐回合完全
 |---|---|
 | `POST /api/capabilities` | mod 报到：声明动作白名单 + 执行接口（后续请求带 `mod` 即刷新心跳） |
 | `POST /api/talk` | 对话，SSE 流式输出 |
-| `POST /api/action_result` | 长动作结果回报（写记忆卡，可选通道） |
+| `POST /api/action_result` | 长动作结果回报（只销账，不写记忆卡，可选通道） |
 | `POST /api/events` | 玩家行为库写入（Sims 4 mod 用） |
 | `GET /api/events` | 玩家行为库调试查询 |
 | `POST /api/tts` | 语音合成（独立输出通道） |
@@ -231,10 +231,10 @@ NPC 陪伴场景的 system（角色卡 + 规矩）与工具定义逐回合完全
 ### `POST /api/action_result`
 
 ```json
-{"npc_id": "cang", "action": "cook", "ok": true, "note": "面煮好了", "call_id": "…", "mod": "sims4"}
+{"npc_id": "cang", "action": "cook", "ok": true, "call_id": "…", "mod": "sims4"}
 ```
 
-`npc_id`、`action`、`ok`（布尔）必填；`note`、`call_id`、`mod` 可选。返回 `{ok, npc_id, entry, matched}`；`entry` 为 `null` 表示没写卡。
+`npc_id`、`action`、`ok`（布尔）必填；`call_id`、`mod` 可选（`mod` 用于顺手续心跳）；`note` 仍可传（旧 mod 兼容）但不参与销账。返回 `{ok, npc_id, entry, matched}`：**只销账、不写记忆卡**，`entry` 恒为 `null`（保留字段兼容），`matched` 表示是否命中待定动作。
 
 ### `POST /api/events`
 
@@ -302,7 +302,7 @@ NPC 陪伴场景的 system（角色卡 + 规矩）与工具定义逐回合完全
 3. **最后一条 user 消息**：资料块 + `玩家说：{原话}`，资料块顺序为
    - 【当前情况】：游戏观测（受 `NPC_BUDGET_STATE` 约束）
    - 【玩家对你做了什么】：玩家对该 NPC 的互动事件（独享 `NPC_BUDGET_EVENTS`，见「玩家行为库」）
-   - 【最近发生】：最近动作结果 / 进行中 / 待确认（与观测**共享** `NPC_BUDGET_STATE`，拿观测剩下的）
+   - 【最近发生】：历史动作结果卡（旧版遗留，`category=action`）/ 进行中 / 待确认（与观测**共享** `NPC_BUDGET_STATE`，拿观测剩下的）
    - 【玩家行为记录】：玩家一般行为的目录行（一行，不设独立预算，token 计入 `events` 键）
 
 没有内容的块整块省略；超预算按文本截断并留 `…（已截断）` 标记，同时给每层记一条 `context_section_truncated` 日志，绝不静默丢弃。【最近发生】的砍序是「最近结果 → 进行中 → 待确认」（组内从较旧的砍起），待确认最后才砍——没收到回应的最容易被重复下令。【玩家对你做了什么】的砍序是「近事（旧先砍）→ 低 severity 新事 → 高 severity 新事」，折叠行（超出条数上限的较轻事件）被砍掉时其包含的事件全部保持未读。
@@ -312,8 +312,8 @@ NPC 陪伴场景的 system（角色卡 + 规矩）与工具定义逐回合完全
 ## 记忆
 
 - **一个文件**：`store/{id}_memory.json` —— 一 NPC 一张卡，JSON 条目列表，可直接手改、存盘即生效。
-- **字段**：条目 `{id, content, importance, category, created_at}` —— `content` 记的事；`importance` 0-9；`category` 分类（如 preference / event / promise）。**`category=action` 是特例**：动作结果卡（`完成: …` / `没做成: …`），不进 `recall` 结果，由【最近发生】近况层负责。
-- **读写入口**：写有四条 —— `remember` 工具（`replaces` 填 `recall` 返回的 6 位短编号即原地更新）、动作结果写卡、控制台增删改、手改 JSON；读有一条 —— `recall` 工具（相关度 ≥ `NPC_MEM_RECALL_MIN_REL`，按相关度为主、重要度为辅排序，默认返回 5 条）。**记忆不自动注入上下文**：NPC 要提往事时自己查，查不到就说不知道。
+- **字段**：条目 `{id, content, importance, category, created_at}` —— `content` 记的事；`importance` 0-9；`category` 分类（如 preference / event / promise）。**`category=action` 是旧版遗留特例**：动作结果卡（`完成: …` / `没做成: …`），新版本动作结果不再写卡，这类历史条目仍不进 `recall` 结果，由【最近发生】近况层负责。
+- **读写入口**：写有三条 —— `remember` 工具（`replaces` 填 `recall` 返回的 6 位短编号即原地更新）、控制台增删改、手改 JSON；动作结果不写卡（只作为工具消息回到本轮上下文）。读有一条 —— `recall` 工具（相关度 ≥ `NPC_MEM_RECALL_MIN_REL`，按相关度为主、重要度为辅排序，默认返回 5 条）。**记忆不自动注入上下文**：NPC 要提往事时自己查，查不到就说不知道。
 
 ## 玩家行为库（Sims 4）
 

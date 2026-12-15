@@ -179,6 +179,31 @@ def test_context_window_page_rejects_invalid(clean_llm, tmp_store):
     assert saved["context_window"] == 300000
 
 
+def test_context_window_empty_string_clears_page_setting(clean_llm, tmp_store, monkeypatch):
+    """空串 = 清掉页面设置（内存 + 文件），回落到环境变量 / 默认窗口。"""
+    from core import config
+
+    monkeypatch.setenv("NPC_CONTEXT_WINDOW", "32000")
+    clean_llm.apply_llm_settings({"context_window": 128000}, store_dir=tmp_store)
+    assert config.context_window(store_dir=tmp_store) == 128000
+    saved = json.loads((tmp_store / "llm_config.json").read_text("utf-8"))
+    assert saved["context_window"] == 128000
+
+    clean_llm.apply_llm_settings({"context_window": ""}, store_dir=tmp_store)
+    assert config.context_window(store_dir=tmp_store) == 32000       # 回落环境变量
+    saved = json.loads((tmp_store / "llm_config.json").read_text("utf-8"))
+    assert "context_window" not in saved
+
+    # 空白串同样算清空；清空后仍可重新设置
+    clean_llm.apply_llm_settings({"context_window": 64000}, store_dir=tmp_store)
+    assert config.context_window(store_dir=tmp_store) == 64000
+    clean_llm.apply_llm_settings({"context_window": "   "}, store_dir=tmp_store)
+    assert config.context_window(store_dir=tmp_store) == 32000
+
+    monkeypatch.delenv("NPC_CONTEXT_WINDOW", raising=False)
+    assert config.context_window(store_dir=tmp_store) == 300_000     # 再回落默认
+
+
 def test_context_window_invalid_reads_fall_back_to_default(clean_llm, tmp_store, monkeypatch):
     """读到坏值（env 写错 / 文件写坏）→ 回落默认并告警一次，不炸。"""
     from core import config
