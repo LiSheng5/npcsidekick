@@ -72,7 +72,7 @@ def test_alive_skips_expired_without_expire():
 
     assert [x["call_id"] for x in table.alive(now=info["created_at"] + 9)] == ["c1"]
     assert table.alive(now=info["created_at"] + 11) == []   # 过期即被过滤，不依赖先 expire()
-    assert len(table) == 1                                  # 条目仍在表里，等 expire() 落失败卡
+    assert len(table) == 1                                  # 条目仍在表里，等 expire() 移除
 
 
 def test_expire_returns_over_ttl_and_keeps_fresh():

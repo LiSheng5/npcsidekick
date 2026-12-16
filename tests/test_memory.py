@@ -270,19 +270,6 @@ def test_importance_is_clamped(tmp_store):
                             store_dir=tmp_store)["importance"] == 0
 
 
-# ── 动作结果写卡 ──────────────────────────────────────────
-
-def test_add_action_result_wording(tmp_store):
-    ok = memory.add_action_result("cang", "cook", True, "面煮好了，玩家说不错",
-                                  store_dir=tmp_store)
-    fail = memory.add_action_result("cang", "goto", False, "", store_dir=tmp_store)
-
-    assert ok["content"] == f"{memory.EV_DONE}面煮好了，玩家说不错"
-    assert ok["importance"] == 6 and ok["category"] == "action"
-    assert fail["content"] == f"{memory.EV_FAIL}goto"
-    assert fail["importance"] == 4
-
-
 # ── 边界：响亮失败 ───────────────────────────────────────
 
 def test_empty_content_rejected(tmp_store):

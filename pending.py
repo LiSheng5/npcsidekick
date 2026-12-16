@@ -22,7 +22,8 @@ from uuid import uuid4
 from core.config_flags import env_num
 from core.logging_config import log
 
-# 待定动作存活上限（秒）：超过 = 认定没做成，告警并移除登记（不写记忆卡；清理是顺手做，不开后台任务）
+# 待定动作存活上限（秒）：超过 = 只告警并移除登记（不下"没做成"的结论、不写记忆卡；
+# 清理是顺手做，不开后台任务）
 DEFAULT_PENDING_TTL = 120.0
 _ENV_PENDING_TTL = "NPC_PENDING_TTL"
 

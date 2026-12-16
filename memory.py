@@ -1,8 +1,9 @@
 """记忆卡 — 条目 + 相关度检索。
 
-记忆卡的写入口有四条：remember 工具（remember_entry）、动作结果回报
-（add_action_result）、控制台的条目级增删改（add_entry / update_entry /
-delete_entry）、人工手改 JSON 文件。本模块不开别的写通道。
+记忆卡的写入口有三条：remember 工具（remember_entry）、控制台的条目级增删改
+（add_entry / update_entry / delete_entry）、人工手改 JSON 文件。本模块不开别的写通道。
+动作结果不写卡（2026-12-14 拍板「全不记」）：结果只作为工具消息回到本轮上下文，
+`category=action` 只剩旧版遗留的历史卡（照常读、不进 recall）。
 
 存储格式：store/{id}_memory.json —— JSON 条目列表，可直接手改。
 条目: {id, content, importance, category, created_at}
@@ -22,20 +23,12 @@ from core.config_flags import env_num
 from core.logging_config import log
 from core.paths import require_npc_id, resolve_store
 
-# ── 记忆卡事件文案单一来源（写卡文案只在此处定义）──────────
-EV_DONE = "完成: "
-EV_FAIL = "没做成: "
-
 # ── recall 检索参数（相关度门槛 + 排序权重）──
 RECALL_MIN_REL = 0.2        # 环境变量 NPC_MEM_RECALL_MIN_REL，现读可热切
 _W_REL, _W_IMP = 1.0, 0.3   # 排序权重：相关度为主、重要度为辅
 
 # 条目短编号（id 前 6 位）：模型用它填 remember 的 replaces
 _SHORT_ID_LEN = 6
-
-# 动作结果写卡的默认重要度（成功=正事、失败=待办感）
-_IMPORTANCE_ACTION_OK = 6
-_IMPORTANCE_ACTION_FAIL = 4
 
 DEFAULT_IMPORTANCE = 5
 DEFAULT_CATEGORY = "general"
@@ -213,7 +206,7 @@ def save_card(npc_id: str, entries: List[Dict[str, Any]],
     os.replace(tmp, path)
 
 
-# ── 写入口（四条通道中的两条：remember 工具 / 动作结果回报）─
+# ── 写入口（remember 工具 / 控制台增删改 / 人工手改 JSON）─
 
 def add_entry(npc_id: str, content: str, importance: int = DEFAULT_IMPORTANCE,
               category: str = DEFAULT_CATEGORY,
@@ -234,20 +227,6 @@ def add_entry(npc_id: str, content: str, importance: int = DEFAULT_IMPORTANCE,
     log.debug("memory_added", npc_id=npc_id, entry_id=entry["id"],
               importance=entry["importance"], category=entry["category"])
     return entry
-
-
-def add_action_result(npc_id: str, action: str, ok: bool, note: str = "",
-                      store_dir: Optional[Path] = None) -> Dict[str, Any]:
-    """动作结果确定性写卡："完成: …" / "没做成: …"。"""
-    text = (note or "").strip() or action
-    content = f"{EV_DONE if ok else EV_FAIL}{text}"
-    return add_entry(
-        npc_id,
-        content,
-        importance=_IMPORTANCE_ACTION_OK if ok else _IMPORTANCE_ACTION_FAIL,
-        category="action",
-        store_dir=store_dir,
-    )
 
 
 # ── 条目短编号与 replaces（remember 工具的更新通道）────────

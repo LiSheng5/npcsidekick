@@ -205,7 +205,7 @@ def test_talk_running_action_registers_pending_then_report_clears_it(tmp_store, 
 
 def test_talk_action_unknown_status_is_not_recorded_as_done(tmp_store, write_persona,
                                                             make_app_client, make_provider):
-    """mod 回未知 status（协议误用）→ 告警按"没做成"落点，绝不静默当 done 记完成。"""
+    """mod 回未知 status（协议误用）→ 告警按"没做成"落点，绝不静默当 done 报完成。"""
     write_persona("cang")
     provider = make_provider(turns=[
         {"text": "", "tool_calls": [{"name": "cook", "arguments": {"dish": "面"}}]},

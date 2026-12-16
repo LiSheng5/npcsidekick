@@ -3,8 +3,9 @@
 端点契约、执行模型与 SSE 帧通道见 `server.py` 模块头；本模块只负责回合内部：
 工具循环、动作同步转发、上下文装配与收尾帧。
 
-结果没定的两种情况（`running` / 同步等待超时 `unknown`）**不写卡**，改为登记 `pending`
-（见 `pending.py`），等 mod 带 `call_id` 回报时再写；TTL 到点仍没回报才算没做成。
+结果没定的两种情况（`running` / 同步等待超时 `unknown`）登记 `pending`（见 `pending.py`），
+等 mod 带 `call_id` 回报时销账；TTL 到点仍没回报就只告警并移除登记。
+动作结果一律**不写记忆卡**（2026-12-14 拍板「全不记」）：结果只作为工具消息回到本轮上下文。
 
 同步文件 IO（记忆卡读写 / 聊天记录读写）一律 `asyncio.to_thread` ——
 本函数是 SSE 生成器，跑在事件循环上，直接调用会把整个服务器卡住。
@@ -264,15 +265,15 @@ async def invoke_action(execute_url: str, npc_id: str, name: str, args: Dict[str
 
     - 连不上 / 响应非法 → `ok=False` 的失败（请求大概率没到 mod），**绝不假装做成**（协议 §3）
     - **超时** → `status="unknown"`：请求可能已经到 mod 并被执行了，只是没等到回应，
-      故不当作失败，由调用方登记待定（`pending`）等回报，TTL 到点再算账
+      故不当作失败，由调用方登记待定（`pending`）等回报；TTL 到点仍没回报就只告警并移除登记
     - **重复动作保护**：`pending_actions` 里已有同 NPC 同名同参的在途条目
       （`running` / `unknown`）→ 不发给 mod，直接回 `status="deduped"`（调用方据此
-      不写卡、不进 action 帧）。LLM 重发同一动作会生成新的 `call_id`，幂等拦不住，
+      不登记、不进 action 帧）。LLM 重发同一动作会生成新的 `call_id`，幂等拦不住，
       只能按名 + 参识别；参数不同 = 新指令，正常放行
     - `status`：`done`（已做完，默认）/ `running`（mod 说还在做）/ `unknown`（超时未定）
       / `failed`（大脑侧失败 —— 只给超时以外那些确定没做成的）/ `deduped`（重复，没下发）。
       mod 回应里的 status 只认 `done` / `running`（`failed` 按失败收、ok 压成 False）；
-      别的取值是协议误用：告警后按 `failed` 处理，**绝不静默当 done 记完成**
+      别的取值是协议误用：告警后按 `failed` 处理，**绝不静默当 done 报完成**
     - `call_id`：本次调用的关联 id（`uuid4().hex`，随请求发给 mod，Mod 回报时原样带回）——
       不复用 LLM 的 tool_call id，那个不保证唯一
     - `executor` 可注入（测试用假实现）；缺省走真实 HTTP（`_http_execute`）
@@ -306,9 +307,9 @@ async def invoke_action(execute_url: str, npc_id: str, name: str, args: Dict[str
     ok = bool(data.get("ok"))
     status = str(data.get("status") or "done").strip().lower()
     if status == "failed":
-        ok = False                 # mod 自己报失败就别记"完成"（ok 与 status 打架取保守侧）
+        ok = False                 # mod 自己报失败就别报"完成"（ok 与 status 打架取保守侧）
     elif status not in ("done", "running"):
-        # 协议误用（未知取值）：告警并按"没做成"落点，绝不静默当 done 记完成（协议 §3）
+        # 协议误用（未知取值）：告警并按"没做成"落点，绝不静默当 done 报完成（协议 §3）
         log.warning("action_status_unknown", npc_id=npc_id, action=name,
                     call_id=call_id, status=status[:32])
         status, ok = "failed", False
@@ -385,14 +386,14 @@ def _schedule_summary(llm: Any, npc_id: str, store_dir: Optional[Path]) -> bool:
 
 # ── 近况层：最近动作结果 + 进行中 / 待确认 ──────────────────
 # 【最近发生】块的三部分：
-#   1. 最近动作结果：category == "action" 的记忆条目（add_action_result 写的卡），
-#      最近 N 条且在最近 M 分钟内（NPC_RECENT_RESULTS=5 / NPC_RECENT_MINUTES=30）
+#   1. 最近动作结果：category == "action" 的记忆条目 —— 动作结果全不记（2026-12-14 拍板），
+#      这一组只会出现旧版遗留的历史卡；最近 N 条且在最近 M 分钟内
+#      （NPC_RECENT_RESULTS=5 / NPC_RECENT_MINUTES=30）
 #   2. 进行中：pending 里 mod 已受理（state=running）且未过期的 —— 「…— 进行中，已 X 秒」
 #   3. 待确认：同步等待超时、至今没回报（state=unknown）—— 「…— 没收到回应，不确定是否已做成，已 X 秒」
 # 两类 pending **分开写**，不能都写成"进行中"。
-# 顺序：过期清理已在 /api/talk 开始时做完（server.expire_pending_actions，先写
-# 「没做成: 一直没等到结果」卡再移除），这里只读 pending.alive()（未过期的）——
-# 不会把已过期的条目显示成进行中。
+# 顺序：过期清理已在 /api/talk 开始时做完（server.expire_pending_actions，只告警、
+# 不写卡），这里只读 pending.alive()（未过期的）—— 不会把已过期的条目显示成进行中。
 
 # 最近动作结果的条数 N 与时间窗 M 分钟（默认 5 / 30）：现读可热切。
 DEFAULT_RECENT_RESULTS = 5
@@ -448,7 +449,8 @@ def _recent_result_lines(npc_id: str, store_dir: Optional[Path] = None,
                          entries: Optional[List[Dict[str, Any]]] = None) -> List[str]:
     """最近 M 分钟内 category == "action" 的记忆条目，取最近 N 条（新→旧）→ 行文本。
 
-    行文本 = 卡片正文原样（「完成: …」/「没做成: …」由 add_action_result 写卡时定）。
+    动作结果全不记（2026-12-14 拍板），这里只会读到旧版遗留的历史卡；
+    行文本 = 卡片正文原样（「完成: …」/「没做成: …」是旧版写卡时定的文案）。
     同步 IO（读记忆卡）—— 调用方包 `asyncio.to_thread`。读卡失败只告警 → 空列表。
     `entries` = 调用方已读好的整张记忆卡（一回合只读一次）；
     不传则自己读（原签名保持兼容）。
@@ -614,8 +616,8 @@ async def _run_action_call(c: Dict[str, Any], *, npc_id: str,
                            run: _TurnRun, trace: _TurnTrace) -> str:
     """执行一个动作工具调用 → 给 LLM 的工具消息文本。
 
-    同步调 mod 的 /execute、写卡 / 登记 pending、action 帧记录（run.executed）都在这；
-    trace 计时以进入本函数起算。
+    同步调 mod 的 /execute、登记 pending、action 帧记录（run.executed）都在这
+    （动作结果不写记忆卡）；trace 计时以进入本函数起算。
     """
     t_tool = time.perf_counter()
     outcome = await invoke_action(execute_url, npc_id, c["name"], c["args"], mod,
@@ -624,7 +626,7 @@ async def _run_action_call(c: Dict[str, Any], *, npc_id: str,
                    (time.perf_counter() - t_tool) * 1000)
     if outcome["status"] == "deduped":
         # 重复动作保护：同名同参的在途动作没下发给 mod ——
-        # 不写卡、不登记、不进 action 帧，只回下面这条工具结果
+        # 不登记、不进 action 帧，只回下面这条工具结果
         return action_tool_text(c["name"], outcome)
     # 记录进 action 帧：name / params 之外再带上结果（ok / status）与 call_id，
     # 否则失败的动作在帧里看起来跟做成了一样（mod 依旧不需要照它做任何事）

@@ -40,7 +40,7 @@
 
 - **动作结果不写记忆卡**（2026-12-14 拍板「全不记」）：`done` / `failed` 的结果已经作为工具消息回到本轮上下文；写卡只会留下「完成: 已让 NPC 去做 X」这种误导（mod 常只报"已入队"，模型会把"已安排"读成"已经做完"）。
 - `call_id` 由服务端生成（`uuid4().hex`），随执行请求发给 mod，也出现在 `action` 帧里；mod 回报时原样带回。不复用 LLM 的 tool_call id（那个不保证唯一）。
-- mod 的执行回应只认 `status: done / running`（`failed` 按失败收、`ok` 压成假）；别的取值是协议误用——告警后落 `failed`，**绝不静默记完成**。
+- mod 的执行回应只认 `status: done / running`（`failed` 按失败收、`ok` 压成假）；别的取值是协议误用——告警后落 `failed`，**绝不静默报完成**。
 - 回报匹配（`POST /api/action_result`，**只销账、不写记忆卡**）：
   1. 带 `call_id` 且命中登记 → 销账，`matched=true`
   2. 带 `call_id` 但没命中（重复回报 / 未知 / 已被 TTL 清掉）→ 仍返回 200，`matched=false`

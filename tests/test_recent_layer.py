@@ -140,8 +140,8 @@ def test_recent_truncation_priority_and_log(tmp_store, write_persona, make_app_c
     caplog.set_level(logging.WARNING)
     monkeypatch.setenv("NPC_BUDGET_STATE", "60")
     for i in range(3):
-        memory.add_action_result("cang", "cook", True, f"第{i}次的大动静" * 20,
-                                 store_dir=tmp_store)
+        memory.add_entry("cang", f"完成: 第{i}次的大动静" * 20, importance=6,
+                         category="action", store_dir=tmp_store)
     write_persona("cang")
     provider = make_provider(turns=[{"text": "嗯。"}])
     client = make_app_client(provider=provider)
