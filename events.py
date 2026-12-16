@@ -1,16 +1,18 @@
 """玩家行为库 —— SQLite 存储、合并、清理、推送选取与可见查询。
 
-两个库（投递方式不同，只提供事实资料，不自动替代长期记忆）：
-  · npc_interactions —— 玩家**对这个 NPC** 发起的互动；回合开始推送进提示词
+事件统一存 store/events.db 的 world_events 表，按 (game, save_id) 隔离：
+  · target_npc 非空 —— 玩家**对这个 NPC** 发起的互动；回合开始推送进提示词
     （【玩家对你做了什么】块），只有完整成功的回合才把实际送进提示词的新事
     按装配时保存的 (id, last_ts) 版本化标记已读。
-  · player_acts —— 玩家**做了什么**的一般行为；AI 用 check_player_log 工具
-    按可见性拉取（public 或自己在 act_witnesses 里，过滤在 SQL 完成，AI 不能全知）。
+  · target_npc IS NULL —— 玩家**做了什么**的一般行为；AI 用 check_player_log 工具
+    按可见性拉取（public 或自己在 event_witnesses 里，过滤在 SQL 完成，AI 不能全知）。
 
 存储：store/events.db（标准库 sqlite3，不加依赖）。WAL、timeout=5、每连接
 PRAGMA foreign_keys=ON；每次调用开关连接，函数签名带 store_dir（None =
 工程默认 store/，与 memory.py 同口径）。同步 IO —— server/turn 侧一律
-asyncio.to_thread。
+asyncio.to_thread。检测到旧表（npc_interactions / player_acts / act_witnesses）
+时自动迁移：先备份 events.db.bak，再在单事务里搬数据与目击者、核对行数、
+删旧表（旧数据 game / save_id 一律填 default）。
 
 块内行文案（[新]/[之前]/相对时间/×n/折叠行/目录行/查询行）集中定义在本模块；
 context.py 只负责块标题与预算（保持纯函数）。
@@ -18,6 +20,7 @@ context.py 只负责块标题与预算（保持纯函数）。
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
 import time
@@ -30,6 +33,8 @@ from core.logging_config import log
 from core.paths import require_npc_id, resolve_store, valid_npc_id
 
 DB_NAME = "events.db"
+DEFAULT_GAME = "default"
+DEFAULT_SAVE_ID = "default"
 
 # ── 校验口径（POST /api/events）────────────────────────────
 KIND_TO_NPC = "to_npc"
@@ -56,10 +61,11 @@ _TRUNCATE_TAIL = "…（已截断）"
 _CLEANUP_INTERVAL_S = 60.0
 _cleanup_last: Dict[str, float] = {}
 
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS npc_interactions (
+_LEGACY_TABLES = ("npc_interactions", "player_acts", "act_witnesses")
+
+_SCHEMA_STATEMENTS = (
+    """CREATE TABLE IF NOT EXISTS world_events (
   id TEXT PRIMARY KEY,
-  npc_id TEXT NOT NULL,
   ts REAL NOT NULL,
   last_ts REAL NOT NULL,
   game_time TEXT,
@@ -69,25 +75,27 @@ CREATE TABLE IF NOT EXISTS npc_interactions (
   severity INTEGER NOT NULL DEFAULT 3,
   count INTEGER NOT NULL DEFAULT 1,
   merge_key TEXT,
+  location TEXT,
   detail TEXT,
-  delivered_at REAL
-);
-CREATE INDEX IF NOT EXISTS ix_ni ON npc_interactions(npc_id, last_ts);
-CREATE TABLE IF NOT EXISTS player_acts (
-  id TEXT PRIMARY KEY, ts REAL NOT NULL, last_ts REAL NOT NULL,
-  game_time TEXT, type TEXT NOT NULL, label TEXT, summary TEXT NOT NULL,
-  severity INTEGER NOT NULL DEFAULT 3, count INTEGER NOT NULL DEFAULT 1,
-  merge_key TEXT, location TEXT, detail TEXT,
+  delivered_at REAL,
+  game TEXT NOT NULL DEFAULT 'default',
+  save_id TEXT NOT NULL DEFAULT 'default',
+  actor TEXT NOT NULL DEFAULT 'player',
+  target_npc TEXT,
   visibility TEXT NOT NULL DEFAULT 'witnessed'
-);
-CREATE TABLE IF NOT EXISTS act_witnesses (
-  act_id TEXT NOT NULL,
+)""",
+    """CREATE INDEX IF NOT EXISTS ix_world_events_scope
+  ON world_events(game, save_id, target_npc, last_ts)""",
+    "CREATE INDEX IF NOT EXISTS ix_world_events_last_ts ON world_events(last_ts)",
+    """CREATE TABLE IF NOT EXISTS event_witnesses (
+  event_id TEXT NOT NULL,
   npc_id TEXT NOT NULL,
-  PRIMARY KEY (act_id, npc_id),
-  FOREIGN KEY (act_id) REFERENCES player_acts(id) ON DELETE CASCADE
-);
-CREATE INDEX IF NOT EXISTS ix_pa ON player_acts(last_ts);
-"""
+  PRIMARY KEY (event_id, npc_id),
+  FOREIGN KEY (event_id) REFERENCES world_events(id) ON DELETE CASCADE
+)""",
+    "CREATE INDEX IF NOT EXISTS ix_event_witnesses_npc ON event_witnesses(npc_id)",
+)
+_SCHEMA = ";\n".join(_SCHEMA_STATEMENTS) + ";"
 
 
 def db_path(store_dir: Optional[Path] = None) -> Path:
@@ -95,19 +103,164 @@ def db_path(store_dir: Optional[Path] = None) -> Path:
     return resolve_store(store_dir) / DB_NAME
 
 
+def valid_save_id(value: Any) -> bool:
+    """save_id 的字符/长度口径与现有 NPC id 校验一致（1-64 位 \\w . -）。"""
+    return valid_npc_id(value)
+
+
+def _legacy_tables(conn: sqlite3.Connection) -> List[str]:
+    """当前库里存在的旧表名列表（空 = 无需迁移）。"""
+    placeholders = ",".join("?" for _ in _LEGACY_TABLES)
+    rows = conn.execute(
+        f"SELECT name FROM sqlite_master WHERE type='table' AND name IN ({placeholders})",
+        _LEGACY_TABLES).fetchall()
+    return [str(r[0]) for r in rows]
+
+
+def _backup_legacy_db(path: Path) -> None:
+    """用 SQLite backup API 备份为 events.db.bak（WAL 下直接复制文件不安全）。
+
+    已有备份则不覆盖；先写临时文件再原子改名，避免半截备份被当成有效备份。
+    """
+    bak = path.with_name(path.name + ".bak")
+    if bak.exists():
+        return
+    tmp = bak.with_name(bak.name + f".tmp-{uuid.uuid4().hex}")
+    src = sqlite3.connect(str(path), timeout=5.0)
+    try:
+        dst = sqlite3.connect(str(tmp))
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+    except BaseException:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+    finally:
+        src.close()
+    if bak.exists():
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+    else:
+        os.replace(tmp, bak)
+
+
+def _is_lock_error(exc: sqlite3.OperationalError) -> bool:
+    msg = str(exc).lower()
+    return "locked" in msg or "busy" in msg or "readonly" in msg
+
+
+def _migrate_legacy(conn: sqlite3.Connection, path: Path) -> None:
+    """把旧表数据与目击者搬进 world_events / event_witnesses，然后删旧表。
+
+    整个搬运（含新表建表）在单个 BEGIN IMMEDIATE 事务里完成：拿到写锁后复查
+    旧表是否还在（并发连接可能已经迁完），先备份、再搬数据与目击者、核对行数
+    无误才 DROP，任何失败整体回滚（数据库保持旧结构不变）。
+    旧数据 game / save_id 一律填 default；旧库备份见 _backup_legacy_db。
+    """
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        tables = _legacy_tables(conn)
+        if not tables:                         # 等锁期间别的连接已迁完
+            conn.rollback()
+            return
+        _backup_legacy_db(path)
+        for stmt in _SCHEMA_STATEMENTS:        # 新表也建在本事务内，失败一并回滚
+            conn.execute(stmt)
+        before = int(conn.execute("SELECT COUNT(*) FROM world_events").fetchone()[0])
+        moved = 0
+        if "npc_interactions" in tables:
+            expected = int(conn.execute(
+                "SELECT COUNT(*) FROM npc_interactions").fetchone()[0])
+            cur = conn.execute(
+                "INSERT INTO world_events (id, ts, last_ts, game_time, type, label, "
+                "summary, severity, count, merge_key, location, detail, delivered_at, "
+                "game, save_id, actor, target_npc, visibility) "
+                "SELECT id, ts, last_ts, game_time, type, label, summary, severity, "
+                "count, merge_key, NULL, detail, delivered_at, "
+                "'default', 'default', 'player', npc_id, 'witnessed' "
+                "FROM npc_interactions")
+            if cur.rowcount != expected:
+                raise RuntimeError("legacy npc_interactions row count mismatch")
+            moved += expected
+        if "player_acts" in tables:
+            expected = int(conn.execute(
+                "SELECT COUNT(*) FROM player_acts").fetchone()[0])
+            cur = conn.execute(
+                "INSERT INTO world_events (id, ts, last_ts, game_time, type, label, "
+                "summary, severity, count, merge_key, location, detail, delivered_at, "
+                "game, save_id, actor, target_npc, visibility) "
+                "SELECT id, ts, last_ts, game_time, type, label, summary, severity, "
+                "count, merge_key, location, detail, NULL, "
+                "'default', 'default', 'player', NULL, visibility "
+                "FROM player_acts")
+            if cur.rowcount != expected:
+                raise RuntimeError("legacy player_acts row count mismatch")
+            moved += expected
+        if "act_witnesses" in tables:
+            expected = int(conn.execute(
+                "SELECT COUNT(*) FROM act_witnesses").fetchone()[0])
+            cur = conn.execute(
+                "INSERT INTO event_witnesses (event_id, npc_id) "
+                "SELECT act_id, npc_id FROM act_witnesses")
+            if cur.rowcount != expected:
+                raise RuntimeError("legacy act_witnesses row count mismatch")
+        after = int(conn.execute("SELECT COUNT(*) FROM world_events").fetchone()[0])
+        if after != before + moved:
+            raise RuntimeError("world_events row count mismatch after migration")
+        conn.execute("DROP TABLE IF EXISTS act_witnesses")
+        conn.execute("DROP TABLE IF EXISTS player_acts")
+        conn.execute("DROP TABLE IF EXISTS npc_interactions")
+        conn.commit()
+        log.info("events_legacy_migrated", path=str(path), rows=moved)
+    except BaseException:
+        conn.rollback()
+        raise
+
+
 def _connect(store_dir: Optional[Path] = None) -> sqlite3.Connection:
-    """开一条连接：建目录、建表、WAL、foreign_keys=ON；调用方负责 close。"""
+    """开一条连接：建目录、建表、WAL、foreign_keys=ON、按需迁移旧库；调用方负责 close。
+
+    并发连接同时触发旧库迁移时，抢锁失败的连接会关闭重开并短退避重试
+    （拿到写锁后复查旧表，已迁完就直接用新表）；普通数据库错误原样上抛。
+    """
     path = db_path(store_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path), timeout=5.0)
-    conn.row_factory = sqlite3.Row
-    try:
-        conn.execute("PRAGMA journal_mode=WAL")
-    except sqlite3.Error:                     # 个别文件系统不支持 WAL → 告警后照用默认日志模式
-        log.warning("events_wal_unavailable", path=str(path))
-    conn.execute("PRAGMA foreign_keys=ON")
-    conn.executescript(_SCHEMA)
-    return conn
+    deadline = time.monotonic() + 5.0
+    delay = 0.01
+    while True:
+        conn = sqlite3.connect(str(path), timeout=5.0)
+        conn.row_factory = sqlite3.Row
+        try:
+            try:
+                conn.execute("PRAGMA journal_mode=WAL")
+            except sqlite3.Error:             # 个别文件系统不支持 WAL → 告警后照用默认日志模式
+                log.warning("events_wal_unavailable", path=str(path))
+            conn.execute("PRAGMA foreign_keys=ON")
+            if _legacy_tables(conn):
+                _migrate_legacy(conn, path)
+            conn.executescript(_SCHEMA)
+            return conn
+        except sqlite3.OperationalError as exc:
+            try:
+                conn.close()
+            except sqlite3.Error:
+                pass
+            if not _is_lock_error(exc) or time.monotonic() >= deadline:
+                raise
+            time.sleep(delay)
+            delay = min(delay * 2, 0.1)
+        except BaseException:
+            try:
+                conn.close()
+            except sqlite3.Error:
+                pass
+            raise
 
 
 # ── 相对时间（服务端按真实时钟计算；game_time 仅展示）─────────
@@ -241,86 +394,104 @@ def _mergeable_last_ts(conn: sqlite3.Connection, sql: str, args: Sequence[Any]
     return conn.execute(sql, args).fetchone()
 
 
+def _event_scope(ev: Dict[str, Any]) -> Tuple[str, str]:
+    """事件归属的 (game, save_id)（record_events 已写进事件 dict）。"""
+    return (ev.get("game") or DEFAULT_GAME, ev.get("save_id") or DEFAULT_SAVE_ID)
+
+
 def _upsert_interaction(conn: sqlite3.Connection, ev: Dict[str, Any],
                         moment: float) -> int:
-    """npc_interactions：窗口内同 (npc_id, type, merge_key) 合并（delivered_at 复位）。
-    返回是否发生了合并（0/1）。"""
+    """target_npc 事件：窗口内同 (game, save_id, target_npc, type, merge_key) 合并
+    （delivered_at 复位）。返回是否发生了合并（0/1）。"""
+    game, save_id = _event_scope(ev)
     merge_key = ev["merge_key"] or ""
     row = _mergeable_last_ts(
         conn,
-        "SELECT id, last_ts FROM npc_interactions "
-        "WHERE npc_id=? AND type=? AND merge_key=? ORDER BY last_ts DESC LIMIT 1",
-        (ev["npc_id"], ev["type"], merge_key))
+        "SELECT id, last_ts FROM world_events "
+        "WHERE game=? AND save_id=? AND target_npc=? AND type=? AND merge_key=? "
+        "ORDER BY last_ts DESC LIMIT 1",
+        (game, save_id, ev["npc_id"], ev["type"], merge_key))
     if row is not None and moment - float(row["last_ts"]) <= config.event_merge_seconds():
         conn.execute(
-            "UPDATE npc_interactions SET last_ts=?, game_time=?, label=?, summary=?, "
+            "UPDATE world_events SET last_ts=?, game_time=?, label=?, summary=?, "
             "severity=?, count=count+1, detail=?, delivered_at=NULL WHERE id=?",
             (moment, ev["game_time"], ev["label"], ev["summary"], ev["severity"],
              ev["detail_json"], row["id"]))
         return 1
     conn.execute(
-        "INSERT INTO npc_interactions (id, npc_id, ts, last_ts, game_time, type, label, "
-        "summary, severity, count, merge_key, detail, delivered_at) "
-        "VALUES (?,?,?,?,?,?,?,?,?,1,?,?,NULL)",
-        (uuid.uuid4().hex, ev["npc_id"], moment, moment, ev["game_time"], ev["type"],
-         ev["label"], ev["summary"], ev["severity"], merge_key, ev["detail_json"]))
+        "INSERT INTO world_events (id, ts, last_ts, game_time, type, label, summary, "
+        "severity, count, merge_key, location, detail, delivered_at, game, save_id, "
+        "actor, target_npc, visibility) "
+        "VALUES (?,?,?,?,?,?,?,?,1,?,NULL,?,NULL,?,?,'player',?,'witnessed')",
+        (uuid.uuid4().hex, moment, moment, ev["game_time"], ev["type"], ev["label"],
+         ev["summary"], ev["severity"], merge_key, ev["detail_json"], game, save_id,
+         ev["npc_id"]))
     return 0
 
 
 def _upsert_act(conn: sqlite3.Connection, ev: Dict[str, Any], moment: float) -> int:
-    """player_acts：窗口内同 (type, merge_key, location) 合并；目击者并集、
-    公开性只升不降（新旧任一 public → public）。返回是否发生了合并（0/1）。"""
+    """一般行为：窗口内同 (game, save_id, type, merge_key, location) 合并；
+    目击者并集、公开性只升不降（新旧任一 public → public）。返回是否发生了合并（0/1）。"""
+    game, save_id = _event_scope(ev)
     merge_key = ev["merge_key"] or ""
     location = ev["location"]
     row = _mergeable_last_ts(
         conn,
-        "SELECT id, last_ts, visibility FROM player_acts "
-        "WHERE type=? AND merge_key=? AND location IS ? ORDER BY last_ts DESC LIMIT 1",
-        (ev["type"], merge_key, location))
+        "SELECT id, last_ts, visibility FROM world_events "
+        "WHERE game=? AND save_id=? AND target_npc IS NULL AND type=? AND merge_key=? "
+        "AND location IS ? ORDER BY last_ts DESC LIMIT 1",
+        (game, save_id, ev["type"], merge_key, location))
     merged = 0
     if row is not None and moment - float(row["last_ts"]) <= config.event_merge_seconds():
         visibility = ("public" if row["visibility"] == "public" or ev["visibility"] == "public"
                       else "witnessed")
         conn.execute(
-            "UPDATE player_acts SET last_ts=?, game_time=?, label=?, summary=?, "
+            "UPDATE world_events SET last_ts=?, game_time=?, label=?, summary=?, "
             "severity=?, count=count+1, detail=?, visibility=? WHERE id=?",
             (moment, ev["game_time"], ev["label"], ev["summary"], ev["severity"],
              ev["detail_json"], visibility, row["id"]))
-        act_id = str(row["id"])
+        event_id = str(row["id"])
         merged = 1
     else:
-        act_id = uuid.uuid4().hex
+        event_id = uuid.uuid4().hex
         conn.execute(
-            "INSERT INTO player_acts (id, ts, last_ts, game_time, type, label, summary, "
-            "severity, count, merge_key, location, detail, visibility) "
-            "VALUES (?,?,?,?,?,?,?,?,1,?,?,?,?)",
-            (act_id, moment, moment, ev["game_time"], ev["type"], ev["label"],
+            "INSERT INTO world_events (id, ts, last_ts, game_time, type, label, summary, "
+            "severity, count, merge_key, location, detail, delivered_at, game, save_id, "
+            "actor, target_npc, visibility) "
+            "VALUES (?,?,?,?,?,?,?,?,1,?,?,?,NULL,?,?,'player',NULL,?)",
+            (event_id, moment, moment, ev["game_time"], ev["type"], ev["label"],
              ev["summary"], ev["severity"], merge_key, location, ev["detail_json"],
-             ev["visibility"]))
+             game, save_id, ev["visibility"]))
     for w in ev["witnesses"]:
-        conn.execute("INSERT OR IGNORE INTO act_witnesses (act_id, npc_id) VALUES (?,?)",
-                     (act_id, w))
+        conn.execute(
+            "INSERT OR IGNORE INTO event_witnesses (event_id, npc_id) VALUES (?,?)",
+            (event_id, w))
     return merged
 
 
 def record_events(events: List[Dict[str, Any]], store_dir: Optional[Path] = None,
-                  now: Optional[float] = None) -> Tuple[int, int]:
+                  now: Optional[float] = None, game: str = DEFAULT_GAME,
+                  save_id: str = DEFAULT_SAVE_ID) -> Tuple[int, int]:
     """整批写入（单个事务，半完成状态不外露）→ (accepted, merged)。
 
+    game / save_id 为归属隔离键（缺省 default）；事件 dict 在写前带上归属。
     数据库异常 → 整批回滚后原样上抛（调用方回明确 5xx，不得假成功）。
     写入成功后顺手触发限流清理（每库每分钟最多一次）。
     """
     moment = time.time() if now is None else float(now)
+    game = game or DEFAULT_GAME
+    save_id = save_id or DEFAULT_SAVE_ID
     merged = 0
     conn = _connect(store_dir)
     try:
         try:
             conn.execute("BEGIN IMMEDIATE")
             for ev in events:
-                if ev["kind"] == KIND_TO_NPC:
-                    merged += _upsert_interaction(conn, ev, moment)
+                scoped = dict(ev, game=game, save_id=save_id)
+                if scoped["kind"] == KIND_TO_NPC:
+                    merged += _upsert_interaction(conn, scoped, moment)
                 else:
-                    merged += _upsert_act(conn, ev, moment)
+                    merged += _upsert_act(conn, scoped, moment)
             conn.commit()
         except BaseException:
             conn.rollback()
@@ -335,9 +506,10 @@ def record_events(events: List[Dict[str, Any]], store_dir: Optional[Path] = None
 
 def cleanup(store_dir: Optional[Path] = None, now: Optional[float] = None
             ) -> Dict[str, int]:
-    """删超过保留天数的记录（severity 不豁免，player_acts 级联删目击者）；
-    再对每表执行条数上限（从最旧的 severity<8 开始删，severity>=8 豁免，
-    因此高严重度记录较多时允许表暂时超过上限）。返回各步删除计数。"""
+    """删超过保留天数的记录（severity 不豁免，级联删目击者）；
+    再对两类事件（target_npc 非空 / 为空）分别执行条数上限（从最旧的
+    severity<8 开始删，severity>=8 豁免，因此高严重度记录较多时允许暂时
+    超过上限）。返回各步删除计数。"""
     moment = time.time() if now is None else float(now)
     cutoff = moment - config.events_keep_days() * 86400.0
     max_rows = config.events_max()
@@ -346,17 +518,21 @@ def cleanup(store_dir: Optional[Path] = None, now: Optional[float] = None
     try:
         try:
             conn.execute("BEGIN IMMEDIATE")
-            deleted["npc_interactions_expired"] = conn.execute(
-                "DELETE FROM npc_interactions WHERE last_ts < ?", (cutoff,)).rowcount
-            deleted["player_acts_expired"] = conn.execute(
-                "DELETE FROM player_acts WHERE last_ts < ?", (cutoff,)).rowcount   # 级联删目击者
-            for table in ("npc_interactions", "player_acts"):
-                total = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+            deleted["to_npc_expired"] = conn.execute(
+                "DELETE FROM world_events WHERE target_npc IS NOT NULL AND last_ts < ?",
+                (cutoff,)).rowcount
+            deleted["by_player_expired"] = conn.execute(
+                "DELETE FROM world_events WHERE target_npc IS NULL AND last_ts < ?",
+                (cutoff,)).rowcount                        # 级联删目击者
+            for key, cond in (("to_npc", "target_npc IS NOT NULL"),
+                              ("by_player", "target_npc IS NULL")):
+                total = conn.execute(
+                    f"SELECT COUNT(*) FROM world_events WHERE {cond}").fetchone()[0]
                 if total <= max_rows:
                     continue
-                deleted[f"{table}_overcap"] = conn.execute(
-                    f"DELETE FROM {table} WHERE id IN ("
-                    f"SELECT id FROM {table} WHERE severity < 8 "
+                deleted[f"{key}_overcap"] = conn.execute(
+                    f"DELETE FROM world_events WHERE {cond} AND id IN ("
+                    f"SELECT id FROM world_events WHERE {cond} AND severity < 8 "
                     f"ORDER BY last_ts ASC LIMIT ?)", (total - max_rows,)).rowcount
             conn.commit()
         except BaseException:
@@ -387,6 +563,18 @@ def maybe_cleanup(store_dir: Optional[Path] = None,
 
 # ── 推送选取（【玩家对你做了什么】块的行；budget 收敛在 context.py）──
 
+def _scope_sql(game: Optional[str], save_id: Optional[str]) -> Tuple[str, List[Any]]:
+    """归属过滤（SQL 层）：save_id 恒过滤；game 给了才按游戏过滤（并包含
+    game='default' 的旧数据，避免带 mod 的对话看不到迁移过来的旧事件）。"""
+    sid = save_id or DEFAULT_SAVE_ID
+    parts = ["save_id=?"]
+    args: List[Any] = [sid]
+    if game is not None:
+        parts.append("game IN (?, 'default')")
+        args.append(game)
+    return " AND ".join(parts), args
+
+
 def _push_line(prefix: str, row: sqlite3.Row, moment: float) -> str:
     """行格式：`[新] 3分钟前（16:25:11 day:0 week:1）玩家对你发起了拥抱互动 ×4`；
     没有 game_time 时省略括号；×n 仅 count>1 时出现。"""
@@ -404,9 +592,11 @@ def _row(prefix: str, row: sqlite3.Row, moment: float, is_new: bool,
 
 
 def select_push(npc_id: str, store_dir: Optional[Path] = None,
-                now: Optional[float] = None) -> List[Dict[str, Any]]:
+                now: Optional[float] = None, game: Optional[str] = None,
+                save_id: str = DEFAULT_SAVE_ID) -> List[Dict[str, Any]]:
     """该 NPC 的推送行（拼好文本；context.assemble 只管块标题与预算）。
 
+    只取 target_npc = 该 NPC、save_id 匹配（给了 game 再按游戏过滤）的事件。
     · 新事：delivered_at IS NULL，severity 降序、last_ts 降序，前
       NPC_EVENT_PUSH_MAX 条逐条展示；超出的折叠成一行「另有 N 条较轻的：…」
       （该行保留时其包含事件才算送达）。
@@ -417,18 +607,21 @@ def select_push(npc_id: str, store_dir: Optional[Path] = None,
     """
     require_npc_id(npc_id)
     moment = time.time() if now is None else float(now)
+    scope_sql, scope_args = _scope_sql(game, save_id)
     conn = _connect(store_dir)
     try:
         new_rows = conn.execute(
             "SELECT id, last_ts, game_time, type, label, summary, severity, count "
-            "FROM npc_interactions WHERE npc_id=? AND delivered_at IS NULL "
-            "ORDER BY severity DESC, last_ts DESC", (npc_id,)).fetchall()
+            f"FROM world_events WHERE target_npc=? AND {scope_sql} "
+            "AND delivered_at IS NULL ORDER BY severity DESC, last_ts DESC",
+            [npc_id] + scope_args).fetchall()
         recent_cutoff = moment - config.event_recent_minutes() * 60.0
         recent_rows = conn.execute(
             "SELECT id, last_ts, game_time, type, label, summary, severity, count "
-            "FROM npc_interactions WHERE npc_id=? AND delivered_at IS NOT NULL "
-            "AND last_ts >= ? ORDER BY last_ts DESC LIMIT ?",
-            (npc_id, recent_cutoff, config.event_recent_max())).fetchall()
+            f"FROM world_events WHERE target_npc=? AND {scope_sql} "
+            "AND delivered_at IS NOT NULL AND last_ts >= ? "
+            "ORDER BY last_ts DESC LIMIT ?",
+            [npc_id] + scope_args + [recent_cutoff, config.event_recent_max()]).fetchall()
     finally:
         conn.close()
 
@@ -479,7 +672,8 @@ def mark_delivered(items: Sequence[Tuple[str, float]],
             conn.execute("BEGIN IMMEDIATE")
             for event_id, last_ts in items:
                 cur = conn.execute(
-                    "UPDATE npc_interactions SET delivered_at=? WHERE id=? AND last_ts=?",
+                    "UPDATE world_events SET delivered_at=? "
+                    "WHERE id=? AND last_ts=? AND target_npc IS NOT NULL",
                     (moment, str(event_id), float(last_ts)))
                 updated += cur.rowcount
             conn.commit()
@@ -494,9 +688,10 @@ def mark_delivered(items: Sequence[Tuple[str, float]],
 # ── 可见查询（check_player_log / 目录行；过滤在 SQL 完成）─────
 
 def _visible_clause(npc_id: str) -> Tuple[str, List[Any]]:
-    """可见性过滤（SQL 层）：public 或自己在 act_witnesses 里。"""
-    return ("(visibility='public' OR id IN "
-            "(SELECT act_id FROM act_witnesses WHERE npc_id=?))", [npc_id])
+    """可见性过滤（SQL 层）：一般行为（target_npc IS NULL）且 public 或自己
+    在 event_witnesses 里。"""
+    return ("target_npc IS NULL AND (visibility='public' OR id IN "
+            "(SELECT event_id FROM event_witnesses WHERE npc_id=?))", [npc_id])
 
 
 def _escape_like(text: str) -> str:
@@ -505,15 +700,21 @@ def _escape_like(text: str) -> str:
 
 def visible_acts(npc_id: str, keyword: Optional[str] = None, minutes: Optional[int] = None,
                  limit: int = 8, store_dir: Optional[Path] = None,
-                 now: Optional[float] = None) -> Tuple[List[Dict[str, Any]], int]:
-    """该 NPC 可见的 player_acts 查询（只读）→ (行列表, 匹配总行数)。
+                 now: Optional[float] = None, game: Optional[str] = None,
+                 save_id: str = DEFAULT_SAVE_ID) -> Tuple[List[Dict[str, Any]], int]:
+    """该 NPC 可见的一般行为查询（只读）→ (行列表, 匹配总行数)。
 
-    keyword 匹配 type/label/summary 子串（LIKE 转义）；minutes 只看最近多少
-    分钟；按 last_ts 倒序取前 limit 条。可见性过滤在 SQL 里完成。
+    只取 target_npc IS NULL、save_id 匹配（给了 game 再按游戏过滤）且
+    public 或本人目击的事件。keyword 匹配 type/label/summary 子串（LIKE 转义）；
+    minutes 只看最近多少分钟；按 last_ts 倒序取前 limit 条。
+    可见性过滤在 SQL 里完成。
     """
     require_npc_id(npc_id)
     moment = time.time() if now is None else float(now)
     where, args = _visible_clause(npc_id)
+    scope_sql, scope_args = _scope_sql(game, save_id)
+    where += f" AND {scope_sql}"
+    args += scope_args
     if keyword:
         pattern = f"%{_escape_like(keyword)}%"
         where += (" AND (type LIKE ? ESCAPE '\\' OR label LIKE ? ESCAPE '\\' "
@@ -525,10 +726,10 @@ def visible_acts(npc_id: str, keyword: Optional[str] = None, minutes: Optional[i
     conn = _connect(store_dir)
     try:
         total = int(conn.execute(
-            f"SELECT COUNT(*) FROM player_acts WHERE {where}", args).fetchone()[0])
+            f"SELECT COUNT(*) FROM world_events WHERE {where}", args).fetchone()[0])
         rows = conn.execute(
             f"SELECT id, last_ts, type, label, summary, count, location "
-            f"FROM player_acts WHERE {where} ORDER BY last_ts DESC LIMIT ?",
+            f"FROM world_events WHERE {where} ORDER BY last_ts DESC LIMIT ?",
             args + [max(1, int(limit))]).fetchall()
     finally:
         conn.close()
@@ -559,10 +760,12 @@ def format_log_lines(rows: List[Dict[str, Any]], remaining: int = 0,
 # ── 目录行（让 AI 知道有东西可查）──────────────────────────
 
 def digest_info(npc_id: str, store_dir: Optional[Path] = None,
-                now: Optional[float] = None) -> Tuple[str, bool]:
+                now: Optional[float] = None, game: Optional[str] = None,
+                save_id: str = DEFAULT_SAVE_ID) -> Tuple[str, bool]:
     """(目录行文本, 是否有可见记录)，一次查询两用（目录行 + 工具开关）。
 
-    总条数按数据库记录行数计；各 label 的次数按 count 字段计；数量最多的
+    只统计该 NPC 可见（public 或本人目击）的一般行为，按 save_id 与可选 game
+    过滤。总条数按数据库记录行数计；各 label 的次数按 count 字段计；数量最多的
     前 3 个 label 进文案。窗口 = NPC_PLAYER_LOG_DIGEST_MINUTES；没有记录 →
     ("", False)（目录行整块省略、不带查询工具）。
     """
@@ -570,10 +773,13 @@ def digest_info(npc_id: str, store_dir: Optional[Path] = None,
     moment = time.time() if now is None else float(now)
     cutoff = moment - config.player_log_digest_minutes() * 60.0
     where, args = _visible_clause(npc_id)
+    scope_sql, scope_args = _scope_sql(game, save_id)
+    where += f" AND {scope_sql}"
+    args += scope_args
     conn = _connect(store_dir)
     try:
         rows = conn.execute(
-            f"SELECT label, type, count FROM player_acts WHERE last_ts >= ? AND {where}",
+            f"SELECT label, type, count FROM world_events WHERE last_ts >= ? AND {where}",
             [cutoff] + args).fetchall()
     finally:
         conn.close()
@@ -591,25 +797,31 @@ def digest_info(npc_id: str, store_dir: Optional[Path] = None,
 
 
 def has_visible(npc_id: str, store_dir: Optional[Path] = None,
-                now: Optional[float] = None) -> bool:
+                now: Optional[float] = None, game: Optional[str] = None,
+                save_id: str = DEFAULT_SAVE_ID) -> bool:
     """该 NPC 在目录行统计窗内是否有可见的玩家行为（决定给不给查询工具）。"""
-    return digest_info(npc_id, store_dir=store_dir, now=now)[1]
+    return digest_info(npc_id, store_dir=store_dir, now=now, game=game,
+                       save_id=save_id)[1]
 
 
 def digest_line(npc_id: str, store_dir: Optional[Path] = None,
-                now: Optional[float] = None) -> str:
+                now: Optional[float] = None, game: Optional[str] = None,
+                save_id: str = DEFAULT_SAVE_ID) -> str:
     """目录行文本；没有可见记录 → 空串（整块省略）。"""
-    return digest_info(npc_id, store_dir=store_dir, now=now)[0]
+    return digest_info(npc_id, store_dir=store_dir, now=now, game=game,
+                       save_id=save_id)[0]
 
 
 # ── 调试查询（GET /api/events）────────────────────────────
 
 def list_events(kind: str, npc_id: Optional[str] = None, limit: int = 50,
-                store_dir: Optional[Path] = None) -> List[Dict[str, Any]]:
+                store_dir: Optional[Path] = None, game: Optional[str] = None,
+                save_id: Optional[str] = None) -> List[Dict[str, Any]]:
     """按 last_ts 倒序的原始行（保留全部字段，含 delivered_at 与 JSON 文本 detail）。
 
-    kind=to_npc：npc_id 给了就过滤该 NPC 的互动；kind=by_player：npc_id 给了
-    就过滤该 NPC **可见**的行为（便于调试可见性），不给就全量。
+    kind=to_npc：target_npc 非空；npc_id 给了就过滤该 NPC 的互动。
+    kind=by_player：target_npc IS NULL；npc_id 给了就过滤该 NPC **可见**的行为
+    （便于调试可见性），不给就全量。game / save_id 不给则不做该维度过滤。
     """
     if kind not in _KINDS:
         raise ValueError(f"kind 必须是 {' 或 '.join(_KINDS)}")
@@ -617,18 +829,24 @@ def list_events(kind: str, npc_id: Optional[str] = None, limit: int = 50,
     conn = _connect(store_dir)
     try:
         if kind == KIND_TO_NPC:
-            sql = "SELECT * FROM npc_interactions"
+            sql = "SELECT * FROM world_events WHERE target_npc IS NOT NULL"
             args: List[Any] = []
             if npc_id:
-                sql += " WHERE npc_id=?"
+                sql += " AND target_npc=?"
                 args.append(require_npc_id(npc_id))
         else:
-            sql = "SELECT * FROM player_acts"
+            sql = "SELECT * FROM world_events WHERE target_npc IS NULL"
             args = []
             if npc_id:
                 where, vis_args = _visible_clause(require_npc_id(npc_id))
-                sql += f" WHERE {where}"
+                sql += f" AND ({where})"
                 args += vis_args
+        if game is not None:
+            sql += " AND game IN (?, 'default')"
+            args.append(game)
+        if save_id is not None:
+            sql += " AND save_id=?"
+            args.append(save_id)
         sql += " ORDER BY last_ts DESC LIMIT ?"
         args.append(limit)
         return [dict(r) for r in conn.execute(sql, args).fetchall()]

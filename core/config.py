@@ -154,8 +154,9 @@ def budget_history(store_dir: Optional[Path] = None) -> int:
 
 
 # ── 玩家行为库（事件层）──────────────────────────────────
-# 两类事件：npc_interactions（玩家对这个 NPC 的互动，回合推送进提示词）与
-# player_acts（玩家一般行为，check_player_log 按可见性拉取）。这里只放
+# 两类事件（同存 world_events，按 target_npc 区分）：玩家对这个 NPC 的互动
+# （target_npc 非空，回合推送进提示词）与玩家一般行为（target_npc 为空，
+# check_player_log 按可见性拉取）。这里只放
 # 预算与窗口的读取函数（events.py 现读调用，服务端/turn 侧也各取所需）；
 # 全部现读可热切，与上面各层预算同一套家规。
 DEFAULT_BUDGET_EVENTS = 600

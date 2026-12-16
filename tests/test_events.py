@@ -49,7 +49,8 @@ def test_db_created_with_wal_and_schema(tmp_store):
     finally:
         conn.close()
     assert mode.lower() == "wal"
-    assert {"npc_interactions", "player_acts", "act_witnesses"} <= tables
+    assert {"world_events", "event_witnesses"} <= tables
+    assert not ({"npc_interactions", "player_acts", "act_witnesses"} & tables)
 
 
 # ── 合并规则 ────────────────────────────────────────────
@@ -189,15 +190,15 @@ def test_cleanup_deletes_expired_and_cascades_witnesses(tmp_store, monkeypatch):
     monkeypatch.setenv("NPC_EVENTS_KEEP_DAYS", "30")
     deleted = events.cleanup(tmp_store, now=now)
 
-    assert deleted["npc_interactions_expired"] == 1
-    assert deleted["player_acts_expired"] == 1
+    assert deleted["to_npc_expired"] == 1
+    assert deleted["by_player_expired"] == 1
     assert [r["merge_key"] for r in events.list_events("to_npc", store_dir=tmp_store)] == ["new"]
     acts = events.list_events("by_player", store_dir=tmp_store)
     assert [r["merge_key"] for r in acts] == ["new-act"]
     # 级联删除：过期行为的目击者记录也删掉，新行为的保留
     conn = sqlite3.connect(str(events.db_path(tmp_store)))
     try:
-        witnesses = conn.execute("SELECT act_id, npc_id FROM act_witnesses").fetchall()
+        witnesses = conn.execute("SELECT event_id, npc_id FROM event_witnesses").fetchall()
     finally:
         conn.close()
     assert len(witnesses) == 1 and witnesses[0][1] == "cang"
@@ -214,7 +215,7 @@ def test_cleanup_cap_deletes_oldest_low_severity_first(tmp_store, monkeypatch):
     monkeypatch.setenv("NPC_EVENTS_MAX", "3")
     deleted = events.cleanup(tmp_store, now=base + 20)
 
-    assert deleted["npc_interactions_overcap"] == 2   # 超出 3 → 删最旧的 2 条
+    assert deleted["to_npc_overcap"] == 2   # 超出 3 → 删最旧的 2 条
     rows = events.list_events("to_npc", store_dir=tmp_store)
     assert len(rows) == 3
     severities = sorted(r["severity"] for r in rows)
@@ -367,7 +368,7 @@ def test_mark_delivered_only_touches_matching_rows(tmp_store):
            tmp_store, now=t0)
     pairs = events.select_push("cang", store_dir=tmp_store, now=t0 + 1)[0]["deliver"]
     assert events.mark_delivered(pairs, store_dir=tmp_store, now=t0 + 2) == 1
-    rows = {r["npc_id"]: r for r in events.list_events("to_npc", store_dir=tmp_store)}
+    rows = {r["target_npc"]: r for r in events.list_events("to_npc", store_dir=tmp_store)}
     assert rows["cang"]["delivered_at"] is not None
     assert rows["bai"]["delivered_at"] is None
 
@@ -597,7 +598,7 @@ def test_list_events_filters_and_order(tmp_store):
     record([to_npc(npc_id="cang", merge_key="a")], tmp_store, now=now + 5)  # a 行更新
 
     rows = events.list_events("to_npc", npc_id="cang", store_dir=tmp_store)
-    assert [r["npc_id"] for r in rows] == ["cang", "cang"]
+    assert [r["target_npc"] for r in rows] == ["cang", "cang"]
     assert rows[0]["last_ts"] >= rows[1]["last_ts"]     # last_ts 倒序
     assert all("delivered_at" in r for r in rows)       # 原始字段保留
 

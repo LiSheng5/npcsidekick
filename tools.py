@@ -347,10 +347,12 @@ def _as_boolean(value: Any) -> Optional[bool]:
 # ── check_player_log（玩家行为记录查询：只读，不改任何状态）─────
 
 def _run_check_player_log(args: Dict[str, Any], npc_id: str, started: float,
-                          store_dir: Optional[Path]) -> ToolResult:
+                          store_dir: Optional[Path], game: Optional[str] = None,
+                          save_id: str = events.DEFAULT_SAVE_ID) -> ToolResult:
     """执行查询：keyword/minutes/limit 可选；只返回对该 NPC 可见的行（SQL 过滤）。
 
-    NPC_PLAYER_LOG 关闭 → 明确错误，任何硬调用都不能绕过开关读取数据。
+    game / save_id 由服务端传入（不暴露给模型）；NPC_PLAYER_LOG 关闭 → 明确错误，
+    任何硬调用都不能绕过开关读取数据。
     查询失败 → 明确错误且不修改数据（只读，天然不改）。
     """
     def fail(error: str) -> ToolResult:
@@ -375,7 +377,8 @@ def _run_check_player_log(args: Dict[str, Any], npc_id: str, started: float,
     limit = min(20, limit)                    # 上限 20
     try:
         rows, total = events.visible_acts(npc_id, keyword=keyword or None, minutes=minutes,
-                                          limit=limit, store_dir=store_dir)
+                                          limit=limit, store_dir=store_dir,
+                                          game=game, save_id=save_id)
     except Exception as exc:                  # 查询失败不改数据，回明确错误
         log.warning("player_log_query_failed", npc_id=npc_id, error=type(exc).__name__)
         return fail(f"查询玩家行为记录失败（{type(exc).__name__}）")
@@ -388,11 +391,14 @@ def run_tool(name: str, args: Dict[str, Any], npc_id: str,
              capabilities: Optional[List[dict]] = None,
              top_k: int = 5,
              synonyms: Optional[Dict[str, Any]] = None,
-             store_dir: Optional[Path] = None) -> ToolResult:
+             store_dir: Optional[Path] = None,
+             game: Optional[str] = None,
+             save_id: str = events.DEFAULT_SAVE_ID) -> ToolResult:
     """执行一次**非动作**工具调用（server 侧只把记忆/查询工具送到这里）。
 
     remember / recall / check_player_log 由本模块执行；动作工具走 server 的
     同步转发（协议 §3），误送进来只返回 REJECTED；未知工具返回 ERROR（不抛异常）。
+    game / save_id 供 check_player_log 做归属过滤（服务端传入，不进工具定义）。
     """
     started = time.perf_counter()
     args = args if isinstance(args, dict) else {}
@@ -431,7 +437,7 @@ def run_tool(name: str, args: Dict[str, Any], npc_id: str,
                        data=memory.format_for_context(entries), started=started)
 
     if name == TOOL_CHECK_LOG:
-        return _run_check_player_log(args, npc_id, started, store_dir)
+        return _run_check_player_log(args, npc_id, started, store_dir, game, save_id)
 
     if is_action_tool(name, capabilities):
         # 动作执行由 server 同步转发 mod 的 execute_url（协议 §3）；本模块不碰 HTTP

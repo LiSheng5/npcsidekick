@@ -164,7 +164,7 @@ def test_get_events_filters_and_limit(tmp_store, make_app_client):
     # to_npc + npc_id 过滤
     rows = client.get("/api/events", params={"kind": "to_npc", "npc_id": "cang"}
                       ).json()["events"]
-    assert [r["npc_id"] for r in rows] == ["cang"]
+    assert [r["target_npc"] for r in rows] == ["cang"]
 
     # by_player + npc_id 过滤 = 该 NPC 可见行为（看不到 bai 独享目击的 secret）
     rows = client.get("/api/events", params={"kind": "by_player", "npc_id": "cang"}

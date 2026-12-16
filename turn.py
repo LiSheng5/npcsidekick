@@ -533,7 +533,9 @@ async def _assemble_prompt(llm: Optional[LLMClient], npc_id: str, persona: Dict[
                            capabilities: Optional[List[dict]],
                            pending_actions: Optional[pending.PendingActions],
                            store_dir: Optional[Path],
-                           trace: _TurnTrace) -> Tuple[List[Dict[str, Any]], List[dict], bool, List[Tuple[str, float]]]:
+                           trace: _TurnTrace,
+                           mod: Optional[str] = None,
+                           save_id: str = events.DEFAULT_SAVE_ID) -> Tuple[List[Dict[str, Any]], List[dict], bool, List[Tuple[str, float]]]:
     """上下文装配（事件层 / 近况层 / 历史 / 分层拼装）
     → (messages, tool_defs, 回传思考?, 实际进块的新事件 (id, last_ts))。
 
@@ -541,6 +543,7 @@ async def _assemble_prompt(llm: Optional[LLMClient], npc_id: str, persona: Dict[
     装配结果的 section_tokens / truncated 记进 trace。`llm is None` 在这里抛
     RuntimeError，由调用方的降级分支接住走角色卡 rules 回复。
     事件层读取失败只告警并省略事件资料（绝不把正常对话拖入 LLM 降级）。
+    事件按 save_id 过滤；请求带了 mod 时再按 game 过滤（不带则不按游戏过滤）。
     """
     if llm is None:
         raise RuntimeError("LLM 不可用")
@@ -567,13 +570,15 @@ async def _assemble_prompt(llm: Optional[LLMClient], npc_id: str, persona: Dict[
     if config.player_log_enabled():
         try:
             events_rows = await asyncio.to_thread(events.select_push, npc_id,
-                                                 store_dir=store_dir)
+                                                 store_dir=store_dir, game=mod,
+                                                 save_id=save_id)
         except Exception as exc:
             log.warning("events_push_read_failed", npc_id=npc_id,
                         error=short_err(exc, store_dir=store_dir))
         try:
             events_digest, include_player_log = await asyncio.to_thread(
-                events.digest_info, npc_id, store_dir=store_dir)
+                events.digest_info, npc_id, store_dir=store_dir, game=mod,
+                save_id=save_id)
         except Exception as exc:
             log.warning("events_digest_read_failed", npc_id=npc_id,
                         error=short_err(exc, store_dir=store_dir))
@@ -649,8 +654,12 @@ async def _run_action_call(c: Dict[str, Any], *, npc_id: str,
 
 async def _run_memory_call(c: Dict[str, Any], *, npc_id: str, persona: Dict[str, Any],
                            capabilities: Optional[List[dict]], store_dir: Optional[Path],
-                           trace: _TurnTrace) -> str:
-    """执行一个记忆工具调用（本进程内）→ 给 LLM 的工具消息文本。"""
+                           trace: _TurnTrace, game: Optional[str] = None,
+                           save_id: str = events.DEFAULT_SAVE_ID) -> str:
+    """执行一个记忆工具调用（本进程内）→ 给 LLM 的工具消息文本。
+
+    game / save_id 由服务端传入（供 check_player_log 做归属过滤，模型看不到）。
+    """
     t_tool = time.perf_counter()
     # 同义词族**按请求显式传入**（取自本 NPC 的角色卡）——
     # 检索没有进程级全局表，多 NPC 并发时互不污染
@@ -658,7 +667,7 @@ async def _run_memory_call(c: Dict[str, Any], *, npc_id: str, persona: Dict[str,
         tools.run_tool, c["name"], c["args"], npc_id, capabilities,
         top_k=RECALL_TOP_K,
         synonyms=persona.get("entity_synonyms"),
-        store_dir=store_dir)
+        store_dir=store_dir, game=game, save_id=save_id)
     trace.add_tool(c["name"], capabilities, bool(result.ok), result.status.value,
                    (time.perf_counter() - t_tool) * 1000)
     return str(result.data if result.ok else (result.error or ""))
@@ -703,7 +712,8 @@ async def _stream_llm_rounds(llm: LLMClient, npc_id: str, persona: Dict[str, Any
                              execute_timeout: Callable[[], float],
                              pending_actions: Optional[pending.PendingActions],
                              store_dir: Optional[Path], replay_reasoning: bool,
-                             run: _TurnRun, trace: _TurnTrace) -> AsyncGenerator[str, None]:
+                             run: _TurnRun, trace: _TurnTrace,
+                             save_id: str = events.DEFAULT_SAVE_ID) -> AsyncGenerator[str, None]:
     """LLM ↔ 工具多轮循环（含收尾轮），逐帧产出 delta SSE 文本。
 
     stream_turn 三段式的第二段。工具轮预算用满后追加一次**收尾轮**（不带工具）：
@@ -852,7 +862,7 @@ async def _stream_llm_rounds(llm: LLMClient, npc_id: str, persona: Dict[str, Any
             else:
                 tool_text = await _run_memory_call(
                     c, npc_id=npc_id, persona=persona, capabilities=capabilities,
-                    store_dir=store_dir, trace=trace)
+                    store_dir=store_dir, trace=trace, game=mod, save_id=save_id)
             messages.append({
                 "role": "tool", "tool_call_id": c["id"], "content": tool_text,
             })
@@ -932,6 +942,7 @@ async def stream_turn(*, llm: Optional[LLMClient], npc_id: str, message: str,
                       executor: Optional[Any] = None, lock: asyncio.Lock,
                       pending_actions: Optional[pending.PendingActions] = None,
                       wants_voice: bool = False,
+                      save_id: str = events.DEFAULT_SAVE_ID,
                       store_dir: Optional[Path] = None,
                       execute_timeout: Callable[[], float],
                       summary_scheduler: Optional[SummaryScheduler] = None) -> AsyncGenerator[str, None]:
@@ -944,6 +955,7 @@ async def stream_turn(*, llm: Optional[LLMClient], npc_id: str, message: str,
     - `executor` 可注入（测试用假实现）；`execute_timeout` 传的是**取值的函数**（现读，可热切）
     - `lock` = 该 NPC 的 asyncio.Lock（同 NPC 串行，防并发写覆盖）
     - `pending_actions` = 待定动作登记表（`running` 的动作等 mod 回报；不传 = 不登记）
+    - `save_id` = 玩家行为库的存档隔离键（缺省 default）；带 `mod` 时同时按游戏过滤
     - `store_dir` = 记忆卡/聊天记录的运行时数据目录（None = 工程默认 store/）
     - `summary_scheduler` = 后台摘要的调度账本（server 每 app 一份；None = 模块默认实例）
     """
@@ -956,12 +968,12 @@ async def stream_turn(*, llm: Optional[LLMClient], npc_id: str, message: str,
             try:
                 messages, tool_defs, replay_reasoning, events_delivered = await _assemble_prompt(
                     llm, npc_id, persona, observation, message, capabilities,
-                    pending_actions, store_dir, trace)
+                    pending_actions, store_dir, trace, mod=mod, save_id=save_id)
                 run.events_delivered = events_delivered
                 async for frame in _stream_llm_rounds(
                         llm, npc_id, persona, messages, tool_defs, capabilities,
                         execute_url, mod, executor, execute_timeout, pending_actions,
-                        store_dir, replay_reasoning, run, trace):
+                        store_dir, replay_reasoning, run, trace, save_id=save_id):
                     yield frame
             except Exception as exc:                  # 降级：LLM 出错就回退角色卡的规则回复
                 log.warning("talk_llm_failed", npc_id=npc_id,

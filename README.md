@@ -221,10 +221,11 @@ NPC 陪伴场景的 system（角色卡 + 规矩）与工具定义逐回合完全
 ### `POST /api/talk`
 
 ```json
-{"npc_id": "cang", "message": "在吗", "observation": {"time": "傍晚"}, "mod": "sims4", "voice": false}
+{"npc_id": "cang", "message": "在吗", "observation": {"time": "傍晚"}, "mod": "sims4", "save_id": "slot1", "voice": false}
 ```
 
-- `npc_id`、`message` 必填且非空；`observation` 任意 JSON/字符串（进【当前情况】块）；`mod` 可选（带上即刷新心跳）；`voice` 可选（`true` 才尝试合成语音）。
+- `npc_id`、`message` 必填且非空；`observation` 任意 JSON/字符串（进【当前情况】块）；`mod` 可选（带上即刷新心跳）；`save_id` 可选（缺省 `default`，非法值 400，长度/字符限制同现有 NPC id 校验）；`voice` 可选（`true` 才尝试合成语音）。
+- 玩家行为库按 `save_id` 过滤；请求带 `mod` 时再按 `game = mod` 过滤（同时包含 `game='default'` 的旧数据），不带 `mod` 则不按游戏过滤。推送、【玩家行为记录】目录行与 `check_player_log` 查询用同一口径。
 - 成功返回 SSE（帧类型见上）；响应头含 `X-Mod-Heartbeat-Timeout`（当前心跳阈值秒数）。
 - 同一 NPC 的回合串行（进程内 `asyncio.Lock`），并发请求会排队。
 
@@ -238,11 +239,12 @@ NPC 陪伴场景的 system（角色卡 + 规矩）与工具定义逐回合完全
 
 ### `POST /api/events`
 
-玩家行为库写入（两个库共用一个端点，Sims 4 mod 用 `"mod": "sims4"`）：
+玩家行为库写入（统一写 `world_events` 一张表，按 `game` / `save_id` 隔离；Sims 4 mod 用 `"mod": "sims4"`）：
 
 ```json
 {
   "mod": "sims4",
+  "save_id": "slot1",
   "events": [
     {
       "kind": "to_npc",
@@ -273,15 +275,16 @@ NPC 陪伴场景的 system（角色卡 + 规矩）与工具定义逐回合完全
 }
 ```
 
-- `events` 为 1–50 条的数组；`kind ∈ {to_npc, by_player}`（对这个 NPC 的互动 / 一般行为）。
+- `events` 为 1–50 条的数组；`kind ∈ {to_npc, by_player}`（对这个 NPC 的互动 / 一般行为）：`to_npc` 写入 `target_npc = npc_id`，`by_player` 写入 `target_npc = NULL`。
 - `type` 匹配 `^[\w.-]{1,40}$`；`label` ≤ 8 字符（缺省用 type）；`summary` 非空 ≤ 200 字符；`severity` 整数 0–9（缺省 3）；`visibility ∈ {witnessed, public}`（缺省 `witnessed`，Sims 4 初版只生成 `witnessed`）。
 - `to_npc` 必须有合法 `npc_id`；`by_player.witnesses` 缺省空数组、逐个过 NPC id 校验并去重；`detail` 必须是对象、UTF-8 JSON 序列化后 ≤ 4KB。
+- `mod` 可选：决定事件的 `game`（缺省 `default`），带上即刷新心跳。顶层 `save_id` 可选，缺省 `default`，非法值回 400（类型/长度/字符限制参照现有 id 校验）。`actor` 目前恒写 `player`（预留字段）。
 - **整批原子**：任何一条非法 → 400（detail 指明 `events[i].字段`）、整批不落库；数据库异常 → 整批回滚并回明确 5xx。
-- 成功返回 `{ok: true, accepted: <输入条数>, merged: <发生合并的条数>}`。合并规则：同键（`to_npc` 按 `(npc_id, type, merge_key)`、`by_player` 按 `(type, merge_key, location)`）且距上次写入不超过 `NPC_EVENT_MERGE_SECONDS` → `count+1`、字段取最新、`to_npc` 的 `delivered_at` 复位、`by_player` 目击者并集且公开性只升不降。
-- `mod` 可选，带上即刷新心跳。**当前接口不承诺幂等**：mod 不得对结果不确定的请求自动重发。
+- 成功返回 `{ok: true, accepted: <输入条数>, merged: <发生合并的条数>}`。合并规则：同键（`to_npc` 按 `(game, save_id, target_npc, type, merge_key)`、`by_player` 按 `(game, save_id, type, merge_key, location)`）且距上次写入不超过 `NPC_EVENT_MERGE_SECONDS` → `count+1`、字段取最新、`to_npc` 的 `delivered_at` 复位、`by_player` 目击者并集且公开性只升不降。
+- **当前接口不承诺幂等**：mod 不得对结果不确定的请求自动重发。
 - 只有实际捕获到对应白名单交互后才允许发送，不能定时伪造。
 
-`GET /api/events?kind=to_npc|by_player&npc_id=…&limit=…`（调试）：`kind` 必填避免混合两种行结构；`limit` 默认 50、上限 200；按 `last_ts` 倒序返回原始行。`by_player` 带 `npc_id` 时只返回该 NPC **可见**的行为（public 或自己是目击者），便于调试可见性。
+`GET /api/events?kind=to_npc|by_player&npc_id=…&limit=…`（调试）：参数保持原样；`kind` 必填避免混合两类事件（`to_npc` 取 `target_npc` 非空、`by_player` 取 `target_npc IS NULL`）；`limit` 默认 50、上限 200；按 `last_ts` 倒序返回 `world_events` 原始行（含 `game` / `save_id` / `actor` / `target_npc` / `visibility` 字段，调试查询不按 game/save_id 过滤）。`by_player` 带 `npc_id` 时只返回该 NPC **可见**的行为（public 或自己是目击者），便于调试可见性。
 
 ### `POST /api/tts`
 
@@ -317,20 +320,25 @@ NPC 陪伴场景的 system（角色卡 + 规矩）与工具定义逐回合完全
 
 ## 玩家行为库（Sims 4）
 
-给 NPC 两个「玩家行为库」，投递方式不同（`events.py`，SQLite 落 `store/events.db`，标准库不加依赖）：
+给 NPC 的玩家行为统一存 `world_events` 一张表（`events.py`，SQLite 落 `store/events.db`，标准库不加依赖），按 `(game, save_id)` 隔离；两类事件按 `target_npc` 区分、投递方式不同：
 
-| 库 | 内容 | 投递方式 |
+| 事件 | 识别 | 投递方式 |
 |---|---|---|
-| `npc_interactions` | 玩家**对这个 NPC** 发起的互动（拥抱、争执等） | **推送**：每回合自动进提示词【玩家对你做了什么】块 |
-| `player_acts` | 玩家**做了什么**（做饭、修理等一般行为） | **拉取**：AI 自己决定查不查，用 `check_player_log` 工具 |
+| 玩家**对这个 NPC** 发起的互动（拥抱、争执等） | `target_npc = 该 NPC` | **推送**：每回合自动进提示词【玩家对你做了什么】块 |
+| 玩家**做了什么**（做饭、修理等一般行为） | `target_npc IS NULL` | **拉取**：AI 自己决定查不查，用 `check_player_log` 工具 |
+
+表字段：原有 `id, ts, last_ts, game_time, type, label, summary, severity, count, merge_key, location, detail, delivered_at`，加 `game` / `save_id`（缺省 `default`）、`actor`（预留，目前只写 `player`）、`target_npc`、`visibility`（缺省 `witnessed`）；索引至少覆盖 `(game, save_id, target_npc, last_ts)`。目击者存 `event_witnesses(event_id, npc_id)`（主键 `(event_id, npc_id)`，随事件级联删除）。
 
 这套机制只提供事实资料，**不自动替代长期记忆**：事件是否值得记入记忆卡，仍由模型通过 `remember` 判断。
 
-- **推送语义**：新事（未送达）按 severity 降序最多 `NPC_EVENT_PUSH_MAX` 条逐条展示、行首标 `[新]`，超出的折叠成一行「另有 N 条较轻的：…」；已送达且在 `NPC_EVENT_RECENT_MINUTES` 窗口内的近事标 `[之前]` 最多 `NPC_EVENT_RECENT_MAX` 条（资料块不进聊天记录，已读的也要继续显示一阵子，否则下一回合就失去这段上下文）。
+- **隔离（game / save_id）**：写入时 `game` 取顶层 `mod`（缺省 `default`）、`save_id` 缺省 `default`。对话按 `save_id` 过滤推送、目录行与查询工具；请求带 `mod` 时再按 `game` 过滤，并同时包含 `game='default'` 的旧数据，不带 `mod` 则不按游戏过滤。合并键也带 `game` / `save_id`，不同存档/游戏互不合并、互不可见。
+- **推送语义**：新事（未送达）按 severity 降序最多 `NPC_EVENT_PUSH_MAX` 条逐条展示、行首标 `[新]`，超出的折叠成一行「另有 N 条较轻的：…」；已送达且在 `NPC_EVENT_RECENT_MINUTES` 窗口内的近事标 `[之前]` 最多 `NPC_EVENT_RECENT_MAX` 条（资料块不进聊天记录，已读的也要继续显示一阵子，否则下一回合就失去这段上下文）。推送只取 `target_npc = 当前 NPC` 的事件。
 - **已读标记**：只有完整走完 LLM/工具循环（无降级、无异常、无取消、无断连）的回合，才把实际送进提示词的新事标记已读——按装配时保存的 `(id, last_ts)` **版本化条件更新**，回合进行中同一事件又发生合并（`last_ts` 已变）不会被旧回合误标。被预算砍掉、折叠行未保留、异常/降级回合中的新事全部保持未读，下回合重推。
-- **可见性（AI 不能全知）**：NPC 只能查到 `visibility='public'` 或自己在 `act_witnesses` 里的行为，**过滤在 SQL 层完成**。Sims 4 初版只生成 `witnessed`（需明确目击判定），空目击者不误标 `public`。
-- **`check_player_log` 工具**：参数 `keyword`（匹配 type/label/summary 子串）/ `minutes`（时间窗）/ `limit`（默认 8、上限 20）；只读、不改任何状态；不是静默工具、占用工具轮数；它是服务端保留工具，mod 声明同名动作不能遮蔽。该 NPC 在 `NPC_PLAYER_LOG_DIGEST_MINUTES` 窗口内有可见行为时才进工具定义，同时提示词资料块最后加一行【玩家行为记录】目录（记录行数 + 次数最多的前 3 个 label）。工具未提供或总开关关闭时，模型硬调用只记账忽略 / 返回明确错误，**绝不绕过开关查库**。
-- **清理**：写入时顺手清理（每库每分钟最多一次，限流按库文件绝对路径隔离）——删超过 `NPC_EVENTS_KEEP_DAYS` 的记录（级联删目击者）；每表超过 `NPC_EVENTS_MAX` 时从最旧的 `severity<8` 记录开始删，`severity>=8` 豁免条数上限。
+- **合并**：时间窗内同键（`to_npc` 按 `(game, save_id, target_npc, type, merge_key)`、`by_player` 按 `(game, save_id, type, merge_key, location)`）合并——`count+1`、字段取最新；`to_npc` 合并后 `delivered_at` 复位；`by_player` 目击者并集、公开性只升不降。
+- **可见性（AI 不能全知）**：NPC 只能查到 `target_npc IS NULL` 且 `visibility='public'` 或自己在 `event_witnesses` 里的行为，**过滤在 SQL 层完成**。Sims 4 初版只生成 `witnessed`（需明确目击判定），空目击者不误标 `public`。
+- **`check_player_log` 工具**：参数 `keyword`（匹配 type/label/summary 子串）/ `minutes`（时间窗）/ `limit`（默认 8、上限 20）；工具定义不变，`game` 与 `save_id` 由服务端传入、不让模型填；只读、不改任何状态；不是静默工具、占用工具轮数；它是服务端保留工具，mod 声明同名动作不能遮蔽。该 NPC 在 `NPC_PLAYER_LOG_DIGEST_MINUTES` 窗口内有可见行为时才进工具定义，同时提示词资料块最后加一行【玩家行为记录】目录（记录行数 + 次数最多的前 3 个 label）。工具未提供或总开关关闭时，模型硬调用只记账忽略 / 返回明确错误，**绝不绕过开关查库**。
+- **清理**：写入时顺手清理（每库每分钟最多一次，限流按库文件绝对路径隔离）——删超过 `NPC_EVENTS_KEEP_DAYS` 的记录（级联删目击者）；条数上限按两类（`target_npc` 非空 / 为空）分别计算，超过 `NPC_EVENTS_MAX` 时从最旧的 `severity<8` 记录开始删，`severity>=8` 豁免条数上限。
+- **旧数据迁移**：检测到旧表（`npc_interactions` / `player_acts` / `act_witnesses`）时，先用 SQLite backup API 备份为 `events.db.bak`（WAL 下不裸复制文件；已有备份不覆盖），再在单个事务里搬数据与目击者、核对行数后删旧表，失败整体回滚；重复启动、并发连接不会重复迁移。旧数据的 `game` / `save_id` 一律填 `default`。
 - **故障降级**：事件读取失败只告警并省略事件资料（不把对话拖入 LLM 降级）；已读标记失败只告警；查询工具失败返回明确错误且不改数据；写入失败整批回滚。
 
 **Sims 4 侧约定（先事件、后 talk）**：当一批事件必须影响紧接着的对话时，顺序必须是「游戏主线程捕获交互 → 提取纯数据 → 后台 worker 先 `POST /api/events`、等成功响应后再 `POST /api/talk`」，两者在同一个后台串行链路内完成；对话前置事件 POST 失败则本次不继续 talk（保证本回合语义）。与对话无关的独立事件超过 10 秒未随 talk 发出时后台单独发送（不重试、不排队）。事件语义只到「交互开始」为止：类型统一 `*_started`、文案用「发起/开始」，不写成「完成/成功」，不伪造送礼成功、物品转移或攻击命中。白名单 affordance 名与玩家操作来源必须以当前游戏版本**运行时实测**为准，未经实测不得上报；一秒轮询可能漏掉极短交互，这是已知限制，不得用推测补齐。
@@ -385,7 +393,7 @@ MOD 侧配置（`NPCSidekickSims4.json`，默认关闭事件上报，完成游�
 pytest
 ```
 
-覆盖回合循环、上下文分层与预算、记忆检索与 replaces 更新、滚动摘要、近况层、动作去重、pending / call_id 对账、玩家行为库（存储/合并/清理/推送/可见性/API/check_player_log 工具，含 FakeProvider 端到端）、回合 trace、控制台 API、Claude 原生协议转换（消息/工具/思考块/流式事件，全零网络）等。
+覆盖回合循环、上下文分层与预算、记忆检索与 replaces 更新、滚动摘要、近况层、动作去重、pending / call_id 对账、玩家行为库（world_events 存储/合并/清理/推送/可见性/game 与 save_id 隔离/旧库迁移/API/check_player_log 工具，含 FakeProvider 端到端）、回合 trace、控制台 API、Claude 原生协议转换（消息/工具/思考块/流式事件，全零网络）等。
 
 MOD 侧离线测试（不依赖游戏运行时）：`python test_player_events_offline.py`（`D:\模拟人生4——MOD`）——覆盖事件开关、白名单映射、来源过滤、一次 SI 只报一次、纯 JSON 数据、events → talk 串行，以及阶段4 的 by_player 事件与保守目击者。
 
@@ -404,7 +412,7 @@ server.py       HTTP 服务：mod 契约端点 + 应用装配
 turn.py         回合主体：LLM ↔ 工具多轮循环（产出 SSE 帧 + 回合 trace）
 context.py      上下文分层装配（纯函数，可单测）
 memory.py       记忆卡：条目 + 相关度检索
-events.py       玩家行为库：SQLite 存储 / 合并 / 清理 / 推送选取 / 可见查询
+events.py       玩家行为库：world_events 存储 / 合并 / 清理 / 推送选取 / 可见查询 / 旧库迁移
 chatlog.py      持久聊天记录 + 滚动摘要
 tools.py        remember / recall / check_player_log + 动作工具定义（白名单闸门）
 pending.py      待定动作登记（长动作回报对账）

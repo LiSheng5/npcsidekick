@@ -203,6 +203,18 @@ def _require_npc_id(npc_id: str) -> str:
     return npc_id
 
 
+def _parse_save_id(raw: Any) -> str:
+    """可选 save_id：缺省 default；非法（类型/长度/字符同现有 id 校验）→ 400。"""
+    if raw is None:
+        return events.DEFAULT_SAVE_ID
+    if not isinstance(raw, str):
+        raise HTTPException(status_code=400, detail="字段 save_id 必须是字符串")
+    value = raw.strip()
+    if not events.valid_save_id(value):
+        raise HTTPException(status_code=400, detail=f"非法的 save_id: {raw}")
+    return value
+
+
 # ── 应用 ─────────────────────────────────────────────────
 
 @dataclass
@@ -295,6 +307,7 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
             mod = None
 
         persona = load_persona(ctx.persona_dir, npc_id)
+        save_id = _parse_save_id(body.get("save_id"))
         # 动作要"能执行"才进 LLM 的工具定义：mod 在线 + 声明过动作 + 给了执行接口（协议 §1）
         execute_url = ctx.registry.execute_url(mod)
         capabilities = ctx.registry.actions(mod) if execute_url else []
@@ -308,7 +321,7 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
                              observation=observation, capabilities=capabilities,
                              execute_url=execute_url, mod=mod, executor=ctx.executor,
                              lock=ctx.lock_for(npc_id), pending_actions=ctx.pending_actions,
-                             wants_voice=wants_voice,
+                             wants_voice=wants_voice, save_id=save_id,
                              store_dir=ctx.store_dir, execute_timeout=execute_timeout,
                              summary_scheduler=ctx.summary_scheduler),
             media_type="text/event-stream",
@@ -378,22 +391,26 @@ def _routes_events(app: FastAPI, ctx: _GameCtx) -> None:
         mod = body.get("mod")
         if mod is not None and not isinstance(mod, str):
             raise HTTPException(status_code=400, detail="字段 mod 必须是字符串")
-        if isinstance(mod, str) and mod.strip():
-            ctx.registry.touch(mod.strip())   # 捎带心跳（只刷新已报到过的 mod）
+        mod_value = mod.strip() if isinstance(mod, str) and mod.strip() else None
+        if mod_value:
+            ctx.registry.touch(mod_value)     # 捎带心跳（只刷新已报到过的 mod）
+        game = mod_value or events.DEFAULT_GAME
+        save_id = _parse_save_id(body.get("save_id"))
         try:
             normalized = events.validate_events(body.get("events"))
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         try:
             accepted, merged = await asyncio.to_thread(
-                events.record_events, normalized, store_dir=ctx.store_dir)
+                events.record_events, normalized, store_dir=ctx.store_dir,
+                game=game, save_id=save_id)
         except Exception as exc:              # 整批已回滚：明确 5xx，绝不装成功
             log.warning("events_write_failed",
                         error=short_err(exc, store_dir=ctx.store_dir, limit=160))
             raise HTTPException(status_code=500,
                                 detail="事件写入失败，整批已回滚") from exc
         log.info("events_recorded", accepted=accepted, merged=merged,
-                 mod=mod.strip() if isinstance(mod, str) else None)
+                 mod=mod_value, game=game, save_id=save_id)
         return {"ok": True, "accepted": accepted, "merged": merged}
 
     @app.get("/api/events")
