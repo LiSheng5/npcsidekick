@@ -40,7 +40,8 @@ KNOWN_BASE_URLS: dict[str, str] = {
 
 # 控制台「厂商直连」下拉的唯一来源：顺序 = 展示顺序，条目 = (中文展示名, 厂商标签)。
 # 端点值只在 KNOWN_BASE_URLS 里写一次 —— 新增厂商先登记端点，再决定要不要进下拉；
-# 聚合网关（openrouter 等）刻意不收，那个入口归控制台的「聚合模式」。
+# 聚合网关（openrouter 等）刻意不收，入口归控制台的「自定义端点」（填网关地址即可，
+# 页面会按地址动态提示对话与 key 会经过第三方运营方）。
 VENDOR_CHOICES: tuple[tuple[str, str], ...] = (
     ("Anthropic Claude（原生协议）", "claude"),
     ("DeepSeek", "deepseek"),

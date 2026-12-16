@@ -6,11 +6,25 @@
 // ── 小工具 ────────────────────────────────────────────────
 
 const $ = (sel, root = document) => root.querySelector(sel)
+const SVG_NS = 'http://www.w3.org/2000/svg'
+
+/** 线性图标：引用 index.html 里的 SVG sprite（#i-*），描边/填充由 .ico 样式统一控制。 */
+function icon(name) {
+  const svg = document.createElementNS(SVG_NS, 'svg')
+  svg.setAttribute('class', 'ico')
+  svg.setAttribute('aria-hidden', 'true')
+  svg.setAttribute('focusable', 'false')
+  const use = document.createElementNS(SVG_NS, 'use')
+  use.setAttribute('href', `#i-${name}`)
+  svg.append(use)
+  return svg
+}
 
 /** h() 与 svgEl() 共用的属性应用。svg=true 跳过 HTML 专属快捷键
  *  （SVG 的 className 是只读的 SVGAnimatedString，只能走 setAttribute）。 */
 function applyAttrs(node, attrs, svg = false) {
   if (!attrs) return
+  let iconName = null
   for (const [k, v] of Object.entries(attrs)) {
     if (v === null || v === undefined || v === false) continue
     // on* 必须走 addEventListener：写成属性只会得到一个永不调用的函数表达式
@@ -19,8 +33,11 @@ function applyAttrs(node, attrs, svg = false) {
     else if (!svg && k === 'text') node.textContent = v
     else if (!svg && k === 'value') node.value = v
     else if (!svg && k === 'checked') node.checked = Boolean(v)
+    else if (!svg && k === 'icon') iconName = v
     else node.setAttribute(k, v)
   }
+  // 图标在 text 之后插入：textContent 赋值会清空子节点，顺序反了图标会被冲掉
+  if (iconName) node.prepend(icon(iconName))
 }
 
 function h(tag, attrs, ...kids) {
@@ -44,7 +61,18 @@ function fmtAgo(sec) {
   if (sec === null || sec === undefined) return '—'
   if (sec < 60) return `${sec.toFixed(0)}s 前`
   if (sec < 3600) return `${(sec / 60).toFixed(0)}m 前`
-  return `${(sec / 3600).toFixed(1)}h 前`
+  if (sec < 86400) return `${(sec / 3600).toFixed(1)}h 前`
+  return `${(sec / 86400).toFixed(1)}d 前`
+}
+
+/** 运行时长（秒）→ 可读短写：26s / 5m 12s / 2h 05m / 3d 4h */
+function fmtUptime(sec) {
+  if (sec === null || sec === undefined) return '—'
+  const s = Math.max(0, Math.floor(Number(sec) || 0))
+  if (s < 60) return `${s}s`
+  if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`
+  if (s < 86400) return `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m`
+  return `${Math.floor(s / 86400)}d ${Math.floor((s % 86400) / 3600)}h`
 }
 
 /**
@@ -180,33 +208,88 @@ async function refreshGlobals() {
 
 // ── 通用组件 ──────────────────────────────────────────────
 
-/** 标准内边距的卡片容器（全站同款样板的单一定义点；窄内边距的动作记录卡自带样式）。 */
+/** 标准内边距的卡片容器（内边距在 styles.css 的 .card 里；动作记录卡自带更紧凑的内边距）。 */
 function card(...kids) {
-  return h('div', { class: 'card', style: 'padding:16px 18px' }, ...kids)
+  return h('div', { class: 'card' }, ...kids)
 }
 
 /** 列表页加载失败的统一占位。 */
 const loadFail = (e) => banner(`加载失败：${e.message}`, 'error')
 
+/** 页头右上角的「刷新」—— 8 个页面统一在这里生成，图标与文案只有一份。 */
+function refreshBtn() {
+  return h('button', { class: 'btn', icon: 'refresh', text: '刷新', onclick: () => route() })
+}
+
 function pageHead(title, desc, ...right) {
   return h('div', { class: 'page-head' },
-    h('div', null, h('h1', { text: title }), h('p', { text: desc })),
-    h('span', { class: 'spacer' }), ...right)
+    h('div', { class: 'page-title' }, h('h1', { text: title }), h('p', { text: desc })),
+    ...right, refreshBtn())
+}
+
+/** 改按钮文案但保留前置图标（直接赋 textContent 会把 .ico 子节点一起清掉）。 */
+function setLabel(btn, text) {
+  for (const n of [...btn.childNodes]) if (n.nodeType === Node.TEXT_NODE) n.remove()
+  btn.append(document.createTextNode(text))
 }
 
 function stateBlock(kind, text) {
+  if (text === '加载中…') {
+    return h('div', { class: 'state loading', role: 'status', 'aria-live': 'polite' },
+      h('span', { class: 'spinner', 'aria-hidden': 'true' }), h('p', { text }))
+  }
   return h('div', { class: kind === 'error' ? 'state error' : 'state' }, h('p', { text }))
 }
 
 function banner(text, kind) {
-  return h('div', { class: `banner ${kind || 'ok'}`, text })
+  const k = kind || 'ok'
+  return h('div', { class: `banner ${k}`, role: k === 'error' ? 'alert' : 'status', text })
+}
+
+/**
+ * 站内确认弹窗（替代原生 confirm）：返回 Promise<boolean>。
+ * opts: { title, message, confirmText, cancelText, danger }
+ *   message 可为字符串或字符串数组（每项一段）；cancelText 传 null 只留确认按钮（提示用）。
+ * Esc / 点遮罩 = 取消；默认焦点落在「取消」，避免回车误触破坏性操作。
+ */
+function confirmDialog({ title, message, confirmText = '确定', cancelText = '取消', danger = false }) {
+  return new Promise((resolve) => {
+    const dlg = h('dialog', { class: 'modal', 'aria-label': title })
+    let settled = false
+    const finish = (ok) => {
+      if (settled) return
+      settled = true
+      if (dlg.open) dlg.close()
+      dlg.remove()
+      resolve(ok)
+    }
+    const cancelBtn = cancelText === null ? null : h('button', {
+      class: 'btn', type: 'button', text: cancelText, onclick: () => finish(false),
+    })
+    const okBtn = h('button', {
+      class: danger ? 'btn danger-solid' : 'btn primary',
+      type: 'button', text: confirmText, onclick: () => finish(true),
+    })
+    const paras = (Array.isArray(message) ? message : [message])
+      .filter(Boolean)
+      .map((t) => h('p', { class: 'modal-msg', text: t }))
+    dlg.append(h('div', { class: 'modal-card' },
+      h('h2', { class: 'modal-title', text: title }),
+      ...paras,
+      h('div', { class: 'modal-actions' }, cancelBtn, okBtn)))
+    dlg.addEventListener('cancel', (e) => { e.preventDefault(); finish(false) })   // Esc
+    dlg.addEventListener('click', (e) => { if (e.target === dlg) finish(false) })  // 点遮罩
+    document.body.append(dlg)
+    dlg.showModal()
+    ;(cancelBtn || okBtn).focus()
+  })
 }
 
 function npcSelect(onChange, value) {
   if (!store.personas.length) {
     return h('div', { class: 'hint', text: '还没有角色卡 —— 去「角色卡」页新建一个 personas/{id}.json' })
   }
-  const sel = h('select', { class: 'input narrow' },
+  const sel = h('select', { class: 'input narrow', id: 'npc-pick' },
     store.personas.map((p) => h('option', {
       value: p.id, text: p.name ? `${p.id} · ${p.name}` : p.id,
     })))
@@ -241,15 +324,15 @@ function usageModelRow(m) {
       })))
 }
 
-/** 一个时间段（今日 / 累计）的汇总块。 */
+/** 一个时间段（今日 / 累计）的汇总块 —— 放进 usagePanel 的一张卡片里并排，不再各自成卡。 */
 function usageGroup(title, group, hint) {
   if (!group || !group.calls) {
-    return card(
+    return h('div', { class: 'usage-group' },
       h('div', { class: 'sec-title', text: title }),
       h('div', { class: 'hint', text: hint || '还没有调用记录' }))
   }
   const unpriced = (group.models || []).filter((m) => m.cost_usd === null).length
-  return card(
+  return h('div', { class: 'usage-group' },
     h('div', { class: 'sec-title', text: title }),
     h('div', { class: 'metrics usage-metrics' },
       h('div', null, '调用', h('b', { text: `${group.calls} 次` })),
@@ -291,7 +374,7 @@ function usageSummaryLine(usage) {
 }
 
 /**
- * 成本面板 —— 今日 + 累计。
+ * 成本面板 —— 今日 + 累计并排在一张卡片里。
  * `onReset` 传进来才显示「重置统计」按钮（只有模型页给，避免总览页误触）。
  */
 function usagePanel(usage, onReset) {
@@ -300,21 +383,19 @@ function usagePanel(usage, onReset) {
       h('div', { class: 'sec-title', text: '花费' }),
       h('div', { class: 'hint', text: '后端还没返回 usage 字段 —— 重启服务后可见' }))
   }
-  const groups = [
-    usageGroup('今日', usage.today, '今天还没有调用过 LLM'),
-    usageGroup('累计', usage.total, '还没有任何调用记录 —— 聊一句就有了'),
-  ]
-  if (onReset) {
-    groups.push(h('div', { class: 'filter-row' },
-      h('button', {
-        class: 'btn', type: 'button', text: '重置统计',
+  // 估算口径的免责声明 —— 后端也在 note 里给了，前端只负责显示
+  return card(
+    h('div', { class: 'card-head' },
+      h('div', { class: 'sec-title', text: '花费（估算）' }),
+      onReset ? h('button', {
+        class: 'btn tiny', icon: 'rotate', text: '重置统计',
         title: '清空 store/usage_ledger.jsonl（只清花费统计，不动聊天记录与记忆）',
         onclick: onReset,
-      })))
-  }
-  // 估算口径的免责声明 —— 后端也在 note 里给了，前端只负责显示
-  if (usage.note) groups.push(h('p', { class: 'hint', text: usage.note }))
-  return h('div', { class: 'usage-panel' }, ...groups)
+      }) : null),
+    h('div', { class: 'usage-grid' },
+      usageGroup('今日', usage.today, '今天还没有调用过 LLM'),
+      usageGroup('累计', usage.total, '还没有任何调用记录 —— 聊一句就有了')),
+    usage.note ? h('p', { class: 'hint usage-note', text: usage.note }) : null)
 }
 
 function impClass(n) { return n >= 8 ? 'imp hi' : n >= 5 ? 'imp mid' : 'imp lo' }
@@ -322,8 +403,7 @@ function impClass(n) { return n >= 8 ? 'imp hi' : n >= 5 ? 'imp mid' : 'imp lo' 
 // ── 页面：总览 ────────────────────────────────────────────
 
 async function renderOverview(view) {
-  view.replaceChildren(pageHead('总览', '服务器概况、NPC 与记忆/聊天体量',
-    h('button', { class: 'btn', text: '刷新', onclick: () => route() })))
+  view.replaceChildren(pageHead('总览', '服务器概况、NPC 与记忆/聊天体量'))
   const box = h('div', { class: 'mem-list' }, stateBlock('', '加载中…'))
   view.append(box)
   try {
@@ -334,24 +414,26 @@ async function renderOverview(view) {
     const totalMem = npcs.npcs.reduce((a, n) => a + (n.memory_entries || 0), 0)
     const totalMsg = npcs.npcs.reduce((a, n) => a + (n.chat_messages || 0), 0)
     const llm = llmSummary(state)
+    const now = Date.now() / 1000
     const cards = [
-      h('div', { class: 'metrics' },
+      card(h('div', { class: 'metrics' },
         h('div', null, '模型', h('b', { text: llm.text, title: llm.title || null })),
         h('div', null, '思考档位', h('b', { text: state.reasoning_effort || '默认' })),
         h('div', null, 'NPC 数', h('b', { text: String(state.npcs) })),
         h('div', null, '记忆条数', h('b', { text: String(totalMem) })),
         h('div', null, '聊天消息', h('b', { text: String(totalMsg) })),
-        h('div', null, '心跳超时', h('b', { text: `${state.heartbeat_timeout_s}s` }))),
+        h('div', null, '心跳超时', h('b', { text: `${state.heartbeat_timeout_s}s` })))),
       // 花费摘要：总览只看一眼，详情与重置在「模型」页
       card(
         h('div', { class: 'sec-title', text: '花费（估算）' }),
         usageSummaryLine(state.usage)),
       card(
         h('div', { class: 'sec-title', text: '运行环境' }),
-        h('div', { class: 'kv' }, h('span', { class: 'k', text: 'store' }), h('span', { class: 'v', text: state.store_dir })),
-        h('div', { class: 'kv' }, h('span', { class: 'k', text: 'personas' }), h('span', { class: 'v', text: state.persona_dir })),
+        h('div', { class: 'kv' }, h('span', { class: 'k', text: 'store' }), h('span', { class: 'v mono', text: state.store_dir })),
+        h('div', { class: 'kv' }, h('span', { class: 'k', text: 'personas' }), h('span', { class: 'v mono', text: state.persona_dir })),
         h('div', { class: 'kv' }, h('span', { class: 'k', text: 'LLM 端点' }), h('span', { class: 'v', text: llmEndpointText(state) })),
-        h('div', { class: 'kv' }, h('span', { class: 'k', text: '已运行' }), h('span', { class: 'v', text: `${state.uptime_s}s` })),
+        h('div', { class: 'kv' }, h('span', { class: 'k', text: '已运行' }),
+          h('span', { class: 'v', text: fmtUptime(state.uptime_s), title: `${state.uptime_s}s` })),
         h('div', { class: 'kv' }, h('span', { class: 'k', text: 'mod' }),
           h('span', { class: 'v', text: mods.length ? mods.map(([m, v]) => `${m}（${v.online ? '在线' : '离线'}，${v.actions} 动作）`).join('　') : '未报到' }))),
       card(
@@ -359,9 +441,13 @@ async function renderOverview(view) {
         npcs.npcs.length
           ? npcs.npcs.map((n) => h('div', { class: 'kv' },
               h('span', { class: 'k', text: n.npc_id }),
-              h('span', { class: 'v', text: n.error
-                ? `读取失败：${n.error}`
-                : `记忆 ${n.memory_entries} 条　聊天 ${n.chat_messages} 条　最后活动 ${fmtClock(n.last_activity)}` })))
+              h('span', {
+                class: 'v',
+                text: n.error
+                  ? `读取失败：${n.error}`
+                  : `记忆 ${n.memory_entries} 条　聊天 ${n.chat_messages} 条　最后活动 ${n.last_activity ? fmtAgo(Math.max(0, now - n.last_activity)) : '—'}`,
+                title: n.last_activity ? fmtClock(n.last_activity) : null,
+              })))
           : h('div', { class: 'hint', text: '还没有 NPC —— personas/ 下加一个 JSON 就多一个' }))
     ]
     // 没配齐三件套 → 顶部一条红字说清缺什么（/api/talk 此时走角色卡 rules 兜底）
@@ -378,7 +464,6 @@ async function renderOverview(view) {
 
 // ── 页面：关系网（persona 的 relations 字段驱动，零依赖 SVG）──
 
-const SVG_NS = 'http://www.w3.org/2000/svg'
 const NODE_R = 36
 
 function svgEl(tag, attrs, ...kids) {
@@ -456,8 +541,7 @@ function tightViewBox(nodes, pos, pad = 80) {
 }
 
 async function renderGraph(view) {
-  view.replaceChildren(pageHead('关系网', 'personas/*.json 的 relations 字段（制作者手填）—— 没填就显示空态，大脑不编造关系',
-    h('button', { class: 'btn', text: '刷新', onclick: () => route() })))
+  view.replaceChildren(pageHead('关系网', 'personas/*.json 的 relations 字段（制作者手填）—— 没填就显示空态，大脑不编造关系'))
   const box = h('div', { class: 'graph-slot' }, stateBlock('', '加载中…'))
   view.append(box)
   let data
@@ -789,7 +873,7 @@ function graphInspectorKids(g) {
         h('div', { class: 'fld-row' },
           h('span', { class: 'chip on', text: `只显示「${nameOf(g.focusId)}」的邻居` }),
           h('button', {
-            class: 'btn tiny', text: '取消聚焦',
+            class: 'btn tiny', icon: 'x', text: '取消聚焦',
             onclick: () => { g.focusId = null; renderGraphContent(g) },
           }))))
     }
@@ -830,18 +914,18 @@ function graphInspectorKids(g) {
         : [h('div', { class: 'hint', text: '无' })])),
     h('div', { class: 'inspector-actions' },
       h('button', {
-        class: 'btn tiny', text: node.avatar ? '换头像' : '添加头像',
+        class: 'btn tiny', icon: 'image', text: node.avatar ? '换头像' : '添加头像',
         onclick: () => pickAvatar(g, node.id),
       }),
       node.avatar
-        ? h('button', { class: 'btn tiny danger', text: '移除头像', onclick: () => removeAvatar(g, node.id) })
+        ? h('button', { class: 'btn tiny danger', icon: 'trash', text: '移除头像', onclick: () => removeAvatar(g, node.id) })
         : null,
       h('button', {
-        class: 'btn tiny', text: '只看它的邻居',
+        class: 'btn tiny', icon: 'focus', text: '只看它的邻居',
         onclick: () => { g.focusId = node.id; renderGraphContent(g) },
       }),
       h('button', {
-        class: 'btn tiny', text: '去「角色卡」页编辑',
+        class: 'btn tiny', icon: 'arrow-right', text: '去「角色卡」页编辑',
         onclick: () => { location.hash = '#/personas' },
       })),
   ]
@@ -882,8 +966,8 @@ function drawGraph(box, data) {
       class: 'input', placeholder: '搜索角色…', style: 'width:180px',
       oninput: (ev) => { g.query = ev.target.value; renderGraphContent(g) },
     }),
-    h('button', { class: 'btn', text: '复位', title: '视图与节点位置都回到初始', onclick: resetAll }),
-    h('button', { class: 'btn', text: '刷新', onclick: () => route() }),
+    h('button', { class: 'btn', icon: 'locate', text: '复位', title: '视图与节点位置都回到初始', onclick: resetAll }),
+    h('button', { class: 'btn', icon: 'refresh', text: '刷新', onclick: () => route() }),
     h('span', { class: 'hint', text: '滚轮缩放 · 拖拽空白处平移 · 拖节点调位置 · 双击节点聚焦' }))
 
   bindGraphInteractions(g)
@@ -896,8 +980,7 @@ function drawGraph(box, data) {
 // ── 页面：Mod / 能力清单 ──────────────────────────────────
 
 async function renderMods(view) {
-  view.replaceChildren(pageHead('Mod / 能力清单', '白名单即唯一闸门：只有这里声明过、且给了执行接口的动作，大脑才可能调用',
-    h('button', { class: 'btn', text: '刷新', onclick: () => route() })))
+  view.replaceChildren(pageHead('Mod / 能力清单', '白名单即唯一闸门：只有这里声明过、且给了执行接口的动作，大脑才可能调用'))
   const box = h('div', { class: 'mem-list' }, stateBlock('', '加载中…'))
   view.append(box)
 
@@ -914,7 +997,7 @@ async function renderMods(view) {
     h('div', { class: 'fld-row' },
       h('label', { class: 'fld' }, h('span', { text: '模拟报到（POST /api/capabilities）' }), modName),
       h('button', {
-        class: 'btn primary', text: '报到',
+        class: 'btn primary', icon: 'broadcast', text: '报到',
         onclick: async (ev) => {
           try {
             const actions = JSON.parse(actionsJson.value || '[]')
@@ -958,17 +1041,20 @@ const FLASH_MS = 4000        // 一次性提示的停留时长
 function bannerFlash(host, text, kind) {
   const b = banner(text, kind)
   host.prepend(b)
-  setTimeout(() => b.remove(), FLASH_MS)
+  // 先淡出再移除，避免 4 秒后「啪」地消失
+  setTimeout(() => {
+    b.classList.add('leaving')
+    setTimeout(() => b.remove(), 220)
+  }, FLASH_MS)
 }
 
 // ── 页面：记忆卡 ──────────────────────────────────────────
 
 async function renderMemory(view) {
-  view.replaceChildren(pageHead('记忆卡', 'store/{id}_memory.json —— 「人工手改」的界面（条目级增删改在这）',
-    h('button', { class: 'btn', text: '刷新', onclick: () => route() })))
+  view.replaceChildren(pageHead('记忆卡', 'store/{id}_memory.json —— 「人工手改」的界面（条目级增删改在这）'))
   const box = h('div', { class: 'mem-list' }, stateBlock('', '加载中…'))
   const picker = h('div', { class: 'filter-row' },
-    h('span', { class: 'hint', text: 'NPC：' }),
+    h('label', { class: 'hint', for: 'npc-pick', text: 'NPC：' }),
     npcSelect((id) => loadMemory(box, id), store.npcId))
   view.append(picker, box)
   await loadMemory(box, store.npcId)
@@ -987,7 +1073,7 @@ async function loadMemory(box, npcId) {
         h('label', { class: 'fld' }, h('span', { text: '分类' }),
           h('input', { class: 'input narrow', id: 'mem-cat', placeholder: 'general' })),
         h('button', {
-          class: 'btn primary', text: '添加',
+          class: 'btn primary', icon: 'plus', text: '添加',
           onclick: async () => {
             try {
               await api(`/api/npcs/${npcId}/memory`, {
@@ -1026,13 +1112,19 @@ function memoryRow(box, npcId, entry) {
       meta),
     h('div', { class: 'mem-actions' },
       h('button', {
-        class: 'btn tiny', text: '编辑',
+        class: 'btn tiny', icon: 'edit', text: '编辑',
         onclick: () => row.replaceWith(editRow(box, npcId, entry)),
       }),
       h('button', {
-        class: 'btn tiny danger', text: '删除',
+        class: 'btn tiny danger', icon: 'trash', text: '删除',
         onclick: async () => {
-          if (!confirm('删除这条记忆？（不可撤销）')) return
+          const ok = await confirmDialog({
+            title: '删除这条记忆？',
+            message: '删除后不可撤销，这条内容会从记忆卡里移除。',
+            confirmText: '删除',
+            danger: true,
+          })
+          if (!ok) return
           try {
             await api(`/api/npcs/${npcId}/memory/${entry.id}`, { method: 'DELETE' })
             loadMemory(box, npcId)
@@ -1054,7 +1146,7 @@ function editRow(box, npcId, entry) {
         h('label', { class: 'fld' }, h('span', { text: '分类' }), cat))),
     h('div', { class: 'mem-actions' },
       h('button', {
-        class: 'btn tiny primary', text: '保存',
+        class: 'btn tiny primary', icon: 'check', text: '保存',
         onclick: async () => {
           try {
             await api(`/api/npcs/${npcId}/memory/${entry.id}`, {
@@ -1068,7 +1160,7 @@ function editRow(box, npcId, entry) {
           } catch (e) { bannerFlash(box, e.message, 'error') }
         },
       }),
-      h('button', { class: 'btn tiny', text: '取消', onclick: () => loadMemory(box, npcId) })))
+      h('button', { class: 'btn tiny', icon: 'x', text: '取消', onclick: () => loadMemory(box, npcId) })))
 }
 
 // ── 页面：聊天记录 ────────────────────────────────────────
@@ -1082,18 +1174,19 @@ async function renderChat(view) {
   const threshold = (s.summary_ratio != null && s.summary_keep_recent != null)
     ? `提示用到上下文窗口 ${Math.round(s.summary_ratio * 100)}% 时旧轮次被压成摘要（保留最近 ${s.summary_keep_recent} 轮）`
     : '提示超压缩阈值时旧轮次被压成摘要（阈值见 /api/state）'
-  view.replaceChildren(pageHead('聊天记录', `store/{id}_chat.jsonl —— 逐轮追加；${threshold}`,
-    h('button', { class: 'btn', text: '刷新', onclick: () => route() })))
+  view.replaceChildren(pageHead('聊天记录', `store/{id}_chat.jsonl —— 逐轮追加；${threshold}`))
   const box = h('div', { class: 'mem-list' }, stateBlock('', '加载中…'))
   view.append(h('div', { class: 'filter-row' },
-    h('span', { class: 'hint', text: 'NPC：' }), npcSelect((id) => loadChat(box, id, 0), store.npcId)), box)
+    h('label', { class: 'hint', for: 'npc-pick', text: 'NPC：' }),
+    npcSelect((id) => loadChat(box, id, 0), store.npcId)), box)
   await loadChat(box, store.npcId, 0)
 }
 
 function chatTurnRow(m) {
+  const isMe = m.role === 'user'
   return h('div', { class: 'turn' },
-    h('div', { class: m.role === 'user' ? 'bubble me' : 'bubble npc', text: m.content }),
-    h('div', { class: 'turn-meta', text: `${m.role === 'user' ? '玩家' : 'NPC'}　${fmtClock(m.ts)}` }))
+    h('div', { class: isMe ? 'bubble me' : 'bubble npc', text: m.content }),
+    h('div', { class: isMe ? 'turn-meta me' : 'turn-meta npc', text: `${isMe ? '玩家' : 'NPC'}　${fmtClock(m.ts)}` }))
 }
 
 function chatSummaryCard(d) {
@@ -1132,7 +1225,7 @@ async function loadChat(box, npcId, offset, append = false) {
       const hintEl = box.querySelector('.chat-range')
       if (hintEl) hintEl.textContent = hintText
       moreHost.replaceChildren(hasMore
-        ? h('button', { class: 'btn load-more', text: '加载更早', onclick: () => loadChat(box, npcId, offset + d.limit, true) })
+        ? h('button', { class: 'btn load-more', icon: 'chevron-down', text: '加载更早', onclick: () => loadChat(box, npcId, offset + d.limit, true) })
         : h('div', { class: 'act-end', text: '没有更早的了' }))
       box.scrollTop = box.scrollHeight - fromBottom      // 视口停在原来看的位置
       return
@@ -1145,7 +1238,7 @@ async function loadChat(box, npcId, offset, append = false) {
       h('div', { class: 'chat-turns' },
         ...(turns.length ? turns : [h('div', { class: 'state' }, h('p', { text: '还没有聊天记录' }))])),
       h('div', { class: 'chat-more' }, hasMore
-        ? h('button', { class: 'btn load-more', text: '加载更早', onclick: () => loadChat(box, npcId, offset + d.limit, true) })
+        ? h('button', { class: 'btn load-more', icon: 'chevron-down', text: '加载更早', onclick: () => loadChat(box, npcId, offset + d.limit, true) })
         : h('div', { class: 'act-end', text: '没有更早的了' })),
     ]
     box.replaceChildren(...kids)
@@ -1170,7 +1263,7 @@ async function renderPlay(view) {
   let activeAbort = null          // 当前流式请求的 AbortController（停止按钮 / 清屏用）
   view.replaceChildren(pageHead('试对话', 'POST /api/talk 真流式（delta / action / audio / done）；动作由大脑同步调 mod 执行（结果不写记忆卡，只回到本轮上下文）',
     h('button', {
-      class: 'btn', text: '清屏',
+      class: 'btn', icon: 'eraser', text: '清屏',
       // 只清对话与帧序列 —— 调试栏（NPC 选择 / observation）要留着
       onclick: () => {
         activeAbort?.abort()      // 流式中清屏：先中止当前请求，避免后台继续写
@@ -1183,9 +1276,9 @@ async function renderPlay(view) {
   const turns = h('div', { class: 'turns', id: 'play-turns' },
     h('div', { class: 'state' }, h('p', { text: '选好 NPC，发一句话试试。流式台词会实时出现在这里。' })))
   const input = h('textarea', { class: 'input', rows: '2', placeholder: '玩家说的话（Ctrl+Enter 发送）' })
-  const sendBtn = h('button', { class: 'btn primary', text: '发送', onclick: () => send() })
+  const sendBtn = h('button', { class: 'btn primary', icon: 'send', text: '发送', onclick: () => send() })
   const stopBtn = h('button', {
-    class: 'btn', text: '停止', disabled: true,
+    class: 'btn', icon: 'stop', text: '停止', disabled: true,
     title: '中止当前流式请求（已经收到的台词保留）',
     onclick: () => activeAbort?.abort(),
   })
@@ -1235,11 +1328,22 @@ async function renderPlay(view) {
     h('div', { class: 'play-chat' }, turns, h('div', { class: 'composer' }, input, stopBtn, sendBtn)),
     debug))
 
+  // 只有用户本来就贴在底部时才跟随流式输出，往上翻历史时不会被拽回来
+  const nearBottom = () => turns.scrollHeight - turns.scrollTop - turns.clientHeight < 48
+
   async function send() {
     if (playBusy) return
     const npcId = store.npcId
     const message = input.value.trim()
-    if (!npcId) { alert('先在「角色卡」页建一个 NPC'); return }
+    if (!npcId) {
+      confirmDialog({
+        title: '还没有 NPC',
+        message: '先在「角色卡」页建一个 NPC，再回来试对话。',
+        confirmText: '知道了',
+        cancelText: null,
+      })
+      return
+    }
     if (!message) return
     playBusy = true
     sendBtn.disabled = true
@@ -1258,7 +1362,7 @@ async function renderPlay(view) {
 
     turns.querySelector('.state')?.remove()
     const me = h('div', { class: 'bubble me', text: message })
-    const npc = h('div', { class: 'bubble npc', text: '…' })
+    const npc = h('div', { class: 'bubble npc streaming', text: '…' })
     const meta = h('div', { class: 'turn-meta', text: '流式中…' })
     const turn = h('div', { class: 'turn' }, me, npc, meta)
     turns.append(turn)
@@ -1278,7 +1382,9 @@ async function renderPlay(view) {
           frameLog.push(frame.type)
           if (frame.type === 'delta') {
             if (firstTokenAt === null) firstTokenAt = performance.now() - t0
-            text += frame.text; npc.textContent = text; turns.scrollTop = turns.scrollHeight
+            const stick = nearBottom()
+            text += frame.text; npc.textContent = text
+            if (stick) turns.scrollTop = turns.scrollHeight
           }
           else if (frame.type === 'action') actions.push(frame.action)
           else if (frame.type === 'audio') audio = frame.audio
@@ -1301,6 +1407,7 @@ async function renderPlay(view) {
       playBusy = false
       stopBtn.disabled = true
       sendBtn.disabled = false
+      npc.classList.remove('streaming')
       if (frames) frames.textContent = `帧序列：${frameLog.join(' → ') || '（无）'}`
     }
 
@@ -1309,8 +1416,8 @@ async function renderPlay(view) {
       const play = () => { new Audio(src).play().catch(() => { }) }
       play()
       turn.append(h('div', { class: 'turn-meta' },
-        h('button', { class: 'btn tiny', text: '重播语音', onclick: play })))
-      turns.scrollTop = turns.scrollHeight
+        h('button', { class: 'btn tiny', icon: 'volume', text: '重播语音', onclick: play })))
+      if (nearBottom()) turns.scrollTop = turns.scrollHeight
     } else if (!stopped && voiceOn.checked && frames) {
       frames.append(h('div', { class: 'hint', text: '这一轮没有 audio 帧（未装 edge-tts / 合成失败 / 超时）—— 纯文本保底' }))
     }
@@ -1323,7 +1430,7 @@ async function renderPlay(view) {
 
     for (const act of actions) {
       turn.append(actionReportCard(npcId, act))
-      turns.scrollTop = turns.scrollHeight
+      if (nearBottom()) turns.scrollTop = turns.scrollHeight
     }
   }
 }
@@ -1349,8 +1456,8 @@ function actionReportCard(npcId, act) {
     h('p', { class: 'hint', text: desc }))
   if (!pending) return report
   report.append(h('div', { class: 'fld-row act-report', style: 'margin-top:8px' },
-    h('button', { class: 'btn tiny', text: '回报成功', onclick: () => reportResult(npcId, act, true, report) }),
-    h('button', { class: 'btn tiny danger', text: '回报失败', onclick: () => reportResult(npcId, act, false, report) }),
+    h('button', { class: 'btn tiny', icon: 'check', text: '回报成功', onclick: () => reportResult(npcId, act, true, report) }),
+    h('button', { class: 'btn tiny danger', icon: 'x', text: '回报失败', onclick: () => reportResult(npcId, act, false, report) }),
     h('span', { class: 'hint', text: '协议 §4 异步回报：只销账，不写记忆卡' })))
   return report
 }
@@ -1415,14 +1522,15 @@ const FIELD_HELP = [
 function fieldHelp() {
   return h('details', { class: 'fld-help' },
     h('summary', { text: '这些字段怎么填？（点开看中文说明）' }),
-    h('table', { class: 'fld-table' },
-      h('thead', {},
-        h('tr', {},
-          h('th', { text: '字段' }), h('th', { text: '中文名' }), h('th', { text: '怎么填' }))),
-      h('tbody', {}, FIELD_HELP.map(([key, cn, desc]) => h('tr', {},
-        h('td', {}, h('code', { text: key })),
-        h('td', { text: cn }),
-        h('td', { text: desc }))))))
+    h('div', { class: 'fld-table-wrap' },
+      h('table', { class: 'fld-table' },
+        h('thead', {},
+          h('tr', {},
+            h('th', { text: '字段' }), h('th', { text: '中文名' }), h('th', { text: '怎么填' }))),
+        h('tbody', {}, FIELD_HELP.map(([key, cn, desc]) => h('tr', {},
+          h('td', {}, h('code', { text: key })),
+          h('td', { text: cn }),
+          h('td', { text: desc })))))))
 }
 
 // 文案由后端下发，前端只展示。
@@ -1430,13 +1538,12 @@ const keptNote = () => (store.state && store.state.delete_kept_note)
   || '（数据在 store/ 保留，删卡不连带删记忆）'
 
 async function renderPersonas(view) {
-  view.replaceChildren(pageHead('角色卡', 'personas/{id}.json —— 一张卡一个 NPC；改完保存即生效（示例：personas/_模板.json）',
-    h('button', { class: 'btn', text: '刷新', onclick: () => route() })))
+  view.replaceChildren(pageHead('角色卡', 'personas/{id}.json —— 一张卡一个 NPC；改完保存即生效（示例：personas/_模板.json）'))
   const box = h('div', { class: 'mem-list' }, stateBlock('', '加载中…'))
   const newId = h('input', { class: 'input narrow', placeholder: '新 NPC id，如 cang' })
 
   // 删除用的下拉（不复用 npcSelect —— 那个会顺手改掉当前选中的 NPC）
-  const delSel = h('select', { class: 'input narrow' },
+  const delSel = h('select', { class: 'input narrow', id: 'persona-del' },
     store.personas.map((p) => h('option', {
       value: p.id, text: p.name ? `${p.id} · ${p.name}` : p.id,
     })))
@@ -1446,10 +1553,10 @@ async function renderPersonas(view) {
 
   view.append(
     h('div', { class: 'filter-row' },
-      h('span', { class: 'hint', text: '打开：' }), openSel,
+      h('label', { class: 'hint', for: 'npc-pick', text: '打开：' }), openSel,
       h('span', { class: 'spacer' }), newId,
       h('button', {
-        class: 'btn', text: '新建',
+        class: 'btn', icon: 'plus', text: '新建',
         onclick: async () => {
           const id = newId.value.trim()
           const problem = npcIdProblem(id)
@@ -1467,16 +1574,19 @@ async function renderPersonas(view) {
         },
       })),
     h('div', { class: 'filter-row' },
-      h('span', { class: 'hint', text: '删除：' }), delSel,
+      h('label', { class: 'hint', for: 'persona-del', text: '删除：' }), delSel,
       h('button', {
-        class: 'btn tiny danger', text: '删除这张角色卡',
+        class: 'btn tiny danger', icon: 'trash', text: '删除这张角色卡',
         onclick: async () => {
           const id = delSel.value
           if (!id) return
           // 二次确认必须说清"保留什么"（文案来自后端下发）—— 删卡不该连带删记忆
-          const ok = confirm(
-            `删掉角色卡「${id}」？\n\n${keptNote()}\n\n`
-            + `只会删掉 personas/${id}.json，此操作不可撤销。`)
+          const ok = await confirmDialog({
+            title: `删掉角色卡「${id}」？`,
+            message: [keptNote(), `只会删掉 personas/${id}.json，此操作不可撤销。`],
+            confirmText: '删除角色卡',
+            danger: true,
+          })
           if (!ok) return
           try {
             const res = await api(`/api/personas/${encodeURIComponent(id)}`, { method: 'DELETE' })
@@ -1519,28 +1629,60 @@ async function openPersona(box, npcId, tpl) {
   const existedNotice = tpl && existed
     ? h('p', { class: 'hint', text: `「${npcId}」已存在，已打开现有角色卡（新建未覆盖）` })
     : null
-  const area = h('textarea', { class: 'input json-area', rows: '22', value: JSON.stringify(persona, null, 2) })
+  const initialText = JSON.stringify(persona, null, 2)
+  const area = h('textarea', {
+    class: 'input json-area', rows: '22', value: initialText,
+    spellcheck: 'false', 'aria-label': `personas/${npcId}.json 内容`,
+  })
+  const dirtyBadge = h('span', { class: 'dirty-badge', text: '未保存', style: 'display:none' })
+  const syncDirty = () => { dirtyBadge.style.display = area.value !== initialText ? '' : 'none' }
+
+  const save = async () => {
+    let parsed
+    try { parsed = JSON.parse(area.value) }
+    catch (err) { bannerFlash(box, `JSON 语法错误：${err.message}`, 'error'); return }
+    try {
+      const r = await api(`/api/personas/${npcId}`, { method: 'PUT', body: parsed })
+      store.npcId = r.npc_id || npcId
+      store.flash = { text: `已保存 ${store.npcId}`, kind: 'ok' }
+      await route()          // 重渲染整页：刷新「打开 / 删除」下拉并显示保存结果
+    } catch (e) { bannerFlash(box, e.message, 'error') }
+  }
+
+  const format = () => {
+    let parsed
+    try { parsed = JSON.parse(area.value) }
+    catch (err) { bannerFlash(box, `JSON 语法错误：${err.message}`, 'error'); return }
+    area.value = JSON.stringify(parsed, null, 2)
+    syncDirty()
+  }
+
+  area.addEventListener('input', syncDirty)
+  area.addEventListener('keydown', (ev) => {
+    if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && ev.key.toLowerCase() === 's') {
+      ev.preventDefault()      // 压掉浏览器自带的「保存网页」
+      save()
+    }
+  })
+
   box.replaceChildren(h('div', { class: 'editor-json' },
     existedNotice,
-    h('div', { class: 'fld-row' },
+    h('div', { class: 'fld-row editor-bar' },
       h('span', { class: 'hint', text: `personas/${npcId}.json` }),
+      dirtyBadge,
       h('span', { class: 'spacer' }),
       h('button', {
-        class: 'btn primary', text: '保存',
-        onclick: async () => {
-          let parsed
-          try { parsed = JSON.parse(area.value) }
-          catch (err) { bannerFlash(box, `JSON 语法错误：${err.message}`, 'error'); return }
-          try {
-            const r = await api(`/api/personas/${npcId}`, { method: 'PUT', body: parsed })
-            store.npcId = r.npc_id || npcId
-            store.flash = { text: `已保存 ${store.npcId}`, kind: 'ok' }
-            await route()          // 重渲染整页：刷新「打开 / 删除」下拉并显示保存结果
-          } catch (e) { bannerFlash(box, e.message, 'error') }
-        },
+        class: 'btn', type: 'button', icon: 'format', text: '格式化',
+        title: '把 JSON 按 2 空格缩进重新排版（语法有错会提示）',
+        onclick: format,
+      }),
+      h('button', {
+        class: 'btn primary', type: 'button', icon: 'check', text: '保存',
+        title: '保存（Ctrl+S）',
+        onclick: save,
       })),
     area,
-    h('p', { class: 'hint', text: '除 id 外字段全是可选的：写个 profile 自由文本就能跑，用不上的键直接删掉。完整示例在 personas/_模板.json（复制 → 改名成你的 id → 改成你的内容）。' }),
+    h('p', { class: 'hint', text: '除 id 外字段全是可选的：写个 profile 自由文本就能跑，用不上的键直接删掉。Ctrl+S 可直接保存；完整示例在 personas/_模板.json（复制 → 改名成你的 id → 改成你的内容）。' }),
     fieldHelp()))
 }
 
@@ -1558,20 +1700,17 @@ const EFFORT_OPTIONS = [
   ['max', '开启 · 最高'],
 ]
 
-// 连接方式：厂商直连（默认）/ 自定义端点 / 聚合模式（可选，第三方）
+// 连接方式：厂商直连（默认）/ 自定义端点（自建、本地或第三方网关）
 // —— 填 key → 自动拉模型列表 → 下拉选模型
 // 厂商清单不在这里维护：core/vendor.py 的 VENDOR_CHOICES 随 GET /api/llm 下发，
 // 端点值在 KNOWN_BASE_URLS 里只写一份；页面按后端给的顺序渲染。
+// 第三方网关（OpenRouter / One API…）不单独占一个模式：后端只认 base_url，
+// 归在「自定义端点」里，按填的地址动态给第三方数据警示。
 // [按钮文案, 模式说明]
 const MODE_INFO = {
   preset: ['厂商直连', '选厂商自动填官方端点，填 key 即连 —— 请求从你的服务直发厂商官方端点，key 与对话不经过任何第三方'],
-  custom: ['自定义端点', '自建 / 本地 OpenAI 兼容端点（Ollama、vLLM…）—— 数据只发往你填的地址；注意：若填的是别人的中转地址，同样会经过第三方'],
-  aggregator: ['聚合模式', '第三方网关：一个 key 覆盖多家模型'],
+  custom: ['自定义端点', '自建、本地或第三方网关（OpenRouter、One API 等）—— 数据只发往你填的地址；填第三方网关时对话与 key 会经过其运营方'],
 }
-
-// 已知聚合网关的地址特征 —— 只用来猜"上次存的地址该落在哪个模式"，用户随时可切
-const AGGREGATOR_HINTS = ['openrouter.ai', 'oneapi', 'new-api', 'openai-proxy',
-  'aihubmix', 'ohmygpt', 'closeai', 'burncloud']
 
 const MODEL_MANUAL = '__manual__'   // 模型下拉里「手动输入」那一项的哨兵值
 
@@ -1582,8 +1721,7 @@ const ORIGIN_TEXT = {
 }
 
 async function renderModel(view) {
-  view.replaceChildren(pageHead('模型', '厂商直连 / 自定义端点 / 聚合模式（可选）→ 填 key → 自动拉模型列表选模型；改完立即生效，并记进 store/llm_config.json',
-    h('button', { class: 'btn', text: '刷新', onclick: () => route() })))
+  view.replaceChildren(pageHead('模型', '厂商直连 / 自定义端点（含 OpenRouter 等第三方网关）→ 填 key → 自动拉模型列表选模型；改完立即生效，并记进 store/llm_config.json'))
   const box = h('div', { class: 'mem-list' }, stateBlock('', '加载中…'))
   view.append(box)
 
@@ -1599,19 +1737,31 @@ async function renderModel(view) {
     return
   }
 
-  // ── 草稿与模式：切换模式不丢已填内容；默认厂商直连，聚合模式要用户自己选 ──
+  // ── 草稿与模式：切换模式不丢已填内容；默认厂商直连，第三方网关归自定义端点 ──
   const normUrl = (s) => (s || '').trim().replace(/\/+$/, '')
   const vendors = Array.isArray(cur.vendors) ? cur.vendors : []   // 后端下发的厂商清单
   const presetByUrl = (url) => vendors.find((v) => normUrl(v.base_url) === normUrl(url))
   const guessMode = (url) => {
     if (!normUrl(url)) return 'preset'
-    if (presetByUrl(url)) return 'preset'
-    const low = String(url).toLowerCase()
-    return AGGREGATOR_HINTS.some((s) => low.includes(s)) ? 'aggregator' : 'custom'
+    return presetByUrl(url) ? 'preset' : 'custom'
+  }
+  // 自定义端点里的第三方判断：http(s) 远程地址、且不是厂商官方端点 → 提示数据经过第三方。
+  // 本地 / 内网地址（Ollama、局域网 vLLM…）不警示。
+  const isThirdPartyEndpoint = (raw) => {
+    let u
+    try { u = new URL(normUrl(raw)) } catch { return false }
+    if (!/^https?:$/.test(u.protocol) || !u.hostname) return false
+    if (presetByUrl(u.href)) return false
+    const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, '')
+    return !(h === 'localhost' || h === '::1' || h === '0.0.0.0'
+      || /^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h)
+      || /^172\.(1[6-9]|2\d|3[01])\./.test(h)
+      || h.endsWith('.local') || h.endsWith('.lan') || h.endsWith('.internal')
+      || (!h.includes('.') && !h.includes(':')))   // 内网短主机名，如 ollama、vllm-server
   }
   let mode = guessMode(cur.base_url)
   // 每个连接方式各留一份端点草稿：来回切换模式不丢已填内容
-  const urlByMode = { preset: '', custom: '', aggregator: '' }
+  const urlByMode = { preset: '', custom: '' }
   if (mode === 'preset') {
     const matched = presetByUrl(cur.base_url)
     urlByMode.preset = matched ? normUrl(matched.base_url) : ''
@@ -1623,23 +1773,23 @@ async function renderModel(view) {
     model: cur.model || '',
   }
 
-  // ── 连接方式三选一（厂商直连在前；聚合模式排最后、要用户主动选）──
+  // ── 连接方式二选一（厂商直连在前；第三方网关归「自定义端点」，按地址动态警示）──
   const modeBtns = {}
-  const modeRow = h('div', { class: 'filter-row' })
-  for (const key of ['preset', 'custom', 'aggregator']) {
+  const modeRow = h('div', { class: 'seg', role: 'tablist', 'aria-label': '连接方式' })
+  for (const key of ['preset', 'custom']) {
     const btn = h('button', {
-      class: 'btn', type: 'button', text: MODE_INFO[key][0],
+      class: 'seg-item', type: 'button', role: 'tab', 'aria-selected': 'false',
+      text: MODE_INFO[key][0],
       onclick: () => { mode = key; syncMode() },
     })
     modeBtns[key] = btn
     modeRow.append(btn)
   }
   const modeDesc = h('p', { class: 'hint', text: MODE_INFO[mode][1] })
-  // 聚合模式的第三方数据警示 —— 只在该模式下展示，入口处就把代价说清
-  const aggregatorWarn = banner(
-    '⚠️ 聚合模式：对话内容与 API Key 都会经过第三方网关运营方，对方技术上可以看到你的对话。只建议想用一个 key 低成本试大量模型的人选用；在意隐私请用「厂商直连」或自建端点。',
+  // 第三方网关数据警示 —— 只在自定义端点填了远程非官方地址时展示
+  const thirdPartyWarn = banner(
+    '⚠️ 这个地址不是厂商官方端点：如果是你自建的服务器没问题；如果是第三方中转 / 聚合网关（OpenRouter、One API 等），对话内容与 API Key 都会经过运营方，对方技术上可以看到。请确认你信任这个地址。',
     'warn')
-  aggregatorWarn.style.margin = '0 0 14px'
 
   // ── 端点 / 厂商 / key ──
   const vendorSel = h('select', { class: 'input' },
@@ -1648,10 +1798,14 @@ async function renderModel(view) {
     urlByMode.preset = vendorSel.value
     base.value = vendorSel.value
   })
-  const vendorRow = h('div', { class: 'filter-row' }, h('span', { class: 'hint', text: '厂商：' }), vendorSel)
+  const vendorRow = h('label', { class: 'filter-row' },
+    h('span', { class: 'hint flabel', text: '厂商：' }), vendorSel)
 
   const base = h('input', { class: 'input' })
-  base.addEventListener('input', () => { urlByMode[mode] = base.value.trim() })
+  base.addEventListener('input', () => {
+    urlByMode[mode] = base.value.trim()
+    syncThirdPartyWarn()
+  })
 
   const apiKey = h('input', {
     class: 'input', type: 'password', autocomplete: 'off',
@@ -1662,9 +1816,10 @@ async function renderModel(view) {
   apiKey.addEventListener('input', () => { draft.api_key = apiKey.value })
 
   // ── 模型：拉到列表就下拉选，拉不到手输兜底 ──
-  const modelSelect = h('select', { class: 'input' })
+  const modelSelect = h('select', { class: 'input', id: 'llm-model' })
   const modelManual = h('input', {
-    class: 'input', placeholder: '手输模型名，例：deepseek-v4-flash', value: draft.model,
+    class: 'input', 'aria-label': '手动输入模型名',
+    placeholder: '手输模型名，例：deepseek-v4-flash', value: draft.model,
   })
   modelManual.addEventListener('input', () => {
     draft.model = modelManual.value.trim()
@@ -1704,7 +1859,7 @@ async function renderModel(view) {
   // 只展示与建议，绝不自动改窗口 —— 窗口直接决定压缩触发线，静默改会算错基数。
   const cardText = h('span', { class: 'hint', text: '' })
   const cardUseWin = h('button', {
-    class: 'btn tiny', type: 'button', text: '用这个窗口', style: 'display:none',
+    class: 'btn tiny', type: 'button', icon: 'window', text: '用这个窗口', style: 'display:none',
   })
   const cardLine = h('div', { class: 'filter-row' }, cardText, cardUseWin)
   let cardTimer = null
@@ -1733,7 +1888,7 @@ async function renderModel(view) {
       cardText.textContent = `档案卡：${m.name} —— ${m.summary}`
       suggestedWin = m.context_window
       if (suggestedWin && suggestedWin !== parseInt(win.value, 10)) {
-        cardUseWin.textContent = `用 ${fmtWindow(suggestedWin)} 窗口`
+        setLabel(cardUseWin, `用 ${fmtWindow(suggestedWin)} 窗口`)
         cardUseWin.style.display = ''
       }
     } catch (e) {
@@ -1754,7 +1909,7 @@ async function renderModel(view) {
   // ── 目录状态 + 刷新（目录是本地快照，过期了才需要刷）──
   const catalogText = h('span', { class: 'hint', text: '模型目录：读取中…' })
   const catalogBtn = h('button', {
-    class: 'btn tiny', type: 'button', text: '刷新目录',
+    class: 'btn tiny', type: 'button', icon: 'refresh', text: '刷新目录',
     onclick: async () => {
       catalogBtn.disabled = true
       catalogText.textContent = '模型目录：正在拉取…'
@@ -1790,7 +1945,7 @@ async function renderModel(view) {
   }
 
   // ── 拉模型列表（useDraft=false = 不带草稿，按生效配置含推断端点拉）──
-  const pullBtn = h('button', { class: 'btn', text: '连接并拉取模型', onclick: () => pullModels() })
+  const pullBtn = h('button', { class: 'btn', icon: 'plug', text: '连接并拉取模型', onclick: () => pullModels() })
   const pullHint = h('p', { class: 'hint', text: '' })
   async function pullModels({ useDraft = true } = {}) {
     const body = useDraft ? {
@@ -1818,14 +1973,18 @@ async function renderModel(view) {
   }
 
   // ── 模式切换：字段可见性 / 占位符 / 按钮高亮 ──
+  function syncThirdPartyWarn() {
+    thirdPartyWarn.style.display = mode === 'custom' && isThirdPartyEndpoint(base.value) ? '' : 'none'
+  }
+
   function syncMode() {
     for (const [key, btn] of Object.entries(modeBtns)) {
-      btn.className = 'btn' + (key === mode ? ' primary' : '')
+      btn.className = 'seg-item' + (key === mode ? ' on' : '')
+      btn.setAttribute('aria-selected', key === mode ? 'true' : 'false')
     }
     modeDesc.textContent = MODE_INFO[mode][1]
     const hasVendors = vendors.length > 0
     vendorRow.style.display = mode === 'preset' && hasVendors ? '' : 'none'
-    aggregatorWarn.style.display = mode === 'aggregator' ? '' : 'none'
     if (mode === 'preset' && hasVendors) {
       const match = presetByUrl(urlByMode.preset) || presetByUrl(cur.base_url)
       if (match) vendorSel.value = match.base_url
@@ -1836,12 +1995,11 @@ async function renderModel(view) {
     } else {
       base.readOnly = false
       base.value = urlByMode[mode] || ''
-      base.placeholder = mode === 'aggregator'
-        ? '聚合网关地址，例：https://openrouter.ai/api/v1'
-        : mode === 'preset'
-          ? '后端没下发厂商清单 —— 直接填官方端点，或重启服务'
-          : 'OpenAI 兼容端点，例：http://localhost:11434/v1'
+      base.placeholder = mode === 'preset'
+        ? '后端没下发厂商清单 —— 直接填官方端点，或重启服务'
+        : 'OpenAI 兼容端点，例：http://localhost:11434/v1 或 https://openrouter.ai/api/v1'
     }
+    syncThirdPartyWarn()
   }
 
   // ── 高级选项（沿用旧表单）──
@@ -1852,8 +2010,8 @@ async function renderModel(view) {
   noThink.checked = !!cur.thinking_unsupported
   // 上下文窗口：整数 ≥ 8000；留空 = 清掉页面设置，回落到环境变量 / 默认；预设 32K / 128K / 300K / 1M
   const win = h('input', {
-    class: 'input narrow', type: 'number', min: '8000', step: '1',
-    placeholder: '上下文窗口（token），最低 8000；留空 = 跟随环境变量 / 默认',
+    class: 'input narrow', type: 'number', min: '8000', step: '1', id: 'llm-window',
+    placeholder: '留空 = 跟随默认',
   })
   win.value = cur.context_window != null ? String(cur.context_window) : ''
   const WINDOW_PRESETS = [['32K', 32000], ['128K', 128000], ['300K', 300000], ['1M', 1000000]]
@@ -1894,8 +2052,14 @@ async function renderModel(view) {
       : { text: `已保存，但仍缺 ${(next.missing || []).join('、')} —— /api/talk 走角色卡 rules 回复`, kind: 'error' }
   })
 
-  const reset = () => {
-    if (!window.confirm('恢复环境变量默认？\n\n会清掉页面保存的模型 / 端点 / 思考档位 / 上下文窗口 / 明文 key，回到环境变量那一层。')) return
+  const reset = async () => {
+    const ok = await confirmDialog({
+      title: '恢复环境变量默认？',
+      message: '会清掉页面保存的模型 / 端点 / 思考档位 / 上下文窗口 / 明文 key，回到环境变量那一层。',
+      confirmText: '恢复默认',
+      danger: true,
+    })
+    if (!ok) return
     return runOp(async () => {
       await api('/api/llm', { method: 'DELETE' })
       return { text: '已清掉页面设置，回到环境变量那一层', kind: 'ok' }
@@ -1903,8 +2067,14 @@ async function renderModel(view) {
   }
 
   // 只删 key，模型/端点/思考档位留着
-  const clearKey = () => {
-    if (!window.confirm('删掉页面保存的明文 key？\n\n模型 / 端点 / 思考档位会保留；key 将回落到环境变量或 api_key.txt。')) return
+  const clearKey = async () => {
+    const ok = await confirmDialog({
+      title: '删掉页面保存的明文 key？',
+      message: '模型 / 端点 / 思考档位会保留；key 将回落到环境变量或 api_key.txt。',
+      confirmText: '删掉明文 key',
+      danger: true,
+    })
+    if (!ok) return
     return runOp(async () => {
       await api('/api/llm', { method: 'PUT', body: { api_key: '' } })
       return { text: '已删掉明文 key，改回环境变量 / api_key.txt 那一把', kind: 'ok' }
@@ -1926,23 +2096,24 @@ async function renderModel(view) {
     card(
       h('div', { class: 'sec-title', text: '连接方式' }),
       modeRow, modeDesc,
-      aggregatorWarn,
       vendorRow,
-      h('div', { class: 'filter-row' }, h('span', { class: 'hint', text: '端点：' }), base),
-      h('div', { class: 'filter-row' }, h('span', { class: 'hint', text: 'API Key：' }), apiKey),
+      h('label', { class: 'filter-row' }, h('span', { class: 'hint flabel', text: '端点：' }), base),
+      thirdPartyWarn,
+      h('label', { class: 'filter-row' }, h('span', { class: 'hint flabel', text: 'API Key：' }), apiKey),
       h('div', { class: 'filter-row' }, pullBtn),
       pullHint,
       h('div', { class: 'filter-row' },
-        h('span', { class: 'hint', text: '模型：' }), modelSelect, modelManual),
+        h('label', { class: 'hint flabel', for: 'llm-model', text: '模型：' }), modelSelect, modelManual),
       cardLine,
       catalogLine),
     card(
       h('div', { class: 'sec-title', text: '高级选项' }),
-      h('div', { class: 'filter-row' }, h('span', { class: 'hint', text: '深度思考：' }), effort),
+      h('label', { class: 'filter-row' }, h('span', { class: 'hint flabel', text: '深度思考：' }), effort),
       h('p', { class: 'hint', text: '建议：对话推荐 off 或 low —— 档位玩家自选，不做自动切换' }),
       h('label', { class: 'filter-row' }, noThink,
         h('span', { class: 'hint', text: '该模型不认思考参数 —— 勾上后一律不下发（不支持深度思考的模型选这个，效果等于关闭且不会报错）' })),
-      h('div', { class: 'filter-row' }, h('span', { class: 'hint', text: '上下文窗口：' }), win,
+      h('div', { class: 'filter-row' },
+        h('label', { class: 'hint flabel', for: 'llm-window', text: '上下文窗口：' }), win,
         ...WINDOW_PRESETS.map(([t, v]) => h('button', {
           class: 'btn tiny', type: 'button', text: t,
           onclick: () => { win.value = String(v); winHintEl.textContent = winHint() },
@@ -1953,11 +2124,11 @@ async function renderModel(view) {
       ...(cur.api_key && cur.api_key.from_page
         ? [banner('已保存的 key 是明文存在 store/llm_config.json —— 不要分享、不要提交这个文件（store/ 已在 .gitignore，不会进仓库）', 'error'),
            h('div', { class: 'filter-row' },
-             h('button', { class: 'btn tiny danger', text: '删掉明文 key（改用环境变量）', onclick: clearKey }))]
+             h('button', { class: 'btn tiny danger', icon: 'trash', text: '删掉明文 key（改用环境变量）', onclick: clearKey }))]
         : [h('p', { class: 'hint', text: '填了 key 就是明文存盘（store/ 不进仓库，但本机能读到）；更安全的是留空、用环境变量 NPC_API_KEY。' })]),
       h('div', { class: 'filter-row' },
-        h('button', { class: 'btn primary', text: '保存并应用', onclick: apply }),
-        h('button', { class: 'btn', text: '恢复环境变量默认', onclick: reset }))))
+        h('button', { class: 'btn primary', icon: 'check', text: '保存并应用', onclick: apply }),
+        h('button', { class: 'btn', icon: 'rotate', text: '恢复环境变量默认', onclick: reset }))))
   box.replaceChildren(...kids)
 
   // 已配了 key 且有端点/模型可推断才自动拉，别拿空配置乱撞
@@ -2004,7 +2175,13 @@ function modelStatusCard(cur) {
 function usagePanelNode() {
   const usage = store.state && store.state.usage
   const onReset = async () => {
-    if (!window.confirm('清空花费统计？只删 store/usage_ledger.jsonl，聊天记录与记忆都不动。')) return
+    const ok = await confirmDialog({
+      title: '清空花费统计？',
+      message: '只删 store/usage_ledger.jsonl，聊天记录与记忆都不动。',
+      confirmText: '清空统计',
+      danger: true,
+    })
+    if (!ok) return
     try {
       await api('/api/usage/reset', { method: 'POST' })
       store.flash = { text: '花费统计已清空', kind: 'ok' }
@@ -2018,14 +2195,14 @@ function usagePanelNode() {
 }
 
 const PAGES = [
-  { key: 'overview', label: '总览', render: renderOverview },
-  { key: 'model', label: '模型', render: renderModel },
-  { key: 'graph', label: '关系网', render: renderGraph },
-  { key: 'mods', label: 'Mod / 能力', render: renderMods },
-  { key: 'memory', label: '记忆卡', render: renderMemory },
-  { key: 'chat', label: '聊天记录', render: renderChat },
-  { key: 'play', label: '试对话', render: renderPlay },
-  { key: 'personas', label: '角色卡', render: renderPersonas },
+  { key: 'overview', label: '总览', icon: 'overview', render: renderOverview },
+  { key: 'model', label: '模型', icon: 'cpu', render: renderModel },
+  { key: 'graph', label: '关系网', icon: 'network', render: renderGraph },
+  { key: 'mods', label: 'Mod / 能力', icon: 'plug', render: renderMods },
+  { key: 'memory', label: '记忆卡', icon: 'note', render: renderMemory },
+  { key: 'chat', label: '聊天记录', icon: 'message', render: renderChat },
+  { key: 'play', label: '试对话', icon: 'play', render: renderPlay },
+  { key: 'personas', label: '角色卡', icon: 'users', render: renderPersonas },
 ]
 
 function currentKey() {
@@ -2038,6 +2215,9 @@ function renderNav() {
   $('#nav').replaceChildren(...PAGES.map((p) => h('button', {
     class: `nav-item${p.key === key ? ' active' : ''}`,
     'aria-current': p.key === key ? 'page' : null,
+    'aria-label': p.label,
+    'data-label': p.label,        // 窄屏收成图标轨时作为悬停浮层文案
+    icon: p.icon,
     onclick: () => { location.hash = `#/${p.key}` },
   }, h('span', { class: 'label', text: p.label }))))
 }
@@ -2046,15 +2226,24 @@ let routeSeq = 0
 
 async function route() {
   const seq = ++routeSeq
+  const key = currentKey()
   renderNav()
-  const page = PAGES.find((p) => p.key === currentKey())
+  const page = PAGES.find((p) => p.key === key)
   const view = $('#view')
+  // 同页刷新（点「刷新」/ 保存后重渲染）保留列表滚动位置；切页则回到顶部
+  const prevKey = view.dataset.key || ''
+  const prevScroll = prevKey === key ? ($('.mem-list', view)?.scrollTop || 0) : 0
+  view.dataset.key = key
   view.replaceChildren(stateBlock('', '加载中…'))
   try {
     await refreshGlobals()
     if (seq !== routeSeq) return          // 期间又切了页：旧路由作废，别把旧页面画到新页面上
     await page.render(view)
     if (seq !== routeSeq) return
+    if (prevScroll) {
+      const list = $('.mem-list', view)
+      if (list) list.scrollTop = prevScroll
+    }
     // 跨页一次性提示统一在这里消费（删卡 / 保存 / 重置统计 / 模拟报到…）
     if (store.flash) {
       const flash = store.flash
