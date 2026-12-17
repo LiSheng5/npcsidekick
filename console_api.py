@@ -2,7 +2,7 @@
 
 游戏面 = mod 用的四件事（报到 / 对话 / 动作执行 / 动作结果回报）+ 状态查询；
 本文件只服务于本地控制台 UI：
-角色卡读写、关系网（含头像）、记忆卡增删改查、聊天记录查看。
+角色卡读写、关系网（含头像）、记忆卡增删改查、聊天记录查看 / 归档 / 删除。
 
 约定：
   · 找不到资源 → 404；请求体非法 → 400（与游戏面的"字段非法 → 400"区分开）
@@ -500,7 +500,7 @@ def _routes_memory(router: APIRouter, ctx: _ConsoleCtx) -> None:
 
 
 def _routes_chat(router: APIRouter, ctx: _ConsoleCtx) -> None:
-    """聊天记录（store/{id}_chat.jsonl）只读查看。"""
+    """聊天记录（store/{id}_chat.jsonl）：查看 / 删除 / 归档（列表 / 查看 / 恢复）。"""
 
     @router.get("/npcs/{npc_id}/chat")
     def get_chat(npc_id: str, limit: int = 200, offset: int = 0):
@@ -522,6 +522,77 @@ def _routes_chat(router: APIRouter, ctx: _ConsoleCtx) -> None:
             "summary_threshold": chatlog.summary_limit(store_dir=ctx.store_dir),
             "summary": chatlog.load_summary(npc_id, store_dir=ctx.store_dir),
         }
+
+    @router.delete("/npcs/{npc_id}/chat")
+    async def delete_chat(npc_id: str):
+        """永久删除该 NPC 的聊天记录与滚动摘要（记忆卡不动）；没有可删的 → 404。"""
+        ctx.require_id(npc_id)
+        async with ctx.lock_for(npc_id):          # 与 talk 共用锁：别在写回合中途删
+            result = await asyncio.to_thread(
+                chatlog.delete_chat, npc_id, store_dir=ctx.store_dir)
+        if not result["chat_removed"] and not result["summary_removed"]:
+            raise HTTPException(status_code=404, detail=f"没有聊天记录可删除: {npc_id}")
+        return {"ok": True, "npc_id": npc_id, **result}
+
+    @router.post("/npcs/{npc_id}/chat/archive")
+    async def archive_chat(npc_id: str):
+        """把当前聊天记录与滚动摘要移进归档目录，当前记录清空；没有可归档的 → 404。"""
+        ctx.require_id(npc_id)
+        async with ctx.lock_for(npc_id):
+            meta = await asyncio.to_thread(
+                chatlog.archive_chat, npc_id, store_dir=ctx.store_dir)
+        if meta is None:
+            raise HTTPException(status_code=404, detail=f"没有聊天记录可归档: {npc_id}")
+        return {"ok": True, "npc_id": npc_id, "archive": meta}
+
+    @router.get("/npcs/{npc_id}/chat/archives")
+    def list_chat_archives(npc_id: str):
+        """列出该 NPC 的归档（时间倒序）。"""
+        ctx.require_id(npc_id)
+        items = chatlog.list_archives(npc_id, store_dir=ctx.store_dir)
+        return {"npc_id": npc_id, "archives": items, "count": len(items)}
+
+    @router.get("/npcs/{npc_id}/chat/archives/{archive_id}")
+    def get_chat_archive(npc_id: str, archive_id: str, limit: int = 200, offset: int = 0):
+        """查看某份归档（从最新往前取窗口，分页口径与当前聊天记录一致）。"""
+        ctx.require_id(npc_id)
+        limit = max(1, min(int(limit), _CHAT_PAGE_MAX))
+        offset = max(0, int(offset))
+        try:
+            data = chatlog.load_archive(npc_id, archive_id, store_dir=ctx.store_dir)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if data is None:
+            raise HTTPException(status_code=404, detail=f"未找到归档: {archive_id}")
+        messages = data["turns"]
+        total = len(messages)
+        end = max(0, total - offset)
+        start = max(0, end - limit)
+        return {
+            "npc_id": npc_id,
+            "id": data["id"],
+            "archived_at": data["archived_at"],
+            "total": total,
+            "offset": offset,
+            "limit": limit,
+            "turns": messages[start:end],
+            "summary": data["summary"],
+            "estimated_tokens": sum(chatlog.estimate_tokens(m["content"]) for m in messages),
+        }
+
+    @router.post("/npcs/{npc_id}/chat/archives/{archive_id}/restore")
+    async def restore_chat_archive(npc_id: str, archive_id: str):
+        """用归档覆盖当前聊天记录与滚动摘要（归档本身保留）。"""
+        ctx.require_id(npc_id)
+        async with ctx.lock_for(npc_id):
+            try:
+                result = await asyncio.to_thread(
+                    chatlog.restore_archive, npc_id, archive_id, store_dir=ctx.store_dir)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if result is None:
+            raise HTTPException(status_code=404, detail=f"未找到归档: {archive_id}")
+        return {"ok": True, "npc_id": npc_id, "archive_id": archive_id, "restored": result}
 
 
 def build_router(persona_dir: Path,

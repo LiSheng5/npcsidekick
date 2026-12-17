@@ -78,6 +78,31 @@ def test_turn_trace_two_tool_calls_records_rounds_and_tools(tmp_store, write_per
     assert "做碗面" not in dumped and "爱吃面" not in dumped and "趁热吃" not in dumped
 
 
+def test_chatlog_gets_turn_tools_for_console(tmp_store, write_persona, make_app_client,
+                                             make_provider):
+    """本回合工具调用记录随助手消息落盘（只给控制台展示，历史回传不读它）。"""
+    write_persona("cang")
+    provider = make_provider(turns=[
+        {"text": "", "tool_calls": [
+            {"name": "remember", "arguments": {"content": "玩家爱吃面", "importance": 7}},
+            {"name": "cook", "arguments": {"dish": "面"}}]},
+        {"text": "面好了。"},
+    ])
+    client = make_app_client(provider=provider, executor=FakeExecutor())
+    client.post("/api/capabilities", json=CAPS)
+
+    res = client.post("/api/talk", json={"npc_id": "cang", "message": "做碗面",
+                                         "mod": "mygame"})
+
+    assert kinds(res)[-1] == "done"
+    assistant = chatlog.load_turns("cang", store_dir=tmp_store)[-1]
+    assert [t["name"] for t in assistant["tools"]] == ["remember", "cook"]
+    assert assistant["tools"][0]["kind"] == "memory"
+    assert assistant["tools"][1]["kind"] == "action" and assistant["tools"][1]["ok"] is True
+    assert all(set(t) == {"name", "kind", "ok", "status", "ms"}
+               for t in assistant["tools"])
+
+
 def test_turn_trace_tools_tokens_grow_with_actions(tmp_store, write_persona,
                                                    make_app_client, make_provider,
                                                    monkeypatch, tmp_path):

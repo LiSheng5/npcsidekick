@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shutil
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -74,12 +76,34 @@ def select_recent(turns: List[Dict[str, Any]], token_budget: int) -> List[Dict[s
 
 # ── 读写 ─────────────────────────────────────────────────
 
+def _clean_tools(raw: Any) -> List[Dict[str, Any]]:
+    """工具调用记录清洗：只保留展示用字段（name/kind/ok/status/ms）。"""
+    if not isinstance(raw, list):
+        return []
+    out: List[Dict[str, Any]] = []
+    for item in raw:
+        if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+            continue
+        ms = item.get("ms")
+        out.append({
+            "name": item["name"],
+            "kind": item.get("kind") if isinstance(item.get("kind"), str) else "",
+            "ok": bool(item.get("ok")),
+            "status": item.get("status") if isinstance(item.get("status"), str) else "",
+            "ms": ms if isinstance(ms, (int, float)) else 0,
+        })
+    return out
+
+
 def append_turn(npc_id: str, user_text: str, assistant_text: str,
-                store_dir: Optional[Path] = None, reasoning: str = "") -> None:
+                store_dir: Optional[Path] = None, reasoning: str = "",
+                tools: Optional[List[Dict[str, Any]]] = None) -> None:
     """追加一轮：用户一行 + 助手一行。
 
     reasoning = 该轮答复的思考内容（DeepSeek 带 tools 时下一轮必须原样回传，
     见 turn.py / build_history 的 reasoning_replay）。空则不写这行字段。
+    tools = 该回合发生的工具调用记录（turn_trace 同口径的 name/kind/ok/status/ms），
+    只供控制台展示（历史拼上下文不读它），空则不写这行字段。
     """
     path = chat_path(npc_id, store_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -87,6 +111,9 @@ def append_turn(npc_id: str, user_text: str, assistant_text: str,
     assistant: Dict[str, Any] = {"role": "assistant", "content": assistant_text, "ts": now}
     if reasoning:
         assistant["reasoning"] = reasoning
+    clean_tools = _clean_tools(tools)
+    if clean_tools:
+        assistant["tools"] = clean_tools
     lines = [
         json.dumps({"role": "user", "content": user_text, "ts": now}, ensure_ascii=False),
         json.dumps(assistant, ensure_ascii=False),
@@ -95,13 +122,8 @@ def append_turn(npc_id: str, user_text: str, assistant_text: str,
         fh.write("\n".join(lines) + "\n")
 
 
-def load_turns(npc_id: str, limit: Optional[int] = None,
-               store_dir: Optional[Path] = None) -> List[Dict[str, Any]]:
-    """读聊天记录（扁平消息列表）。limit = 取最后 limit 行。
-
-    单行损坏（写入中途断电、坏字节等）→ 跳过并告警，不让一条坏行拖垮整个 NPC。
-    """
-    path = chat_path(npc_id, store_dir)
+def _read_turns_file(path: Path, npc_id: str) -> List[Dict[str, Any]]:
+    """按行解析聊天记录文件（单行损坏跳过并告警，不让坏行拖垮整个 NPC）。"""
     if not path.exists():
         return []
     msgs: List[Dict[str, Any]] = []
@@ -128,16 +150,26 @@ def load_turns(npc_id: str, limit: Optional[int] = None,
             "content": record["content"],
             "ts": record.get("ts", 0.0),
             "reasoning": reasoning if isinstance(reasoning, str) else "",
+            "tools": _clean_tools(record.get("tools")),
         })
+    return msgs
+
+
+def load_turns(npc_id: str, limit: Optional[int] = None,
+               store_dir: Optional[Path] = None) -> List[Dict[str, Any]]:
+    """读聊天记录（扁平消息列表）。limit = 取最后 limit 行。
+
+    单行损坏（写入中途断电、坏字节等）→ 跳过并告警，不让一条坏行拖垮整个 NPC。
+    """
+    msgs = _read_turns_file(chat_path(npc_id, store_dir), npc_id)
     if limit is not None and limit >= 0:
         msgs = msgs[-limit:] if limit else []
     return msgs
 
 
-def load_summary(npc_id: str, store_dir: Optional[Path] = None) -> Dict[str, Any]:
-    """读摘要状态：{summary, covered, updated_at}；缺失/损坏 → 空壳。"""
+def _read_summary_file(path: Path, npc_id: str) -> Dict[str, Any]:
+    """解析摘要状态文件；缺失/损坏 → 空壳。"""
     empty = {"summary": "", "covered": 0, "updated_at": 0.0}
-    path = summary_path(npc_id, store_dir)
     if not path.exists():
         return empty
     try:
@@ -160,6 +192,11 @@ def load_summary(npc_id: str, store_dir: Optional[Path] = None) -> Dict[str, Any
     }
 
 
+def load_summary(npc_id: str, store_dir: Optional[Path] = None) -> Dict[str, Any]:
+    """读摘要状态：{summary, covered, updated_at}；缺失/损坏 → 空壳。"""
+    return _read_summary_file(summary_path(npc_id, store_dir), npc_id)
+
+
 def _save_summary(npc_id: str, summary: str, covered: int,
                   store_dir: Optional[Path] = None) -> None:
     """原子写摘要（先写 `.tmp` 再 `os.replace`，照 memory.save_card 的写法）——
@@ -171,6 +208,179 @@ def _save_summary(npc_id: str, summary: str, covered: int,
         {"summary": summary, "covered": covered, "updated_at": time.time()},
         ensure_ascii=False, indent=2), encoding="utf-8")
     os.replace(tmp, path)
+
+
+# ── 删除 / 归档 ──────────────────────────────────────────
+# 归档 = 把当前聊天记录与滚动摘要原样移进 store/archive/{npc_id}/{归档id}/（聊天+摘要+meta），
+# 当前文件清空（NPC 之后的对话从空白开始）；归档保留，可在控制台查看或恢复（恢复=覆盖当前记录）。
+
+_ARCHIVE_ID_RE = re.compile(r"^[0-9A-Za-z_-]{1,64}$")
+
+
+def archive_root(npc_id: str, store_dir: Optional[Path] = None) -> Path:
+    """该 NPC 的归档根目录；npc_id 非法 → ValueError。"""
+    return resolve_store(store_dir) / "archive" / require_npc_id(npc_id)
+
+
+def _require_archive_id(archive_id: str) -> str:
+    if not isinstance(archive_id, str) or not _ARCHIVE_ID_RE.match(archive_id):
+        raise ValueError(f"非法的归档 id: {archive_id!r}")
+    return archive_id
+
+
+def delete_chat(npc_id: str, store_dir: Optional[Path] = None) -> Dict[str, Any]:
+    """永久删除聊天记录与滚动摘要（记忆卡不动）。返回删除了什么。"""
+    chat = chat_path(npc_id, store_dir)
+    summary = summary_path(npc_id, store_dir)
+    messages = len(_read_turns_file(chat, npc_id)) if chat.exists() else 0
+    chat_removed = False
+    summary_removed = False
+    if chat.exists():
+        chat.unlink()
+        chat_removed = True
+    if summary.exists():
+        summary.unlink()
+        summary_removed = True
+    if chat_removed or summary_removed:
+        log.info("chat_deleted", npc_id=npc_id, messages=messages,
+                 summary_removed=summary_removed)
+    return {
+        "messages": messages if chat_removed else 0,
+        "chat_removed": chat_removed,
+        "summary_removed": summary_removed,
+    }
+
+
+def archive_chat(npc_id: str, store_dir: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    """把当前聊天记录与摘要整体移入归档目录；没有可归档的文件 → None。"""
+    chat = chat_path(npc_id, store_dir)
+    summary = summary_path(npc_id, store_dir)
+    if not chat.exists() and not summary.exists():
+        return None
+    turns = _read_turns_file(chat, npc_id) if chat.exists() else []
+    state = _read_summary_file(summary, npc_id) if summary.exists() else {
+        "summary": "", "covered": 0, "updated_at": 0.0}
+
+    root = archive_root(npc_id, store_dir)
+    root.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    archive_id = stamp
+    seq = 2
+    while (root / archive_id).exists():
+        archive_id = f"{stamp}-{seq}"
+        seq += 1
+    dest = root / archive_id
+    dest.mkdir(parents=True)
+    if chat.exists():
+        shutil.move(str(chat), str(dest / "chat.jsonl"))
+    if summary.exists():
+        shutil.move(str(summary), str(dest / "summary.json"))
+    meta = {
+        "id": archive_id,
+        "npc_id": npc_id,
+        "archived_at": time.time(),
+        "messages": len(turns),
+        "has_summary": (dest / "summary.json").exists(),
+        "summary_preview": state["summary"][:80],
+    }
+    (dest / "meta.json").write_text(
+        json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    log.info("chat_archived", npc_id=npc_id, archive_id=archive_id, messages=len(turns))
+    return meta
+
+
+def _read_archive_meta(dest: Path, npc_id: str) -> Dict[str, Any]:
+    """读一份归档的元信息；meta 缺失/损坏时从目录内容兜底推算。"""
+    meta: Dict[str, Any] = {}
+    meta_file = dest / "meta.json"
+    if meta_file.exists():
+        try:
+            raw = json.loads(meta_file.read_text("utf-8"))
+            if isinstance(raw, dict):
+                meta = raw
+        except (json.JSONDecodeError, OSError, UnicodeDecodeError):
+            log.warning("archive_meta_bad_json", npc_id=npc_id, archive_id=dest.name)
+    chat_file = dest / "chat.jsonl"
+    summary_file = dest / "summary.json"
+    turns = _read_turns_file(chat_file, npc_id) if chat_file.exists() else []
+    messages = meta.get("messages")
+    if not isinstance(messages, int) or messages < 0:
+        messages = len(turns)
+    state = _read_summary_file(summary_file, npc_id) if summary_file.exists() else {
+        "summary": ""}
+    archived_at = meta.get("archived_at")
+    if not isinstance(archived_at, (int, float)):
+        try:
+            archived_at = dest.stat().st_mtime
+        except OSError:
+            archived_at = 0.0
+    return {
+        "id": dest.name,
+        "npc_id": npc_id,
+        "archived_at": float(archived_at),
+        "messages": messages,
+        "has_summary": summary_file.exists(),
+        "summary_preview": str(state.get("summary") or "")[:80],
+    }
+
+
+def list_archives(npc_id: str, store_dir: Optional[Path] = None) -> List[Dict[str, Any]]:
+    """列出该 NPC 的归档（按归档时间倒序）。"""
+    root = archive_root(npc_id, store_dir)
+    if not root.is_dir():
+        return []
+    items = [_read_archive_meta(d, npc_id) for d in root.iterdir()
+             if d.is_dir() and _ARCHIVE_ID_RE.match(d.name)]
+    items.sort(key=lambda m: m["archived_at"], reverse=True)
+    return items
+
+
+def load_archive(npc_id: str, archive_id: str,
+                 store_dir: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    """读一份归档的完整内容（聊天记录 + 摘要 + 元信息）；非法 id → ValueError，不存在 → None。"""
+    aid = _require_archive_id(archive_id)
+    dest = archive_root(npc_id, store_dir) / aid
+    if not dest.is_dir():
+        return None
+    meta = _read_archive_meta(dest, npc_id)
+    chat_file = dest / "chat.jsonl"
+    return {
+        **meta,
+        "turns": _read_turns_file(chat_file, npc_id) if chat_file.exists() else [],
+        "summary": _read_summary_file(dest / "summary.json", npc_id),
+    }
+
+
+def restore_archive(npc_id: str, archive_id: str,
+                    store_dir: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    """用归档覆盖当前聊天记录与摘要（归档本身保留）；不存在 → None。"""
+    aid = _require_archive_id(archive_id)
+    dest = archive_root(npc_id, store_dir) / aid
+    if not dest.is_dir():
+        return None
+    src_chat = dest / "chat.jsonl"
+    src_summary = dest / "summary.json"
+    target_chat = chat_path(npc_id, store_dir)
+    target_summary = summary_path(npc_id, store_dir)
+    target_chat.parent.mkdir(parents=True, exist_ok=True)
+
+    if src_chat.exists():
+        tmp = target_chat.with_suffix(target_chat.suffix + ".tmp")
+        shutil.copyfile(src_chat, tmp)
+        os.replace(tmp, target_chat)
+    elif target_chat.exists():
+        target_chat.unlink()             # 归档里没有聊天记录：当前也清掉，状态与归档一致
+
+    if src_summary.exists():
+        tmp = target_summary.with_suffix(target_summary.suffix + ".tmp")
+        shutil.copyfile(src_summary, tmp)
+        os.replace(tmp, target_summary)
+    elif target_summary.exists():
+        target_summary.unlink()
+
+    turns = _read_turns_file(target_chat, npc_id) if target_chat.exists() else []
+    log.info("chat_restored", npc_id=npc_id, archive_id=aid, messages=len(turns))
+    return {"id": aid, "messages": len(turns), "summary_restored": src_summary.exists()}
 
 
 # ── 滚动摘要（提示用到窗口 × 比例就把旧轮次压成一段）──────────

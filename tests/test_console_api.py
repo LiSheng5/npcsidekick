@@ -273,6 +273,68 @@ def test_chat_endpoint_empty(tmp_store, write_persona, make_app_client):
     assert data["total"] == 0 and data["turns"] == [] and data["summary"]["summary"] == ""
 
 
+def test_chat_endpoint_returns_tool_records(tmp_store, write_persona, make_app_client):
+    write_persona("cang")
+    chatlog.append_turn("cang", "做饭", "好了。", store_dir=tmp_store, tools=[
+        {"name": "cook", "kind": "action", "ok": True, "status": "done", "ms": 88.0}])
+    client = make_app_client()
+
+    turns = client.get("/api/npcs/cang/chat").json()["turns"]
+
+    assert turns[0]["tools"] == []
+    assert turns[1]["tools"][0]["name"] == "cook" and turns[1]["tools"][0]["ok"] is True
+
+
+def test_chat_archive_list_view_restore_and_delete(tmp_store, write_persona, make_app_client):
+    write_persona("cang")
+    for i in range(3):
+        chatlog.append_turn("cang", f"问{i}", f"答{i}", store_dir=tmp_store)
+    chatlog._save_summary("cang", "旧摘要", 4, store_dir=tmp_store)
+    client = make_app_client()
+
+    res = client.post("/api/npcs/cang/chat/archive")
+    assert res.status_code == 200
+    archive_id = res.json()["archive"]["id"]
+    assert res.json()["archive"]["messages"] == 6
+
+    current = client.get("/api/npcs/cang/chat").json()
+    assert current["total"] == 0 and current["summary"]["summary"] == ""
+
+    listed = client.get("/api/npcs/cang/chat/archives").json()
+    assert listed["count"] == 1 and listed["archives"][0]["id"] == archive_id
+
+    view = client.get(f"/api/npcs/cang/chat/archives/{archive_id}?limit=2").json()
+    assert view["total"] == 6
+    assert [m["content"] for m in view["turns"]] == ["问2", "答2"]
+    assert view["summary"]["summary"] == "旧摘要"
+
+    chatlog.append_turn("cang", "新话", "新答", store_dir=tmp_store)
+    restored = client.post(f"/api/npcs/cang/chat/archives/{archive_id}/restore")
+    assert restored.status_code == 200
+    assert restored.json()["restored"]["messages"] == 6
+    current = client.get("/api/npcs/cang/chat").json()
+    assert current["total"] == 6 and current["summary"]["summary"] == "旧摘要"
+
+    deleted = client.delete("/api/npcs/cang/chat")
+    assert deleted.status_code == 200
+    assert deleted.json()["messages"] == 6 and deleted.json()["summary_removed"] is True
+    assert client.get("/api/npcs/cang/chat").json()["total"] == 0
+    assert client.delete("/api/npcs/cang/chat").status_code == 404
+    assert client.post("/api/npcs/cang/chat/archive").status_code == 404
+    # 归档本身还在（删除只清当前记录）
+    assert client.get("/api/npcs/cang/chat/archives").json()["count"] == 1
+
+
+def test_chat_archive_bad_id_and_missing(tmp_store, write_persona, make_app_client):
+    write_persona("cang")
+    client = make_app_client()
+
+    assert client.get("/api/npcs/cang/chat/archives/missing").status_code == 404
+    assert client.post("/api/npcs/cang/chat/archives/missing/restore").status_code == 404
+    assert client.get("/api/npcs/cang/chat/archives/bad%20id").status_code == 400
+    assert client.post("/api/npcs/cang/chat/archives/bad%20id/restore").status_code == 400
+
+
 # ── 关系网（persona 的 relations 字段驱动）────────────────
 
 def test_relationships_empty_is_honest(tmp_store, write_persona, make_app_client):

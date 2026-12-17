@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 import chatlog
 from core.client import LLMResponse
 
@@ -313,6 +315,93 @@ def test_build_history_hard_cap_when_summary_unavailable(tmp_store, make_provide
     assert sum(chatlog.estimate_tokens(m["content"]) for m in history) <= 50 + 21
     assert len(chatlog.load_turns("cang", store_dir=tmp_store)) == before
     assert not chatlog.summary_path("cang", store_dir=tmp_store).exists()
+
+
+# ── 工具调用记录（控制台展示用）─────────────────────────────
+
+def test_tools_saved_with_assistant_and_sanitized(tmp_store):
+    chatlog.append_turn("cang", "做饭", "好。", store_dir=tmp_store, tools=[
+        {"name": "cook", "kind": "action", "ok": True, "status": "done", "ms": 120.4},
+        {"name": "remember", "kind": "memory", "ok": False, "status": "error", "ms": 3},
+        "不是对象",
+        {"no_name": 1},
+    ])
+    chatlog.append_turn("cang", "在吗", "在。", store_dir=tmp_store)
+
+    msgs = chatlog.load_turns("cang", store_dir=tmp_store)
+    assert msgs[0]["tools"] == [] and msgs[3]["tools"] == []        # 用户消息 / 无工具回合
+    assert [t["name"] for t in msgs[1]["tools"]] == ["cook", "remember"]
+    assert msgs[1]["tools"][0]["ok"] is True and msgs[1]["tools"][0]["ms"] == 120.4
+    assert msgs[1]["tools"][1]["ok"] is False and msgs[1]["tools"][1]["status"] == "error"
+    # 历史回传不读 tools（仍只有 role/content）
+    history = chatlog.build_history("cang", None, store_dir=tmp_store, summarize=False)
+    assert all(set(m) == {"role", "content"} for m in history)
+
+
+# ── 删除 / 归档 ──────────────────────────────────────────
+
+def test_delete_chat_removes_chat_and_summary(tmp_store):
+    chatlog.append_turn("cang", "你好", "嗯。", store_dir=tmp_store)
+    chatlog._save_summary("cang", "摘要", 2, store_dir=tmp_store)
+
+    res = chatlog.delete_chat("cang", store_dir=tmp_store)
+
+    assert res == {"messages": 2, "chat_removed": True, "summary_removed": True}
+    assert not chatlog.chat_path("cang", store_dir=tmp_store).exists()
+    assert not chatlog.summary_path("cang", store_dir=tmp_store).exists()
+    assert chatlog.load_summary("cang", store_dir=tmp_store)["summary"] == ""
+    assert chatlog.load_turns("cang", store_dir=tmp_store) == []
+    assert chatlog.delete_chat("cang", store_dir=tmp_store) == {
+        "messages": 0, "chat_removed": False, "summary_removed": False}
+
+
+def test_archive_list_view_restore(tmp_store):
+    chatlog.append_turn("cang", "问1", "答1", store_dir=tmp_store)
+    chatlog._save_summary("cang", "老摘要", 1, store_dir=tmp_store)
+
+    meta = chatlog.archive_chat("cang", store_dir=tmp_store)
+    assert meta and meta["messages"] == 2 and meta["has_summary"] is True
+    assert meta["summary_preview"] == "老摘要"
+    assert not chatlog.chat_path("cang", store_dir=tmp_store).exists()
+    assert not chatlog.summary_path("cang", store_dir=tmp_store).exists()
+    assert chatlog.archive_chat("cang", store_dir=tmp_store) is None
+
+    items = chatlog.list_archives("cang", store_dir=tmp_store)
+    assert [a["id"] for a in items] == [meta["id"]]
+    loaded = chatlog.load_archive("cang", meta["id"], store_dir=tmp_store)
+    assert [m["content"] for m in loaded["turns"]] == ["问1", "答1"]
+    assert loaded["summary"]["summary"] == "老摘要"
+
+    chatlog.append_turn("cang", "新问题", "新回答", store_dir=tmp_store)
+    restored = chatlog.restore_archive("cang", meta["id"], store_dir=tmp_store)
+    assert restored == {"id": meta["id"], "messages": 2, "summary_restored": True}
+    assert [m["content"] for m in chatlog.load_turns("cang", store_dir=tmp_store)] == ["问1", "答1"]
+    assert chatlog.load_summary("cang", store_dir=tmp_store)["summary"] == "老摘要"
+    # 归档本身保留，可再次查看/恢复
+    assert len(chatlog.list_archives("cang", store_dir=tmp_store)) == 1
+
+
+def test_restore_archive_without_summary_clears_current_summary(tmp_store):
+    chatlog.append_turn("cang", "问", "答", store_dir=tmp_store)
+    meta = chatlog.archive_chat("cang", store_dir=tmp_store)
+    chatlog.append_turn("cang", "新", "答2", store_dir=tmp_store)
+    chatlog._save_summary("cang", "新摘要", 2, store_dir=tmp_store)
+
+    res = chatlog.restore_archive("cang", meta["id"], store_dir=tmp_store)
+
+    assert res["summary_restored"] is False
+    assert chatlog.load_summary("cang", store_dir=tmp_store)["summary"] == ""
+    assert [m["content"] for m in chatlog.load_turns("cang", store_dir=tmp_store)] == ["问", "答"]
+
+
+def test_archive_bad_id_and_missing(tmp_store):
+    with pytest.raises(ValueError):
+        chatlog.load_archive("cang", "../evil", store_dir=tmp_store)
+    with pytest.raises(ValueError):
+        chatlog.restore_archive("cang", "a/b", store_dir=tmp_store)
+    assert chatlog.load_archive("cang", "missing", store_dir=tmp_store) is None
+    assert chatlog.restore_archive("cang", "missing", store_dir=tmp_store) is None
+    assert chatlog.list_archives("cang", store_dir=tmp_store) == []
 
 
 def test_load_summary_empty_and_broken(tmp_store):

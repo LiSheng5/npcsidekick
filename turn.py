@@ -727,7 +727,7 @@ async def _stream_llm_rounds(llm: LLMClient, npc_id: str, persona: Dict[str, Any
     另：只有静默工具且台词为空时，之后各轮不再给记忆工具（remember / recall），
     **动作工具照给**（没有动作可给就不带工具）—— 防止模型连环 remember 永远不开口，
     又不会把"记一笔，顺便做某事"里该做的动作丢掉。模型硬报没给的记忆工具 →
-    只记账（trace 状态 ignored）、不执行。历史只落文本（chatlog 不存 tool_calls），提前收尾不会留下悬空调用；
+    只记账（trace 状态 ignored）、不执行。历史只落文本（chatlog 存的 tools 仅供控制台展示、不回传），提前收尾不会留下悬空调用；
     `turn_reasoning` 取收尾那一轮的思考，与台词配套。
     """
     silent_finish = silent_remember_enabled()   # 现读，可热切
@@ -992,7 +992,8 @@ async def stream_turn(*, llm: Optional[LLMClient], npc_id: str, message: str,
                 try:
                     await asyncio.to_thread(chatlog.append_turn, npc_id, message,
                                             "".join(run.full_parts), store_dir=store_dir,
-                                            reasoning=run.turn_reasoning)
+                                            reasoning=run.turn_reasoning,
+                                            tools=list(trace.tools))
                     run.recorded = True
                 except Exception as exc:
                     log.warning("chatlog_append_failed", npc_id=npc_id,
@@ -1015,7 +1016,8 @@ async def stream_turn(*, llm: Optional[LLMClient], npc_id: str, message: str,
                 if not run.recorded:
                     try:
                         chatlog.append_turn(npc_id, message, "".join(run.full_parts),
-                                            store_dir=store_dir, reasoning=run.turn_reasoning)
+                                            store_dir=store_dir, reasoning=run.turn_reasoning,
+                                            tools=list(trace.tools))
                     except Exception as exc:
                         log.warning("chatlog_append_failed", npc_id=npc_id,
                                     error=short_err(exc, store_dir=store_dir))

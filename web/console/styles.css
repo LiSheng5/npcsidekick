@@ -1048,6 +1048,81 @@ input[type='checkbox'] {
   align-self: flex-start;
 }
 
+/* 聊天记录页：工具调用记录行（助手气泡下方一行：名称 + 成功/失败 + 耗时） */
+.turn-tools {
+  align-self: flex-start;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  max-width: min(82%, 620px);
+  font-size: 11.5px;
+  color: var(--text-faint);
+}
+
+.tool-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tool-chip.ok {
+  color: var(--green);
+  border-color: rgba(22, 163, 74, 0.28);
+}
+
+.tool-chip.bad {
+  color: var(--red);
+  border-color: rgba(220, 38, 38, 0.28);
+}
+
+/* 聊天记录页：聊天区 / 归档区同在一个滚动容器里 */
+.chat-section,
+.archive-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.archive-section {
+  margin-top: 12px;
+}
+
+.archive-row {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.archive-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.archive-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.archive-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+
+.archive-detail[hidden] {
+  display: none;
+}
+
 .composer {
   border-top: 1px solid var(--border);
   background: var(--surface);
