@@ -347,30 +347,34 @@ class SummaryScheduler:
     """后台摘要调度账本：每 app / 每测试可注入一份。"""
 
     def __init__(self) -> None:
-        self.summarizing: set = set()      # 正在摘要的 npc_id
+        self.summarizing: set = set()      # 正在摘要的 (npc_id, channel)
         self.tasks: set = set()            # 在途任务引用（防 GC 半路取消）
 
     async def _run(self, llm: Any, npc_id: str, store_dir: Optional[Path],
-                   turns: Optional[List[Dict[str, Any]]] = None) -> None:
+                   turns: Optional[List[Dict[str, Any]]] = None,
+                   channel: str = chatlog.CHANNEL_MAIN) -> None:
+        key = (npc_id, channel)
         try:
             await asyncio.to_thread(chatlog.maybe_summarize, npc_id, llm,
-                                    store_dir=store_dir, turns=turns)
+                                    store_dir=store_dir, turns=turns, channel=channel)
         except Exception as exc:                    # 后台摘要失败绝不连累回合
             log.warning("summary_background_failed", npc_id=npc_id,
                         error=short_err(exc, store_dir=store_dir))
         finally:
-            self.summarizing.discard(npc_id)
+            self.summarizing.discard(key)
 
     def schedule(self, llm: Any, npc_id: str, store_dir: Optional[Path],
-                 turns: Optional[List[Dict[str, Any]]] = None) -> bool:
-        """回合结束触发后台摘要；同 NPC 已有摘要在跑 / 没有 LLM → 跳过。返回是否启动。
+                 turns: Optional[List[Dict[str, Any]]] = None,
+                 channel: str = chatlog.CHANNEL_MAIN) -> bool:
+        """回合结束触发后台摘要；同 NPC 同通道已有摘要在跑 / 没有 LLM → 跳过。返回是否启动。
 
         `turns` = 调用方已读好的聊天记录（省一次整文件读盘）；不传则后台自己读。
         """
-        if llm is None or npc_id in self.summarizing:
+        key = (npc_id, channel)
+        if llm is None or key in self.summarizing:
             return False
-        self.summarizing.add(npc_id)                # 先占位再起任务，同回合内不可重入
-        task = asyncio.create_task(self._run(llm, npc_id, store_dir, turns=turns))
+        self.summarizing.add(key)                   # 先占位再起任务，同回合内不可重入
+        task = asyncio.create_task(self._run(llm, npc_id, store_dir, turns=turns, channel=channel))
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
         return True
@@ -535,7 +539,8 @@ async def _assemble_prompt(llm: Optional[LLMClient], npc_id: str, persona: Dict[
                            store_dir: Optional[Path],
                            trace: _TurnTrace,
                            mod: Optional[str] = None,
-                           save_id: str = events.DEFAULT_SAVE_ID) -> Tuple[List[Dict[str, Any]], List[dict], bool, List[Tuple[str, float]]]:
+                           save_id: str = events.DEFAULT_SAVE_ID,
+                           channel: str = chatlog.CHANNEL_MAIN) -> Tuple[List[Dict[str, Any]], List[dict], bool, List[Tuple[str, float]]]:
     """上下文装配（事件层 / 近况层 / 历史 / 分层拼装）
     → (messages, tool_defs, 回传思考?, 实际进块的新事件 (id, last_ts))。
 
@@ -588,7 +593,8 @@ async def _assemble_prompt(llm: Optional[LLMClient], npc_id: str, persona: Dict[
         chatlog.build_history, npc_id, llm,
         token_budget=config.budget_history(store_dir=store_dir),     # 对话层预算
         store_dir=store_dir, summarize=False,
-        reasoning_replay=replay_reasoning)         # DeepSeek 带 tools 要回传 CoT
+        reasoning_replay=replay_reasoning,         # DeepSeek 带 tools 要回传 CoT
+        channel=channel)                           # 主对话 / 试对话各读各的历史
     # 装配走 context.assemble（system 固定层，观测等易变块挪到
     # user 前缀并受预算约束；近况块与观测共享 state 预算；事件块独享
     # events 预算，无事件且无目录行时不出现 events token 键）；
@@ -884,7 +890,8 @@ async def _stream_llm_rounds(llm: LLMClient, npc_id: str, persona: Dict[str, Any
 async def _closing_frames(llm: Optional[LLMClient], npc_id: str, persona: Dict[str, Any],
                           run: _TurnRun, trace: _TurnTrace, wants_voice: bool,
                           store_dir: Optional[Path],
-                          scheduler: SummaryScheduler) -> AsyncGenerator[str, None]:
+                          scheduler: SummaryScheduler,
+                          channel: str = chatlog.CHANNEL_MAIN) -> AsyncGenerator[str, None]:
     """回合收尾出帧：action（已执行动作记录）→ audio?（按需）。done 帧由调用方发。
 
     stream_turn 三段式的第三段。摘要调度（移出关键路径）也在这一段：
@@ -902,9 +909,9 @@ async def _closing_frames(llm: Optional[LLMClient], npc_id: str, persona: Dict[s
         if not trace.llm_fallback and trace_tokens_total > 0:
             plan = await asyncio.to_thread(
                 chatlog.summary_plan, npc_id, trace_tokens_total,
-                store_dir=store_dir)
+                store_dir=store_dir, channel=channel)
         trace.summarized = bool(plan) and scheduler.schedule(
-            llm, npc_id, store_dir, turns=plan[0] if plan else None)
+            llm, npc_id, store_dir, turns=plan[0] if plan else None, channel=channel)
     except Exception as exc:
         log.warning("summary_trigger_failed", npc_id=npc_id,
                     error=short_err(exc, store_dir=store_dir))
@@ -945,7 +952,8 @@ async def stream_turn(*, llm: Optional[LLMClient], npc_id: str, message: str,
                       save_id: str = events.DEFAULT_SAVE_ID,
                       store_dir: Optional[Path] = None,
                       execute_timeout: Callable[[], float],
-                      summary_scheduler: Optional[SummaryScheduler] = None) -> AsyncGenerator[str, None]:
+                      summary_scheduler: Optional[SummaryScheduler] = None,
+                      channel: str = chatlog.CHANNEL_MAIN) -> AsyncGenerator[str, None]:
     """跑完一整个回合，逐帧产出 SSE 文本（delta… / action… / audio? / done）。
 
     三段式（见各私有函数）：装配 `_assemble_prompt` → 工具循环 `_stream_llm_rounds`
@@ -958,6 +966,7 @@ async def stream_turn(*, llm: Optional[LLMClient], npc_id: str, message: str,
     - `save_id` = 玩家行为库的存档隔离键（缺省 default）；带 `mod` 时同时按游戏过滤
     - `store_dir` = 记忆卡/聊天记录的运行时数据目录（None = 工程默认 store/）
     - `summary_scheduler` = 后台摘要的调度账本（server 每 app 一份；None = 模块默认实例）
+    - `channel` = 对话通道（main 主对话 / play 试对话）：历史、落盘、摘要都按通道隔离
     """
     scheduler = summary_scheduler if summary_scheduler is not None else _SUMMARY_SCHEDULER
     run = _TurnRun()
@@ -968,7 +977,8 @@ async def stream_turn(*, llm: Optional[LLMClient], npc_id: str, message: str,
             try:
                 messages, tool_defs, replay_reasoning, events_delivered = await _assemble_prompt(
                     llm, npc_id, persona, observation, message, capabilities,
-                    pending_actions, store_dir, trace, mod=mod, save_id=save_id)
+                    pending_actions, store_dir, trace, mod=mod, save_id=save_id,
+                    channel=channel)
                 run.events_delivered = events_delivered
                 async for frame in _stream_llm_rounds(
                         llm, npc_id, persona, messages, tool_defs, capabilities,
@@ -993,7 +1003,7 @@ async def stream_turn(*, llm: Optional[LLMClient], npc_id: str, message: str,
                     await asyncio.to_thread(chatlog.append_turn, npc_id, message,
                                             "".join(run.full_parts), store_dir=store_dir,
                                             reasoning=run.turn_reasoning,
-                                            tools=list(trace.tools))
+                                            tools=list(trace.tools), channel=channel)
                     run.recorded = True
                 except Exception as exc:
                     log.warning("chatlog_append_failed", npc_id=npc_id,
@@ -1017,13 +1027,14 @@ async def stream_turn(*, llm: Optional[LLMClient], npc_id: str, message: str,
                     try:
                         chatlog.append_turn(npc_id, message, "".join(run.full_parts),
                                             store_dir=store_dir, reasoning=run.turn_reasoning,
-                                            tools=list(trace.tools))
+                                            tools=list(trace.tools), channel=channel)
                     except Exception as exc:
                         log.warning("chatlog_append_failed", npc_id=npc_id,
                                     error=short_err(exc, store_dir=store_dir))
 
         async for frame in _closing_frames(llm, npc_id, persona, run, trace,
-                                           wants_voice, store_dir, scheduler):
+                                           wants_voice, store_dir, scheduler,
+                                           channel=channel):
             yield frame
         # 成本记账：把本回合各轮攒下的 usage 落账本。放在收尾帧之后、done 之前 ——
         # 记账是旁路，写失败只告警（usage_ledger.record 内部吞异常），不影响回合。

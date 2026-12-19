@@ -1210,7 +1210,7 @@ async function renderChat(view) {
       title: '归档当前聊天记录？',
       message: [
         '当前聊天记录与滚动摘要会移入归档并清空，NPC 之后的对话从空白开始。',
-        '记忆卡不受影响；归档后可在本页下方查看或恢复。',
+        '记忆卡不受影响；归档后可在本页下方查看、恢复或删除。',
       ],
       confirmText: '归档',
     })
@@ -1340,7 +1340,7 @@ async function loadChat(box, npcId, offset, append = false) {
   }
 }
 
-/** 加载该 NPC 的归档列表（时间倒序）；每行可查看 / 恢复。 */
+/** 加载该 NPC 的归档列表（时间倒序）；每行可查看 / 恢复 / 删除。 */
 async function loadArchives(host, npcId) {
   const seq = (host._archSeq = (host._archSeq || 0) + 1)
   if (!npcId) { host.replaceChildren(); return }
@@ -1409,6 +1409,10 @@ function archiveRow(host, npcId, a) {
   const detail = h('div', { class: 'archive-detail', hidden: true })
   const viewBtn = h('button', { class: 'btn tiny', icon: 'message', text: '查看' })
   const restoreBtn = h('button', { class: 'btn tiny', icon: 'rotate', text: '恢复' })
+  const deleteBtn = h('button', {
+    class: 'btn tiny danger', icon: 'trash', text: '删除',
+    title: '永久删除这份归档（当前聊天记录与记忆卡不受影响）',
+  })
   let open = false
   let loaded = false
 
@@ -1442,6 +1446,24 @@ function archiveRow(host, npcId, a) {
     } catch (e) { bannerFlash(host, e.message, 'error') }
   })
 
+  deleteBtn.addEventListener('click', async () => {
+    const ok = await confirmDialog({
+      title: '永久删除这份归档？',
+      message: [
+        `将永久删除 ${fmtClock(a.archived_at)} 的归档（${a.messages} 条消息${a.has_summary ? '及滚动摘要' : ''}）。`,
+        '删除后不可恢复；当前聊天记录与记忆卡不受影响。',
+      ],
+      confirmText: '删除',
+      danger: true,
+    })
+    if (!ok) return
+    try {
+      await api(`/api/npcs/${npcId}/chat/archives/${encodeURIComponent(a.id)}`, { method: 'DELETE' })
+      await loadArchives(host, npcId)
+      bannerFlash(host, '归档已删除', 'ok')
+    } catch (e) { bannerFlash(host, e.message, 'error') }
+  })
+
   return h('div', { class: 'card archive-row' },
     h('div', { class: 'archive-head' },
       h('div', { class: 'mem-main' },
@@ -1450,7 +1472,7 @@ function archiveRow(host, npcId, a) {
           class: 'hint',
           text: `${a.messages} 条消息 · ${a.has_summary ? '含滚动摘要' : '无摘要'}${a.summary_preview ? ` · ${a.summary_preview}` : ''}`,
         })),
-      h('div', { class: 'mem-actions' }, viewBtn, restoreBtn)),
+      h('div', { class: 'mem-actions' }, viewBtn, restoreBtn, deleteBtn)),
     detail)
 }
 
@@ -1460,29 +1482,74 @@ let playBusy = false
 
 async function renderPlay(view) {
   let activeAbort = null          // 当前流式请求的 AbortController（停止按钮 / 清屏用）
-  view.replaceChildren(pageHead('试对话', 'POST /api/talk 真流式（delta / action / audio / done）；动作由大脑同步调 mod 执行（结果不写记忆卡，只回到本轮上下文）',
-    h('button', {
-      class: 'btn', icon: 'eraser', text: '清屏',
-      // 只清对话与帧序列 —— 调试栏（NPC 选择 / observation）要留着
-      onclick: () => {
-        activeAbort?.abort()      // 流式中清屏：先中止当前请求，避免后台继续写
-        $('#play-turns')?.replaceChildren()
-        const f = $('#play-frames')
-        if (f) f.textContent = '帧序列会显示在这里'
-      },
-    })))
+  let activeSend = null           // 当前 send() 的 Promise（清屏前等它收尾，避免已中止回合的记录残留）
+  let historySeq = 0              // 加载试对话历史的竞态序号
+  const playEmpty = () => h('div', { class: 'state' },
+    h('p', { text: '选好 NPC，发一句话试试。流式台词会实时出现在这里。' }))
+  const turns = h('div', { class: 'turns', id: 'play-turns' }, playEmpty())
+  const framesBox = h('div', { class: 'dbg-box', id: 'play-frames', text: '帧序列会显示在这里' })
 
-  const turns = h('div', { class: 'turns', id: 'play-turns' },
-    h('div', { class: 'state' }, h('p', { text: '选好 NPC，发一句话试试。流式台词会实时出现在这里。' })))
+  // 试对话是独立窗口：历史存 store/{id}_play_chat.jsonl，与主「聊天记录」互不混用
+  async function loadHistory(npcId) {
+    const seq = ++historySeq
+    if (!npcId) { turns.replaceChildren(playEmpty()); return }
+    try {
+      const d = await api(`/api/npcs/${npcId}/chat?channel=play&limit=${CHAT_PAGE_SIZE}`)
+      if (seq !== historySeq) return
+      if (!d.turns.length) { turns.replaceChildren(playEmpty()); return }
+      turns.replaceChildren(...d.turns.map(chatTurnRow))
+      turns.scrollTop = turns.scrollHeight
+    } catch (e) {
+      if (seq !== historySeq) return
+      turns.replaceChildren(banner(`试对话记录加载失败：${e.message}`, 'error'))
+    }
+  }
+
+  // 清屏 = 清显示 + 删后端试对话记录（上下文归零）；主聊天记录 / 记忆卡不动
+  async function clearPlay() {
+    const npcId = store.npcId
+    if (!npcId) { turns.replaceChildren(playEmpty()); framesBox.textContent = '帧序列会显示在这里'; return }
+    const ok = await confirmDialog({
+      title: '清屏并清空试对话记录？',
+      message: [
+        '会清空试对话窗口的显示，并删除该 NPC 在试对话里的后端聊天记录与滚动摘要，之后上下文从头开始。',
+        '主「聊天记录」页与记忆卡不受影响。',
+      ],
+      confirmText: '清屏并清空',
+      danger: true,
+    })
+    if (!ok) return
+    if (activeAbort) activeAbort.abort()      // 流式中清屏：先中止当前请求
+    if (activeSend) { try { await activeSend } catch (_) { } }
+    try {
+      await api(`/api/npcs/${npcId}/chat?channel=play`, { method: 'DELETE' })
+    } catch (e) {
+      if (e.status !== 404) {        // 404 = 后端本来就没有记录，等同清空成功
+        bannerFlash(turns, `清空试对话记录失败：${e.message}`, 'error')
+        return
+      }
+    }
+    turns.replaceChildren(playEmpty())
+    framesBox.textContent = '帧序列会显示在这里'
+    bannerFlash(turns, '已清空试对话记录（上下文已归零）', 'ok')
+  }
+
+  view.replaceChildren(pageHead('试对话（独立窗口）',
+    'POST /api/talk 真流式（delta / action / audio / done）；试对话单独存 store/{id}_play_chat.jsonl，不混入主「聊天记录」；动作由大脑同步调 mod 执行（结果不写记忆卡，只回到本轮上下文）',
+    h('button', { class: 'btn', icon: 'eraser', text: '清屏', onclick: () => { clearPlay() } })))
+
   const input = h('textarea', { class: 'input', rows: '2', placeholder: '玩家说的话（Ctrl+Enter 发送）' })
-  const sendBtn = h('button', { class: 'btn primary', icon: 'send', text: '发送', onclick: () => send() })
+  const sendBtn = h('button', {
+    class: 'btn primary', icon: 'send', text: '发送',
+    onclick: () => { activeSend = send() },
+  })
   const stopBtn = h('button', {
     class: 'btn', icon: 'stop', text: '停止', disabled: true,
     title: '中止当前流式请求（已经收到的台词保留）',
     onclick: () => activeAbort?.abort(),
   })
   input.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); send() }
+    if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); activeSend = send() }
   })
 
   const obs = h('textarea', { class: 'input', rows: '4', placeholder: '观测载荷（自由格式，可留空）\n{\n  "summary": "玩家在厨房，刚下班",\n  "nearby": ["玩家", "冰箱"]\n}' })
@@ -1512,7 +1579,8 @@ async function renderPlay(view) {
 
   const debug = h('div', { class: 'play-debug', id: 'play-debug' },
     h('div', { class: 'sec-title', text: '调试' }),
-    h('div', { class: 'kv' }, h('span', { class: 'k', text: 'NPC' }), h('span', { class: 'v' }, npcSelect(() => { }))),
+    h('div', { class: 'kv' }, h('span', { class: 'k', text: 'NPC' }),
+      h('span', { class: 'v' }, npcSelect((id) => { loadHistory(id) }))),
     h('div', { class: 'kv' }, h('span', { class: 'k', text: 'Mod' }), h('span', { class: 'v', style: 'flex:1' }, modSelect)),
     h('label', { class: 'fld' }, h('span', { text: 'observation' }), obs),
     h('label', { class: 'fld' },
@@ -1521,11 +1589,12 @@ async function renderPlay(view) {
         h('span', { class: 'hint', text: ttsReady
           ? '台词流走完后整段合成；收到 audio 帧自动播放'
           : 'pip install edge-tts 后可用；缺依赖时纯文本保底' }))),
-    h('div', { class: 'dbg-box', id: 'play-frames', text: '帧序列会显示在这里' }))
+    framesBox)
 
   view.append(h('div', { class: 'play-wrap' },
     h('div', { class: 'play-chat' }, turns, h('div', { class: 'composer' }, input, stopBtn, sendBtn)),
     debug))
+  await loadHistory(store.npcId)
 
   // 只有用户本来就贴在底部时才跟随流式输出，往上翻历史时不会被拽回来
   const nearBottom = () => turns.scrollHeight - turns.scrollTop - turns.clientHeight < 48
@@ -1550,7 +1619,7 @@ async function renderPlay(view) {
     const controller = new AbortController()
     activeAbort = controller
     input.value = ''
-    const frames = $('#play-frames', debug)
+    const frames = framesBox
     const frameLog = []
     let observation
     try { observation = obs.value.trim() ? JSON.parse(obs.value) : undefined }
@@ -1576,7 +1645,7 @@ async function renderPlay(view) {
     try {
       await apiSSE('/api/talk',
         { npc_id: npcId, message, observation, voice: voiceOn.checked,
-          mod: modChoice || undefined },
+          mod: modChoice || undefined, channel: 'play' },
         (frame) => {
           frameLog.push(frame.type)
           if (frame.type === 'delta') {
@@ -1631,6 +1700,7 @@ async function renderPlay(view) {
       turn.append(actionReportCard(npcId, act))
       if (nearBottom()) turns.scrollTop = turns.scrollHeight
     }
+    activeSend = null
   }
 }
 

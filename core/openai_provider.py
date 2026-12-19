@@ -450,11 +450,15 @@ class OpenAIProvider(ProviderProtocol):
         chunk_index = 0
         usage: Optional[Usage] = None
         async for event in stream_response:
-            # usage 帧：choices 为空、只有 usage（stream_options.include_usage 的产物）。
-            # 以前这里直接 continue 把它丢了 —— 现在要留着记账。
-            if getattr(event, "usage", None) is not None and not event.choices:
+            # usage 的落点各家不同，两种都要接住：
+            #   · 单独一帧：choices 为空、只有 usage（OpenAI / OpenRouter 的 include_usage 约定）
+            #   · 挂在最后一个带 choices 的帧上（DeepSeek 实测如此：finish_reason=stop 那一帧）
+            # 以前只在「choices 为空」时取 usage，DeepSeek 的尾帧带着 choices 就被整帧漏掉，
+            # 账本一条都记不上。有 choices 的帧取完 usage 还要继续往下吐 delta。
+            if getattr(event, "usage", None) is not None:
                 usage = Usage.from_any(event.usage)
-                continue
+                if not event.choices:
+                    continue
 
             choice = event.choices[0] if event.choices else None
 
@@ -494,9 +498,9 @@ class OpenAIProvider(ProviderProtocol):
                     index=chunk_index,
                 )
 
-        # usage 帧排在 finish_reason 之后（include_usage 的约定），所以循环结束后
-        # 单独补一帧带出去 —— 上层按「最后一个带 usage 的 chunk」记账。
-        # 端点不支持 include_usage 时 usage 是 None，这一帧就不发（上层按"没拿到"处理）。
+        # 循环里拿到过 usage（不管是单独的尾帧还是挂在 finish 帧上）就补一帧带出去
+        # —— 上层按「带 usage 的 chunk」记账。端点不支持 include_usage 时 usage 是 None，
+        # 这一帧就不发（上层按"没拿到"处理）。
         if usage is not None:
             chunk_index += 1
             yield StreamChunk(model=self._model, index=chunk_index, usage=usage)

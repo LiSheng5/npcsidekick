@@ -127,6 +127,26 @@ def test_openai_usage_frame_does_not_swallow_content():
     assert any(c.usage is not None for c in chunks)
 
 
+def test_openai_usage_attached_to_choices_frame_is_captured():
+    """DeepSeek 实测：usage 挂在 finish_reason 那一帧上（choices 非空），不是独立尾帧。
+
+    以前只在 `not event.choices` 时取 usage，这类端点整帧被漏掉 → 账本一条都没有。
+    """
+    events = [
+        _FakeEvent(choices=[_FakeChoice(content="好")]),
+        _FakeEvent(choices=[_FakeChoice(finish="stop")], usage=_FakeUsage(35, 2)),
+    ]
+    provider = _openai_provider_with_events(events)
+    chunks = asyncio.run(_collect(provider))
+
+    assert "".join(c.content for c in chunks) == "好"
+    assert any(c.finish_reason == "stop" for c in chunks)   # finish 帧没被吞
+    with_usage = [c for c in chunks if c.usage is not None]
+    assert len(with_usage) == 1
+    assert with_usage[0].usage.prompt_tokens == 35
+    assert with_usage[0].usage.completion_tokens == 2
+
+
 # ── Anthropic 侧：usage 分在 message_start 与 message_delta 两处 ──
 
 

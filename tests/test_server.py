@@ -77,6 +77,36 @@ def test_talk_plain_text(tmp_store, write_persona, make_app_client, make_provide
         "cang", store_dir=tmp_store)] == [
         "你能帮我做顿饭吗", "行啊，我去给你煮碗面。"]
 
+def test_talk_play_channel_is_separate_from_main(tmp_store, write_persona,
+                                                  make_app_client, make_provider):
+    """channel=play（控制台试对话）写独立文件，且主对话与试对话的上下文互不可见。"""
+    write_persona("cang")
+    provider = make_provider(turns=[{"text": "试答。"}, {"text": "主答。"}])
+    client = make_app_client(provider=provider)
+
+    res = client.post("/api/talk", json={"npc_id": "cang", "message": "试问", "channel": "play"})
+    assert res.status_code == 200
+    assert chatlog.load_turns("cang", store_dir=tmp_store) == []
+    assert [m["content"] for m in chatlog.load_turns(
+        "cang", store_dir=tmp_store, channel=chatlog.CHANNEL_PLAY)] == ["试问", "试答。"]
+
+    res = client.post("/api/talk", json={"npc_id": "cang", "message": "主问"})
+    assert res.status_code == 200
+    assert [m["content"] for m in chatlog.load_turns("cang", store_dir=tmp_store)] == ["主问", "主答。"]
+    # 主对话拼上下文时看不到试对话的「试问」
+    main_messages = provider.stream_calls[-1]["messages"]
+    assert all("试问" not in str(m.get("content", "")) for m in main_messages)
+
+    # 试对话下一轮也看不到主对话的「主问」
+    client.post("/api/talk", json={"npc_id": "cang", "message": "再试", "channel": "play"})
+    play_messages = provider.stream_calls[-1]["messages"]
+    assert all("主问" not in str(m.get("content", "")) for m in play_messages)
+    assert any("试问" in str(m.get("content", "")) for m in play_messages)
+
+    assert client.post("/api/talk", json={
+        "npc_id": "cang", "message": "x", "channel": "evil"}).status_code == 400
+
+
 def test_talk_observation_reaches_prompt(tmp_store, write_persona, make_app_client, make_provider):
     """观测不进 system：system 只放人设+规矩（固定层，利于前缀缓存），
     观测进最后一条 user 消息的【当前情况】块。"""

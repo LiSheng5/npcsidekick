@@ -500,39 +500,52 @@ def _routes_memory(router: APIRouter, ctx: _ConsoleCtx) -> None:
 
 
 def _routes_chat(router: APIRouter, ctx: _ConsoleCtx) -> None:
-    """聊天记录（store/{id}_chat.jsonl）：查看 / 删除 / 归档（列表 / 查看 / 恢复）。"""
+    """聊天记录（store/{id}_chat.jsonl）：查看 / 删除 / 归档（列表 / 查看 / 恢复 / 删除归档）。
+
+    channel=main（缺省）= 主对话；channel=play = 试对话独立窗口（{id}_play_chat.jsonl）。
+    归档只针对主对话。
+    """
+
+    def _channel(value: str) -> str:
+        if value not in chatlog.CHANNELS:
+            raise HTTPException(status_code=400, detail=f"非法的 channel: {value}")
+        return value
 
     @router.get("/npcs/{npc_id}/chat")
-    def get_chat(npc_id: str, limit: int = 200, offset: int = 0):
+    def get_chat(npc_id: str, limit: int = 200, offset: int = 0,
+                 channel: str = chatlog.CHANNEL_MAIN):
         """从最新往前取窗口：offset = 已看过的最新条数，limit = 本页条数。"""
         ctx.require_id(npc_id)
+        channel = _channel(channel)
         limit = max(1, min(int(limit), _CHAT_PAGE_MAX))
         offset = max(0, int(offset))
-        messages = chatlog.load_turns(npc_id, store_dir=ctx.store_dir)
+        messages = chatlog.load_turns(npc_id, store_dir=ctx.store_dir, channel=channel)
         total = len(messages)
         end = max(0, total - offset)
         start = max(0, end - limit)
         return {
             "npc_id": npc_id,
+            "channel": channel,
             "total": total,
             "offset": offset,
             "limit": limit,
             "turns": messages[start:end],
             "estimated_tokens": sum(chatlog.estimate_tokens(m["content"]) for m in messages),
             "summary_threshold": chatlog.summary_limit(store_dir=ctx.store_dir),
-            "summary": chatlog.load_summary(npc_id, store_dir=ctx.store_dir),
+            "summary": chatlog.load_summary(npc_id, store_dir=ctx.store_dir, channel=channel),
         }
 
     @router.delete("/npcs/{npc_id}/chat")
-    async def delete_chat(npc_id: str):
-        """永久删除该 NPC 的聊天记录与滚动摘要（记忆卡不动）；没有可删的 → 404。"""
+    async def delete_chat(npc_id: str, channel: str = chatlog.CHANNEL_MAIN):
+        """永久删除该通道的聊天记录与滚动摘要（记忆卡不动）；没有可删的 → 404。"""
         ctx.require_id(npc_id)
+        channel = _channel(channel)
         async with ctx.lock_for(npc_id):          # 与 talk 共用锁：别在写回合中途删
             result = await asyncio.to_thread(
-                chatlog.delete_chat, npc_id, store_dir=ctx.store_dir)
+                chatlog.delete_chat, npc_id, store_dir=ctx.store_dir, channel=channel)
         if not result["chat_removed"] and not result["summary_removed"]:
             raise HTTPException(status_code=404, detail=f"没有聊天记录可删除: {npc_id}")
-        return {"ok": True, "npc_id": npc_id, **result}
+        return {"ok": True, "npc_id": npc_id, "channel": channel, **result}
 
     @router.post("/npcs/{npc_id}/chat/archive")
     async def archive_chat(npc_id: str):
@@ -593,6 +606,20 @@ def _routes_chat(router: APIRouter, ctx: _ConsoleCtx) -> None:
         if result is None:
             raise HTTPException(status_code=404, detail=f"未找到归档: {archive_id}")
         return {"ok": True, "npc_id": npc_id, "archive_id": archive_id, "restored": result}
+
+    @router.delete("/npcs/{npc_id}/chat/archives/{archive_id}")
+    async def delete_chat_archive(npc_id: str, archive_id: str):
+        """永久删除一份归档（整个归档目录）；不存在 → 404。当前聊天记录与记忆卡不受影响。"""
+        ctx.require_id(npc_id)
+        async with ctx.lock_for(npc_id):
+            try:
+                removed = await asyncio.to_thread(
+                    chatlog.delete_archive, npc_id, archive_id, store_dir=ctx.store_dir)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not removed:
+            raise HTTPException(status_code=404, detail=f"未找到归档: {archive_id}")
+        return {"ok": True, "npc_id": npc_id, "archive_id": archive_id}
 
 
 def build_router(persona_dir: Path,

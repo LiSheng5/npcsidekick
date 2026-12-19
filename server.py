@@ -308,6 +308,12 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
 
         persona = load_persona(ctx.persona_dir, npc_id)
         save_id = _parse_save_id(body.get("save_id"))
+        # 对话通道：缺省 main（游戏内 mod 老客户端不受影响）；play = 控制台试对话独立窗口
+        raw_channel = body.get("channel", chatlog.CHANNEL_MAIN)
+        if not isinstance(raw_channel, str) or raw_channel not in chatlog.CHANNELS:
+            raise HTTPException(status_code=400,
+                                detail=f"channel 只能是 {' / '.join(chatlog.CHANNELS)}")
+        channel = raw_channel
         # 动作要"能执行"才进 LLM 的工具定义：mod 在线 + 声明过动作 + 给了执行接口（协议 §1）
         execute_url = ctx.registry.execute_url(mod)
         capabilities = ctx.registry.actions(mod) if execute_url else []
@@ -323,7 +329,7 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
                              lock=ctx.lock_for(npc_id), pending_actions=ctx.pending_actions,
                              wants_voice=wants_voice, save_id=save_id,
                              store_dir=ctx.store_dir, execute_timeout=execute_timeout,
-                             summary_scheduler=ctx.summary_scheduler),
+                             summary_scheduler=ctx.summary_scheduler, channel=channel),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no",
                      "X-Mod-Heartbeat-Timeout": str(timeout)},

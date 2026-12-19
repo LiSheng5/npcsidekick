@@ -23,6 +23,48 @@ def test_append_and_load(tmp_store):
     assert msgs[0]["content"] == "你好" and msgs[1]["content"] == "嗯，坐吧。"
 
 
+def test_play_channel_is_isolated_from_main(tmp_store):
+    """试对话通道（play）与主对话（main）各用各的文件：记录 / 摘要 / 删除互不影响。"""
+    chatlog.append_turn("cang", "主问", "主答", store_dir=tmp_store)
+    chatlog.append_turn("cang", "试问", "试答", store_dir=tmp_store,
+                        channel=chatlog.CHANNEL_PLAY)
+
+    assert chatlog.chat_path("cang", tmp_store, chatlog.CHANNEL_PLAY).name == "cang_play_chat.jsonl"
+    assert [m["content"] for m in chatlog.load_turns("cang", store_dir=tmp_store)] == ["主问", "主答"]
+    assert [m["content"] for m in chatlog.load_turns(
+        "cang", store_dir=tmp_store, channel=chatlog.CHANNEL_PLAY)] == ["试问", "试答"]
+
+    chatlog._save_summary("cang", "主摘要", 0, store_dir=tmp_store)
+    chatlog._save_summary("cang", "试摘要", 0, store_dir=tmp_store, channel=chatlog.CHANNEL_PLAY)
+    assert chatlog.load_summary("cang", store_dir=tmp_store)["summary"] == "主摘要"
+    assert chatlog.load_summary(
+        "cang", store_dir=tmp_store, channel=chatlog.CHANNEL_PLAY)["summary"] == "试摘要"
+
+    # build_history 各读各的：主对话看不到试对话内容，反之亦然
+    hist_main = chatlog.build_history("cang", None, store_dir=tmp_store, summarize=False)
+    hist_play = chatlog.build_history("cang", None, store_dir=tmp_store, summarize=False,
+                                      channel=chatlog.CHANNEL_PLAY)
+    assert "主摘要" in hist_main[0]["content"] and "试摘要" not in hist_main[0]["content"]
+    assert [m["content"] for m in hist_main[1:]] == ["主问", "主答"]
+    assert "试摘要" in hist_play[0]["content"] and "主摘要" not in hist_play[0]["content"]
+    assert [m["content"] for m in hist_play[1:]] == ["试问", "试答"]
+
+    # 删除试对话只删 play 通道的记录与摘要
+    res = chatlog.delete_chat("cang", store_dir=tmp_store, channel=chatlog.CHANNEL_PLAY)
+    assert res["chat_removed"] is True and res["summary_removed"] is True
+    assert chatlog.load_turns("cang", store_dir=tmp_store,
+                              channel=chatlog.CHANNEL_PLAY) == []
+    assert chatlog.load_summary("cang", store_dir=tmp_store,
+                                channel=chatlog.CHANNEL_PLAY)["summary"] == ""
+    assert [m["content"] for m in chatlog.load_turns("cang", store_dir=tmp_store)] == ["主问", "主答"]
+    assert chatlog.load_summary("cang", store_dir=tmp_store)["summary"] == "主摘要"
+
+    with pytest.raises(ValueError):
+        chatlog.chat_path("cang", tmp_store, "../evil")
+    with pytest.raises(ValueError):
+        chatlog.load_turns("cang", store_dir=tmp_store, channel="other")
+
+
 def test_load_limit_and_missing_file(tmp_store):
     for i in range(3):
         chatlog.append_turn("cang", f"问{i}", f"答{i}", store_dir=tmp_store)
@@ -402,6 +444,27 @@ def test_archive_bad_id_and_missing(tmp_store):
     assert chatlog.load_archive("cang", "missing", store_dir=tmp_store) is None
     assert chatlog.restore_archive("cang", "missing", store_dir=tmp_store) is None
     assert chatlog.list_archives("cang", store_dir=tmp_store) == []
+
+
+def test_delete_archive_removes_only_that_archive(tmp_store):
+    """删除归档只删那一份目录；别的归档、当前聊天记录都不动。"""
+    chatlog.append_turn("cang", "旧问", "旧答", store_dir=tmp_store)
+    first = chatlog.archive_chat("cang", store_dir=tmp_store)
+    chatlog.append_turn("cang", "新问", "新答", store_dir=tmp_store)
+    second = chatlog.archive_chat("cang", store_dir=tmp_store)
+    chatlog.append_turn("cang", "当前问", "当前答", store_dir=tmp_store)
+    assert first["id"] != second["id"]
+
+    assert chatlog.delete_archive("cang", first["id"], store_dir=tmp_store) is True
+    assert not (chatlog.archive_root("cang", store_dir=tmp_store) / first["id"]).exists()
+    assert [a["id"] for a in chatlog.list_archives("cang", store_dir=tmp_store)] == [second["id"]]
+    assert [m["content"] for m in chatlog.load_turns("cang", store_dir=tmp_store)] == ["当前问", "当前答"]
+
+    # 再删一次 / 不存在 → False；非法 id → ValueError
+    assert chatlog.delete_archive("cang", first["id"], store_dir=tmp_store) is False
+    assert chatlog.delete_archive("cang", "missing", store_dir=tmp_store) is False
+    with pytest.raises(ValueError):
+        chatlog.delete_archive("cang", "../evil", store_dir=tmp_store)
 
 
 def test_load_summary_empty_and_broken(tmp_store):

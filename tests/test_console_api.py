@@ -324,6 +324,12 @@ def test_chat_archive_list_view_restore_and_delete(tmp_store, write_persona, mak
     # 归档本身还在（删除只清当前记录）
     assert client.get("/api/npcs/cang/chat/archives").json()["count"] == 1
 
+    # 归档也可以单独永久删除
+    removed = client.delete(f"/api/npcs/cang/chat/archives/{archive_id}")
+    assert removed.status_code == 200 and removed.json()["ok"] is True
+    assert client.get("/api/npcs/cang/chat/archives").json()["count"] == 0
+    assert client.delete(f"/api/npcs/cang/chat/archives/{archive_id}").status_code == 404
+
 
 def test_chat_archive_bad_id_and_missing(tmp_store, write_persona, make_app_client):
     write_persona("cang")
@@ -331,8 +337,34 @@ def test_chat_archive_bad_id_and_missing(tmp_store, write_persona, make_app_clie
 
     assert client.get("/api/npcs/cang/chat/archives/missing").status_code == 404
     assert client.post("/api/npcs/cang/chat/archives/missing/restore").status_code == 404
+    assert client.delete("/api/npcs/cang/chat/archives/missing").status_code == 404
     assert client.get("/api/npcs/cang/chat/archives/bad%20id").status_code == 400
     assert client.post("/api/npcs/cang/chat/archives/bad%20id/restore").status_code == 400
+    assert client.delete("/api/npcs/cang/chat/archives/bad%20id").status_code == 400
+
+
+def test_chat_play_channel_get_and_delete(tmp_store, write_persona, make_app_client):
+    """channel=play 的查看 / 删除只动试对话记录，主聊天记录不受影响。"""
+    write_persona("cang")
+    chatlog.append_turn("cang", "主问", "主答", store_dir=tmp_store)
+    chatlog.append_turn("cang", "试问", "试答", store_dir=tmp_store,
+                        channel=chatlog.CHANNEL_PLAY)
+    client = make_app_client()
+
+    assert client.get("/api/npcs/cang/chat").json()["total"] == 2
+    play = client.get("/api/npcs/cang/chat?channel=play").json()
+    assert play["total"] == 2 and [m["content"] for m in play["turns"]] == ["试问", "试答"]
+
+    assert client.get("/api/npcs/cang/chat?channel=evil").status_code == 400
+    assert client.delete("/api/npcs/cang/chat?channel=evil").status_code == 400
+
+    removed = client.delete("/api/npcs/cang/chat?channel=play")
+    assert removed.status_code == 200
+    assert removed.json()["messages"] == 2 and removed.json()["channel"] == "play"
+    assert client.get("/api/npcs/cang/chat?channel=play").json()["total"] == 0
+    assert client.delete("/api/npcs/cang/chat?channel=play").status_code == 404
+    # 主聊天记录还在
+    assert client.get("/api/npcs/cang/chat").json()["total"] == 2
 
 
 # ── 关系网（persona 的 relations 字段驱动）────────────────

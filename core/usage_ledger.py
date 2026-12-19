@@ -230,7 +230,20 @@ def summarize(store_dir: Optional[Path] = None,
     if not path.exists():
         return summary
 
-    today_key = datetime.now(timezone.utc).date().isoformat()
+    # 今日按**本地日期**切：账本 ts 存的是带时区的 UTC ISO，直接截前 10 位比会
+    # 把 UTC+8 凌晨 0–8 点的对话算进昨天（"今日花费"显示 0）。
+    today_local = datetime.now().date()
+
+    def _is_today(raw: Any) -> bool:
+        if not isinstance(raw, str) or not raw:
+            return False
+        try:
+            ts = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError:
+            return False
+        if ts.tzinfo is None:              # 老账本 / 手写行没带时区 → 按 UTC 解读
+            ts = ts.replace(tzinfo=timezone.utc)
+        return ts.astimezone().date() == today_local
 
     # 只扫尾部若干行：账本只追加，今日数据几乎总在尾部
     try:
@@ -267,8 +280,7 @@ def summarize(store_dir: Optional[Path] = None,
         summary.total.setdefault(model, ModelTally(model=model)).add(usage, cost)
         summary.total_calls += 1
 
-        # 今日按 UTC 日期切（账本里的 ts 是 UTC，避免本地/UTC 混算）
-        if str(row.get("ts") or "")[:10] == today_key:
+        if _is_today(row.get("ts")):
             summary.today.setdefault(model, ModelTally(model=model)).add(usage, cost)
             summary.today_calls += 1
 

@@ -42,15 +42,35 @@ def summary_limit(store_dir: Optional[Path] = None) -> int:
 
 
 # ── 路径 ─────────────────────────────────────────────────
+# 对话通道：主对话（游戏内 mod / 控制台「聊天记录」页）与试对话（控制台「试对话」页）
+# 各用各的文件，互不串上下文：
+#   main → {id}_chat.jsonl / {id}_summary.json（老数据不动）
+#   play → {id}_play_chat.jsonl / {id}_play_summary.json
+# 归档只针对主对话；试对话在控制台「清屏」时直接删除自己的记录。
 
-def chat_path(npc_id: str, store_dir: Optional[Path] = None) -> Path:
-    """聊天记录路径；npc_id 非法（路径穿越企图）→ ValueError。"""
-    return resolve_store(store_dir) / f"{require_npc_id(npc_id)}_chat.jsonl"
+CHANNEL_MAIN = "main"
+CHANNEL_PLAY = "play"
+CHANNELS = (CHANNEL_MAIN, CHANNEL_PLAY)
 
 
-def summary_path(npc_id: str, store_dir: Optional[Path] = None) -> Path:
-    """摘要状态路径；npc_id 非法（路径穿越企图）→ ValueError。"""
-    return resolve_store(store_dir) / f"{require_npc_id(npc_id)}_summary.json"
+def _file_stem(npc_id: str, channel: str = CHANNEL_MAIN) -> str:
+    """文件名词干；npc_id / channel 非法（路径穿越企图等）→ ValueError。"""
+    nid = require_npc_id(npc_id)
+    if channel not in CHANNELS:
+        raise ValueError(f"非法的对话通道: {channel!r}")
+    return nid if channel == CHANNEL_MAIN else f"{nid}_{channel}"
+
+
+def chat_path(npc_id: str, store_dir: Optional[Path] = None,
+              channel: str = CHANNEL_MAIN) -> Path:
+    """聊天记录路径；npc_id / channel 非法（路径穿越企图）→ ValueError。"""
+    return resolve_store(store_dir) / f"{_file_stem(npc_id, channel)}_chat.jsonl"
+
+
+def summary_path(npc_id: str, store_dir: Optional[Path] = None,
+                 channel: str = CHANNEL_MAIN) -> Path:
+    """摘要状态路径；npc_id / channel 非法（路径穿越企图）→ ValueError。"""
+    return resolve_store(store_dir) / f"{_file_stem(npc_id, channel)}_summary.json"
 
 
 def select_recent(turns: List[Dict[str, Any]], token_budget: int) -> List[Dict[str, Any]]:
@@ -97,15 +117,17 @@ def _clean_tools(raw: Any) -> List[Dict[str, Any]]:
 
 def append_turn(npc_id: str, user_text: str, assistant_text: str,
                 store_dir: Optional[Path] = None, reasoning: str = "",
-                tools: Optional[List[Dict[str, Any]]] = None) -> None:
+                tools: Optional[List[Dict[str, Any]]] = None,
+                channel: str = CHANNEL_MAIN) -> None:
     """追加一轮：用户一行 + 助手一行。
 
     reasoning = 该轮答复的思考内容（DeepSeek 带 tools 时下一轮必须原样回传，
     见 turn.py / build_history 的 reasoning_replay）。空则不写这行字段。
     tools = 该回合发生的工具调用记录（turn_trace 同口径的 name/kind/ok/status/ms），
     只供控制台展示（历史拼上下文不读它），空则不写这行字段。
+    channel = 对话通道（main 主对话 / play 试对话），各写各的文件。
     """
-    path = chat_path(npc_id, store_dir)
+    path = chat_path(npc_id, store_dir, channel=channel)
     path.parent.mkdir(parents=True, exist_ok=True)
     now = time.time()
     assistant: Dict[str, Any] = {"role": "assistant", "content": assistant_text, "ts": now}
@@ -156,12 +178,13 @@ def _read_turns_file(path: Path, npc_id: str) -> List[Dict[str, Any]]:
 
 
 def load_turns(npc_id: str, limit: Optional[int] = None,
-               store_dir: Optional[Path] = None) -> List[Dict[str, Any]]:
+               store_dir: Optional[Path] = None,
+               channel: str = CHANNEL_MAIN) -> List[Dict[str, Any]]:
     """读聊天记录（扁平消息列表）。limit = 取最后 limit 行。
 
     单行损坏（写入中途断电、坏字节等）→ 跳过并告警，不让一条坏行拖垮整个 NPC。
     """
-    msgs = _read_turns_file(chat_path(npc_id, store_dir), npc_id)
+    msgs = _read_turns_file(chat_path(npc_id, store_dir, channel=channel), npc_id)
     if limit is not None and limit >= 0:
         msgs = msgs[-limit:] if limit else []
     return msgs
@@ -192,16 +215,18 @@ def _read_summary_file(path: Path, npc_id: str) -> Dict[str, Any]:
     }
 
 
-def load_summary(npc_id: str, store_dir: Optional[Path] = None) -> Dict[str, Any]:
+def load_summary(npc_id: str, store_dir: Optional[Path] = None,
+                 channel: str = CHANNEL_MAIN) -> Dict[str, Any]:
     """读摘要状态：{summary, covered, updated_at}；缺失/损坏 → 空壳。"""
-    return _read_summary_file(summary_path(npc_id, store_dir), npc_id)
+    return _read_summary_file(summary_path(npc_id, store_dir, channel=channel), npc_id)
 
 
 def _save_summary(npc_id: str, summary: str, covered: int,
-                  store_dir: Optional[Path] = None) -> None:
+                  store_dir: Optional[Path] = None,
+                  channel: str = CHANNEL_MAIN) -> None:
     """原子写摘要（先写 `.tmp` 再 `os.replace`，照 memory.save_card 的写法）——
     后台摘要会和回合读取并发，不能让读到半截文件。"""
-    path = summary_path(npc_id, store_dir)
+    path = summary_path(npc_id, store_dir, channel=channel)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(
@@ -212,7 +237,7 @@ def _save_summary(npc_id: str, summary: str, covered: int,
 
 # ── 删除 / 归档 ──────────────────────────────────────────
 # 归档 = 把当前聊天记录与滚动摘要原样移进 store/archive/{npc_id}/{归档id}/（聊天+摘要+meta），
-# 当前文件清空（NPC 之后的对话从空白开始）；归档保留，可在控制台查看或恢复（恢复=覆盖当前记录）。
+# 当前文件清空（NPC 之后的对话从空白开始）；归档保留，可在控制台查看、恢复或删除（恢复=覆盖当前记录）。
 
 _ARCHIVE_ID_RE = re.compile(r"^[0-9A-Za-z_-]{1,64}$")
 
@@ -228,10 +253,11 @@ def _require_archive_id(archive_id: str) -> str:
     return archive_id
 
 
-def delete_chat(npc_id: str, store_dir: Optional[Path] = None) -> Dict[str, Any]:
-    """永久删除聊天记录与滚动摘要（记忆卡不动）。返回删除了什么。"""
-    chat = chat_path(npc_id, store_dir)
-    summary = summary_path(npc_id, store_dir)
+def delete_chat(npc_id: str, store_dir: Optional[Path] = None,
+                channel: str = CHANNEL_MAIN) -> Dict[str, Any]:
+    """永久删除该通道的聊天记录与滚动摘要（记忆卡不动）。返回删除了什么。"""
+    chat = chat_path(npc_id, store_dir, channel=channel)
+    summary = summary_path(npc_id, store_dir, channel=channel)
     messages = len(_read_turns_file(chat, npc_id)) if chat.exists() else 0
     chat_removed = False
     summary_removed = False
@@ -242,7 +268,7 @@ def delete_chat(npc_id: str, store_dir: Optional[Path] = None) -> Dict[str, Any]
         summary.unlink()
         summary_removed = True
     if chat_removed or summary_removed:
-        log.info("chat_deleted", npc_id=npc_id, messages=messages,
+        log.info("chat_deleted", npc_id=npc_id, channel=channel, messages=messages,
                  summary_removed=summary_removed)
     return {
         "messages": messages if chat_removed else 0,
@@ -383,6 +409,22 @@ def restore_archive(npc_id: str, archive_id: str,
     return {"id": aid, "messages": len(turns), "summary_restored": src_summary.exists()}
 
 
+def delete_archive(npc_id: str, archive_id: str,
+                   store_dir: Optional[Path] = None) -> bool:
+    """永久删除一份归档（整个归档目录：聊天 + 摘要 + meta）；不存在 → False。
+
+    只动 store/archive/{npc_id}/{archive_id}/，当前聊天记录与记忆卡不受影响。
+    id 走白名单校验（与 load/restore 同口径），杜绝路径穿越。
+    """
+    aid = _require_archive_id(archive_id)
+    dest = archive_root(npc_id, store_dir) / aid
+    if dest.is_symlink() or not dest.is_dir():
+        return False
+    shutil.rmtree(dest)
+    log.info("archive_deleted", npc_id=npc_id, archive_id=aid)
+    return True
+
+
 # ── 滚动摘要（提示用到窗口 × 比例就把旧轮次压成一段）──────────
 
 # 聊天记录一轮 = 用户 + 助手各一行（jsonl 行数口径），keep_recent 轮 → 行数 ×2
@@ -395,7 +437,8 @@ _FOLD_SLICE_RATIO = 0.3
 def _fold_plan(npc_id: str, prompt_tokens: Optional[int] = None,
                keep_recent: Optional[int] = None,
                store_dir: Optional[Path] = None,
-               turns: Optional[List[Dict[str, Any]]] = None):
+               turns: Optional[List[Dict[str, Any]]] = None,
+               channel: str = CHANNEL_MAIN):
     """摘要计划 → `(turns, state, covered, cutoff)`；不该摘要 / 没得压 → None。纯读。
 
     触发条件 = 传入的本回合提示 token 数 ≥ 窗口 × NPC_SUMMARY_RATIO，且保留窗口
@@ -407,10 +450,10 @@ def _fold_plan(npc_id: str, prompt_tokens: Optional[int] = None,
     """
     keep = summary_keep_recent() if keep_recent is None else max(0, keep_recent)
     if turns is None:
-        turns = load_turns(npc_id, store_dir=store_dir)
+        turns = load_turns(npc_id, store_dir=store_dir, channel=channel)
     if prompt_tokens is not None and prompt_tokens < summary_limit(store_dir=store_dir):
         return None
-    state = load_summary(npc_id, store_dir=store_dir)
+    state = load_summary(npc_id, store_dir=store_dir, channel=channel)
     covered = min(state["covered"], len(turns))
     cutoff = len(turns) - keep * _MESSAGES_PER_TURN
     if cutoff <= covered:
@@ -420,21 +463,24 @@ def _fold_plan(npc_id: str, prompt_tokens: Optional[int] = None,
 
 def summary_plan(npc_id: str, prompt_tokens: Optional[int] = None,
                  keep_recent: Optional[int] = None,
-                 store_dir: Optional[Path] = None):
+                 store_dir: Optional[Path] = None,
+                 channel: str = CHANNEL_MAIN):
     """公开的摘要计划（turn.py 拿它决定调度，并把 turns 传给后台折叠，共享读盘）。"""
-    return _fold_plan(npc_id, prompt_tokens, keep_recent, store_dir)
+    return _fold_plan(npc_id, prompt_tokens, keep_recent, store_dir, channel=channel)
 
 
 def needs_summary(npc_id: str, prompt_tokens: Optional[int] = None,
                   keep_recent: Optional[int] = None,
                   store_dir: Optional[Path] = None,
-                  turns: Optional[List[Dict[str, Any]]] = None) -> bool:
+                  turns: Optional[List[Dict[str, Any]]] = None,
+                  channel: str = CHANNEL_MAIN) -> bool:
     """现在该不该摘要（提示 token ≥ 窗口 × 比例，且有可压的旧轮次）？纯读、不惊动 LLM。
 
     回合结束用它决定要不要后台触发摘要（turn.py）；`prompt_tokens` =
     本回合提示的本地 token 估算，拿不到传 None = 不看阈值（强制压缩口径）。
     """
-    return _fold_plan(npc_id, prompt_tokens, keep_recent, store_dir, turns=turns) is not None
+    return _fold_plan(npc_id, prompt_tokens, keep_recent, store_dir, turns=turns,
+                      channel=channel) is not None
 
 
 def _turn_line(msg: Dict[str, Any]) -> str:
@@ -479,7 +525,8 @@ def _summary_effort(store_dir: Optional[Path] = None) -> Optional[str]:
 def maybe_summarize(npc_id: str, llm, prompt_tokens: Optional[int] = None,
                     keep_recent: Optional[int] = None,
                     store_dir: Optional[Path] = None,
-                    turns: Optional[List[Dict[str, Any]]] = None) -> Optional[str]:
+                    turns: Optional[List[Dict[str, Any]]] = None,
+                    channel: str = CHANNEL_MAIN) -> Optional[str]:
     """提示 token ≥ 窗口 × 比例时把最旧的轮次压成摘要；`prompt_tokens=None` = 强制压缩
     （不看阈值，只要有可压的旧轮次就压）。未到阈值/无内容可压/失败 → None。
 
@@ -487,7 +534,8 @@ def maybe_summarize(npc_id: str, llm, prompt_tokens: Optional[int] = None,
     「前情摘要」进下一片；每片成功就落盘推进 covered，中途失败停在已完成处。
     聊天记录一行不动、不丢数据。成功返回最新摘要文本（至少一片成功）。
     """
-    plan = _fold_plan(npc_id, prompt_tokens, keep_recent, store_dir, turns=turns)
+    plan = _fold_plan(npc_id, prompt_tokens, keep_recent, store_dir, turns=turns,
+                      channel=channel)
     if plan is None:
         return None
     turns_all, state, covered, cutoff = plan
@@ -530,8 +578,9 @@ def maybe_summarize(npc_id: str, llm, prompt_tokens: Optional[int] = None,
         summary_text = summary
         cursor = next_cursor
         folded_any = True
-        _save_summary(npc_id, summary_text, cursor, store_dir=store_dir)
-        log.info("summary_updated", npc_id=npc_id, covered=cursor, folded=len(chunk))
+        _save_summary(npc_id, summary_text, cursor, store_dir=store_dir, channel=channel)
+        log.info("summary_updated", npc_id=npc_id, channel=channel,
+                 covered=cursor, folded=len(chunk))
     return summary_text if folded_any else None
 
 
@@ -551,7 +600,8 @@ def _history_message(msg: Dict[str, Any], reasoning_replay: bool) -> Dict[str, A
 def build_history(npc_id: str, llm, token_budget: Optional[int] = None,
                   store_dir: Optional[Path] = None,
                   summarize: bool = True,
-                  reasoning_replay: bool = False) -> List[Dict[str, Any]]:
+                  reasoning_replay: bool = False,
+                  channel: str = CHANNEL_MAIN) -> List[Dict[str, Any]]:
     """拼上下文用的历史：可选的摘要消息 + 未被摘要覆盖的**全部**聊天记录。
 
     历史本身不按固定预算截断（盲区已消除）；`token_budget` 是硬上限
@@ -566,9 +616,9 @@ def build_history(npc_id: str, llm, token_budget: Optional[int] = None,
     （DeepSeek 带 tools 的硬要求；见 ProviderProtocol.replays_reasoning_content）。
     """
     if summarize:
-        maybe_summarize(npc_id, llm, store_dir=store_dir)   # 强制压缩（不看阈值）
-    state = load_summary(npc_id, store_dir=store_dir)
-    turns = load_turns(npc_id, store_dir=store_dir)
+        maybe_summarize(npc_id, llm, store_dir=store_dir, channel=channel)   # 强制压缩（不看阈值）
+    state = load_summary(npc_id, store_dir=store_dir, channel=channel)
+    turns = load_turns(npc_id, store_dir=store_dir, channel=channel)
     covered = min(state["covered"], len(turns))
     if token_budget is None:
         token_budget = budget_history(store_dir=store_dir)   # 对话层硬上限（core/config，单源）
