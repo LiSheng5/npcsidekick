@@ -24,6 +24,8 @@ def test_state_endpoint(tmp_store, write_persona, make_app_client, monkeypatch):
     assert state["heartbeat_timeout_s"] == 60.0
     assert state["avatar_max_bytes"] == 2 * 1024 * 1024
     assert "删卡不该连带删记忆" in state["delete_kept_note"]
+    # 角色卡字段说明经 /api/state 下发（前端只渲染，不各抄一份）
+    assert ["id", "编号", state["persona_field_help"][0][2]] in state["persona_field_help"]
     # 摘要阈值随 env 现读下发（前端聊天页文案按它现算，不写死字面量）
     assert state["summary_ratio"] == 0.5
     assert state["summary_keep_recent"] == 2

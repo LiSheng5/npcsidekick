@@ -2,7 +2,7 @@
 
 记忆卡的写入口有三条：remember 工具（remember_entry）、控制台的条目级增删改
 （add_entry / update_entry / delete_entry）、人工手改 JSON 文件。本模块不开别的写通道。
-动作结果不写卡（2026-12-14 拍板「全不记」）：结果只作为工具消息回到本轮上下文，
+动作结果不写卡（约定见 README「执行结果与『不确定』契约」）：只作为工具消息回到本轮上下文，
 `category=action` 只剩旧版遗留的历史卡（照常读、不进 recall）。
 
 存储格式：store/{id}_memory.json —— JSON 条目列表，可直接手改。
@@ -324,14 +324,6 @@ def format_for_context(entries: List[Dict[str, Any]]) -> str:
 
 
 # ── 条目级增删改（控制台的程序化写通道；人工手改 JSON 文件是另一条）─
-
-def find_entry(npc_id: str, entry_id: str,
-               store_dir: Optional[Path] = None) -> Optional[Dict[str, Any]]:
-    for e in load_card(npc_id, store_dir=store_dir):
-        if e["id"] == entry_id:
-            return e
-    return None
-
 
 def update_entry(npc_id: str, entry_id: str,
                  store_dir: Optional[Path] = None, **fields) -> Optional[Dict[str, Any]]:

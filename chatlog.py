@@ -1,12 +1,14 @@
 """持久聊天记录 + 滚动摘要。
 
   · 每 NPC 一份 store/{id}_chat.jsonl，逐轮追加（用户/助手各一行）—— 重启不丢
-  · 整个提示（系统 + 状态 + 记忆 + 历史 + 玩家这句）用到模型上下文窗口的
-    NPC_SUMMARY_RATIO（默认 40%）时 → 回合结束后台把旧轮次压成一段摘要，
+  · 整个提示（系统 + 资料块（当前情况 / 玩家对你做了什么 / 最近发生 / 玩家行为记录）
+    + 历史 + 玩家这句）用到模型上下文窗口的 NPC_SUMMARY_RATIO（默认 40%）时 →
+    回合结束后台把旧轮次压成一段摘要，
     存 store/{id}_summary.json，下次拼上下文时放在最前面，只保留最近
     NPC_SUMMARY_KEEP_RECENT 轮逐字；不再按固定 token 预算砍历史
     （仅 build_history 的硬上限兜底，见那里的 docstring）
-  · 摘要只保脉络：重要事实由 remember 落进记忆卡（摘要不替代记忆）
+  · 记忆不自动注入上下文（由 NPC 自己 recall）；摘要只保脉络，重要事实由 remember
+    落进记忆卡（摘要不替代记忆）
   · LLM 不可用时摘要失败 → 原聊天记录一行不动（降级不丢数据）
 """
 from __future__ import annotations

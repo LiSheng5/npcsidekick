@@ -16,7 +16,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from typing import Any, AsyncGenerator, Dict, List, Optional
 
-from core.types import LLMResponse, StreamChunk, Usage
+from core.types import LLMResponse, StreamChunk
 
 
 class ProviderProtocol(ABC):
@@ -115,15 +115,6 @@ class ProviderProtocol(ABC):
           StreamChunk: content / tool_call_delta / finish_reason
         """
         ...
-
-    def usage_of(self, response: LLMResponse) -> Usage:
-        """把本 provider 的非流式 usage 归一成 core.types.Usage（记账用）。
-
-        各家 usage 形状不同（OpenAI 是 SDK 对象、Anthropic 是字典拼的 _Usage），
-        统一收在这里 —— 记账模块只认 Usage，不必知道底下是谁。
-        拿不到就全 0，绝不抛异常（记账失败不能影响对话）。
-        """
-        return Usage.from_any(getattr(response, "usage", None))
 
     def __repr__(self) -> str:
         return f"<{self.__class__.__name__} model={self.model_name}>"

@@ -63,11 +63,6 @@ class ModelCard:
     json_mode: bool = False
     inputs: List[str] = field(default_factory=list)
 
-    @property
-    def bare(self) -> str:
-        """去掉 provider 前缀和 :free/:batch 后缀的名字（用户通常填这个）。"""
-        return _strip_variant(self.id.split("/", 1)[-1])
-
     def to_public(self) -> Dict[str, Any]:
         """给前端/API 的精简形状（字段名短，省带宽）。
 
@@ -364,17 +359,6 @@ def status(store_dir: Optional[Path] = None) -> Dict[str, Any]:
 # ── 查询 ─────────────────────────────────────────────────
 
 
-def by_id(model_id: str, store_dir: Optional[Path] = None) -> Optional[ModelCard]:
-    """按完整 id 精确查（大小写不敏感）。"""
-    target = (model_id or "").strip().lower()
-    if not target:
-        return None
-    for card in load(store_dir):
-        if card.id.lower() == target:
-            return card
-    return None
-
-
 def best_match(model_name: str, store_dir: Optional[Path] = None) -> Optional[ModelCard]:
     """用户填的模型名 → 最可能的那张卡；猜不准返回 None。
 
@@ -431,18 +415,3 @@ def search(query: str = "", store_dir: Optional[Path] = None,
         return (0 if long_id.startswith(q) else 1, len(card.id), long_id)
 
     return sorted(pool, key=rank)[:max(1, limit)]
-
-
-def providers(store_dir: Optional[Path] = None) -> List[Dict[str, Any]]:
-    """厂商清单 + 各自模型数（给下拉分组用）。"""
-    counts: Dict[str, int] = {}
-    for card in load(store_dir):
-        counts[card.provider] = counts.get(card.provider, 0) + 1
-    return [{"provider": name, "count": num}
-            for name, num in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))]
-
-
-def context_window_for(model_name: str, store_dir: Optional[Path] = None) -> Optional[int]:
-    """按模型名查上下文窗口；查不到 None（调用方用自己的兜底值）。"""
-    card = best_match(model_name, store_dir)
-    return card.context_window if card else None

@@ -1,8 +1,10 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+# store/：运行时数据（记忆卡、聊天记录、账本、事件库）；*.bak 是迁移逻辑按设计保留的备份，勿当垃圾清理
 store/
 avatars/
+# out/：本地排查/复现产物与历史快照（不参与构建，可自行清理；历史快照见 out/archive/）
 out/
 api_key.txt
 start_brain.bat

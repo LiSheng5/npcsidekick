@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -201,26 +202,7 @@ def record(usage: Optional[Usage], model: str, *,
 # ── 读取与聚合 ──────────────────────────────────────────────
 
 
-def _iter_entries(path: Path):
-    """逐行读账本；坏行跳过（手改坏/写一半崩溃），绝不让整个聚合失败。"""
-    try:
-        with path.open("r", encoding="utf-8") as fp:
-            for line in fp:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    row = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(row, dict) and row.get("model"):
-                    yield row
-    except OSError:
-        return
-
-
-def summarize(store_dir: Optional[Path] = None,
-              today_only: bool = False) -> LedgerSummary:
+def summarize(store_dir: Optional[Path] = None) -> LedgerSummary:
     """聚合账本：今日与累计，各按模型分组。
 
     账本不存在 → 空摘要（不是错误 —— 新装的项目本来就没有数据）。
@@ -245,14 +227,13 @@ def summarize(store_dir: Optional[Path] = None,
             ts = ts.replace(tzinfo=timezone.utc)
         return ts.astimezone().date() == today_local
 
-    # 只扫尾部若干行：账本只追加，今日数据几乎总在尾部
+    # 只扫尾部若干行：账本只追加，今日数据几乎总在尾部。deque 只保留最后 N 行，
+    # 避免整份账本读进内存；坏行在下面逐行跳过（手改坏/写一半崩溃）。
     try:
         with path.open("r", encoding="utf-8") as fp:
-            lines = fp.readlines()
+            lines = deque(fp, maxlen=_MAX_SCAN_LINES)
     except OSError:
         return summary
-    if len(lines) > _MAX_SCAN_LINES:
-        lines = lines[-_MAX_SCAN_LINES:]
 
     for raw in lines:
         raw = raw.strip()

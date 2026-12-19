@@ -5,7 +5,7 @@
 
 结果没定的两种情况（`running` / 同步等待超时 `unknown`）登记 `pending`（见 `pending.py`），
 等 mod 带 `call_id` 回报时销账；TTL 到点仍没回报就只告警并移除登记。
-动作结果一律**不写记忆卡**（2026-12-14 拍板「全不记」）：结果只作为工具消息回到本轮上下文。
+动作结果一律**不写记忆卡**：只作为工具消息回到本轮上下文（完整约定见 README「执行结果与『不确定』契约」）。
 
 同步文件 IO（记忆卡读写 / 聊天记录读写）一律 `asyncio.to_thread` ——
 本函数是 SSE 生成器，跑在事件循环上，直接调用会把整个服务器卡住。
@@ -384,13 +384,9 @@ class SummaryScheduler:
 _SUMMARY_SCHEDULER = SummaryScheduler()
 
 
-def _schedule_summary(llm: Any, npc_id: str, store_dir: Optional[Path]) -> bool:
-    return _SUMMARY_SCHEDULER.schedule(llm, npc_id, store_dir)
-
-
 # ── 近况层：最近动作结果 + 进行中 / 待确认 ──────────────────
 # 【最近发生】块的三部分：
-#   1. 最近动作结果：category == "action" 的记忆条目 —— 动作结果全不记（2026-12-14 拍板），
+#   1. 最近动作结果：category == "action" 的记忆条目 —— 动作结果不写卡（见 README），
 #      这一组只会出现旧版遗留的历史卡；最近 N 条且在最近 M 分钟内
 #      （NPC_RECENT_RESULTS=5 / NPC_RECENT_MINUTES=30）
 #   2. 进行中：pending 里 mod 已受理（state=running）且未过期的 —— 「…— 进行中，已 X 秒」
@@ -453,7 +449,7 @@ def _recent_result_lines(npc_id: str, store_dir: Optional[Path] = None,
                          entries: Optional[List[Dict[str, Any]]] = None) -> List[str]:
     """最近 M 分钟内 category == "action" 的记忆条目，取最近 N 条（新→旧）→ 行文本。
 
-    动作结果全不记（2026-12-14 拍板），这里只会读到旧版遗留的历史卡；
+    动作结果不写卡（见 README），这里只会读到旧版遗留的历史卡；
     行文本 = 卡片正文原样（「完成: …」/「没做成: …」是旧版写卡时定的文案）。
     同步 IO（读记忆卡）—— 调用方包 `asyncio.to_thread`。读卡失败只告警 → 空列表。
     `entries` = 调用方已读好的整张记忆卡（一回合只读一次）；
@@ -661,9 +657,8 @@ async def _run_action_call(c: Dict[str, Any], *, npc_id: str,
         if pending_actions is not None:
             pending_actions.register(outcome["call_id"], npc_id, action_name, c["args"],
                                      target_mod, state=outcome["status"])
-    # 动作结果**不写记忆卡**（2026-12-14 用户拍板「全不记」）：结果已经作为工具消息
-    # 回到上下文；写卡只会留下「完成: 已让 NPC 去做 X」这种误导 —— mod 只报"已入队"，
-    # 模型会把"已安排"读成"已经做完"，下回就不肯再调工具了。
+    # 动作结果**不写记忆卡**：结果已作为工具消息回到上下文（完整约定见 README）——
+    # 写卡会留下「完成: 已让 NPC 去做 X」这种误导。
     return action_tool_text(c["name"], outcome)
 
 

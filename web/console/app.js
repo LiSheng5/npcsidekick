@@ -1708,7 +1708,7 @@ async function renderPlay(view) {
  *
  * 后端只给 running / unknown 登记待定动作（pending），也只有这两种需要走
  * 协议 §4 的 /api/action_result 销账；done / failed 结果已定，回报接口不会命中。
- * 动作结果不写记忆卡 —— 结果已作为工具消息回到本轮上下文。
+ * 动作结果不写记忆卡（只作为工具消息回到本轮上下文，完整约定见 README）。
  */
 function actionReportCard(npcId, act) {
   const status = act.status || (act.ok ? 'done' : 'failed')
@@ -1772,23 +1772,9 @@ function npcIdProblem(id) {
   return ''
 }
 
-// 角色卡字段的中文说明（同一份内容也在 personas/_角色卡说明.md 里）
-const FIELD_HELP = [
-  ['id', '编号', '唯一必填：本文件的名字（不含 .json），可用字母（含大写）/数字/下划线/点/连字符，长度 1–64，必须与文件名一致'],
-  ['profile', '自由人设', '一段自由文本，原样进系统提示词 —— 想怎么写就怎么写。写了它，下面 identity/personality/speech_style/voice_samples/taboos 全部忽略'],
-  ['name', '显示名', '游戏里怎么称呼它，例如 哥特贝拉（不填就显示 id）'],
-  ['identity', '身份', '不用 profile 时生效：它是谁、干什么的、处在什么处境'],
-  ['personality', '性格', '不用 profile 时生效：脾气秉性、在意什么、怕什么'],
-  ['speech_style', '说话风格', '不用 profile 时生效：长短句、口癖、语气（"短句不废话"比"很酷"管用）'],
-  ['voice_samples', '语气锚点', '不用 profile 时生效：写几句它真会说的话，让模型抓住语气'],
-  ['taboos', '忌讳', '不用 profile 时生效：它绝不会做的事 / 不会说的话'],
-  ['rules', '降级兜底', '只在没接上大模型时用：replies = 关键词→回复，fallback = 万能回复'],
-  ['entity_synonyms', '同义词族', '同一东西的多种叫法归到一个标准词，供记忆检索（可留空）'],
-  ['voice', '音色', 'TTS 音色名（要装 edge-tts 才有声），留空用默认'],
-  ['relations', '关系网', '只画控制台关系图，不影响对话；[{who, how, weight}]'],
-]
-
 function fieldHelp() {
+  // 字段说明由 /api/state 下发（单一来源：console_api.PERSONA_FIELD_HELP），前端只渲染
+  const rows = (store.state && store.state.persona_field_help) || []
   return h('details', { class: 'fld-help' },
     h('summary', { text: '这些字段怎么填？（点开看中文说明）' }),
     h('div', { class: 'fld-table-wrap' },
@@ -1796,7 +1782,7 @@ function fieldHelp() {
         h('thead', {},
           h('tr', {},
             h('th', { text: '字段' }), h('th', { text: '中文名' }), h('th', { text: '怎么填' }))),
-        h('tbody', {}, FIELD_HELP.map(([key, cn, desc]) => h('tr', {},
+        h('tbody', {}, rows.map(([key, cn, desc]) => h('tr', {},
           h('td', {}, h('code', { text: key })),
           h('td', { text: cn }),
           h('td', { text: desc })))))))

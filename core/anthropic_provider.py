@@ -783,16 +783,6 @@ class AnthropicProvider(ProviderProtocol):
                  if str(m.get("role")) == "system"]
         return "\n\n".join(p for p in parts if p)
 
-    def _system_blocks(self, messages: List[Dict[str, Any]]) -> List[dict]:
-        """system 消息 → 顶层 system 的 block 数组（开启缓存时用）。
-
-        为什么要 block 数组：cache_control 只能挂在 content block 上，字符串形式的
-        system 挂不了。语义与 _system_text 完全一致（多条按空行连成一段），
-        只是包成 `[{"type":"text","text":...}]`。
-        """
-        text = self._system_text(messages)
-        return [{"type": "text", "text": text}] if text else []
-
     def _payload(self, messages: List[Dict[str, Any]],
                  tools: Optional[List[dict]], tool_choice: str,
                  temperature: Optional[float], max_tokens: Optional[int],

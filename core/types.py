@@ -164,14 +164,6 @@ class LLMResponse:
         self.usage = usage
         self.reasoning = reasoning   # 思考可视化: 模型思考内容(无则空串)
 
-    @property
-    def has_tool_calls(self) -> bool:
-        return len(self.tool_calls) > 0
-
-    @property
-    def is_stop(self) -> bool:
-        return self.finish_reason == "stop"
-
     def __repr__(self) -> str:
         tc = f", {len(self.tool_calls)} tool_calls" if self.tool_calls else ""
         return f"<LLMResponse finish={self.finish_reason}{tc} content={self.content[:60]}...>"

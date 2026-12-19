@@ -117,6 +117,8 @@ def _fit_recent(groups, budget: int):
 
     返回 (kept, 正文, 截断前 token, 截断后 token)；全砍光 → ("", …, 0)，
     块整块省略（但调用方照样记 `context_section_truncated`，绝不静默丢弃）。
+    与 `_fit_events` 共用同一截断契约（按砍序逐条砍、留 `_TRUNCATE_MARK`、全砍光返回空正文与 0）；
+    改一处须同步另一处。
     """
     kept = {title: len(lines) for _, title, lines in groups}
     full = _render_recent_body(groups, kept)
@@ -158,6 +160,7 @@ def _fit_events(rows: List[Dict[str, Any]], budget: int):
 
     返回 (保留行, 正文, 截断前 token, 截断后 token)；砍过留「…（已截断）」
     标记；全砍光 → ([], "", before, 0)，块整块省略但照记截断。
+    与 `_fit_recent` 共用同一截断契约（见那里的说明）；改一处须同步另一处。
     """
     texts = [str(r.get("text") or "") for r in rows]
     kept_flags = [True] * len(rows)

@@ -30,8 +30,9 @@ if TYPE_CHECKING:
 
 # ── 网关抖动重试 ──
 # 开关: NPC_LLM_RETRY=1 才启用（代码默认关 — 家规）。每次调用现读环境变量，可热切。
-# 节奏: 默认最多补试 2 次，等待 2s/6s（最坏多花 8s，仍在 talk 60s 预算内）。
-#       NPC_LLM_RETRY_DELAYS="3,9" 可自定义（无条数上限，自定义长列表会突破上面的预算）。
+# 节奏: 默认最多补试 2 次，等待 2s/6s（默认最坏多等 8s；单次请求超时 60s，
+#       重试等待叠加后总耗时可能超过 60s —— 没有全局 talk 预算兜底）。
+#       NPC_LLM_RETRY_DELAYS="3,9" 可自定义（无条数上限）。
 # 覆盖: chat 全程；stream 只救**首包之前**的瞬时病（已吐出内容就不再重试，
 #       避免台词重复）—— 由 _is_retryable 按异常名/status 宽判别（超时/断连/429/5xx 等）。
 
@@ -158,16 +159,6 @@ class LLMClient:
             response_format=response_format,
             reasoning_effort=reasoning_effort,
         ))
-    def chat_with_structured_output(
-        self,
-        messages: List[Dict[str, str]],
-        tools: List[dict],
-    ) -> "LLMResponse":
-        """
-        强制返回工具调用（或文本）。
-        用于 Planner 生成结构化 TaskPlan。
-        """
-        return self.chat(messages, tools=tools, tool_choice="auto")
 
     # ── 流式输出 ────────────────────────────────────────
 

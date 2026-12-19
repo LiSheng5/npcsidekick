@@ -93,7 +93,6 @@ def test_empty_store_returns_no_cards(tmp_store):
     """没拉过目录 → 空列表，不是异常。调用方据此退回关键词逻辑。"""
     assert mc.load(store_dir=tmp_store) == []
     assert mc.best_match("deepseek-v4", store_dir=tmp_store) is None
-    assert mc.context_window_for("deepseek-v4", store_dir=tmp_store) is None
 
 
 def test_refresh_failure_does_not_raise(monkeypatch, tmp_store):

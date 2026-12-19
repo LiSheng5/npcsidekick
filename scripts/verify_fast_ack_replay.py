@@ -38,15 +38,13 @@ if str(ROOT) not in sys.path:
 
 from scripts.verify_reasoning_replay import (  # noqa: E402
     TOOLS, VerifyError, endpoint_url, load_settings, post_chat, thinking_body)
+from turn import _FAST_ACK_CONTINUE  # noqa: E402
 
 _DEFAULT_OUT = ROOT / "out" / "v2_fast_ack_replay.json"
 
 SYSTEM = ("你是部落的老猎手「叔」。寡言直接，短句，不废话。"
           "玩家请你做事时，先口头答应或拒绝，再考虑要不要调用工具。")
 USER = "去做碗面"
-
-# 快回复后补的中性续话（与 turn.py 的 _FAST_ACK_CONTINUE 一致）
-FAST_ACK_CONTINUE = "（继续）"
 
 
 def _chat(url: str, settings: Dict[str, Any], body_extra: Dict[str, Any],
@@ -113,7 +111,7 @@ def run(settings: Dict[str, Any], out_path: Optional[Path] = None,
 
     # 2 慢决策段（风险点）：快回复消息 + （继续） + tools
     slow = _chat(url, settings, slow_body,
-                 base + [fast_msg, {"role": "user", "content": FAST_ACK_CONTINUE}],
+                 base + [fast_msg, {"role": "user", "content": _FAST_ACK_CONTINUE}],
                  tools=TOOLS, timeout=timeout)
 
     # 3 对照组：原行为第一轮（user 后直接带 tools）

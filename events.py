@@ -55,7 +55,6 @@ _MAX_EVENTS_PER_POST = 50
 PREFIX_NEW = "[新]"
 PREFIX_RECENT = "[之前]"
 NO_RESULT_TEXT = "没有符合条件的记录"
-_TRUNCATE_TAIL = "…（已截断）"
 
 # 清理限流：每个库（解析后的绝对路径）最多每分钟清一次
 _CLEANUP_INTERVAL_S = 60.0
@@ -794,22 +793,6 @@ def digest_info(npc_id: str, store_dir: Optional[Path] = None,
     hours = config.player_log_digest_minutes() / 60.0
     return (f"你能查到最近 {hours:g} 小时内 {len(rows)} 条玩家行为（{parts}），"
             f"想了解细节可查记录"), True
-
-
-def has_visible(npc_id: str, store_dir: Optional[Path] = None,
-                now: Optional[float] = None, game: Optional[str] = None,
-                save_id: str = DEFAULT_SAVE_ID) -> bool:
-    """该 NPC 在目录行统计窗内是否有可见的玩家行为（决定给不给查询工具）。"""
-    return digest_info(npc_id, store_dir=store_dir, now=now, game=game,
-                       save_id=save_id)[1]
-
-
-def digest_line(npc_id: str, store_dir: Optional[Path] = None,
-                now: Optional[float] = None, game: Optional[str] = None,
-                save_id: str = DEFAULT_SAVE_ID) -> str:
-    """目录行文本；没有可见记录 → 空串（整块省略）。"""
-    return digest_info(npc_id, store_dir=store_dir, now=now, game=game,
-                       save_id=save_id)[0]
 
 
 # ── 调试查询（GET /api/events）────────────────────────────

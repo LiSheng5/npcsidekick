@@ -13,7 +13,7 @@ from typing import Any, AsyncGenerator, Dict, List, Optional
 
 import pytest
 
-from core.types import StreamChunk, Usage
+from core.types import StreamChunk
 
 
 # ── OpenAI 侧：usage 帧是「没有 choices、只有 usage」的那一帧 ──
@@ -230,49 +230,3 @@ def test_anthropic_content_not_swallowed_by_usage_tracking():
     assert "".join(c.content for c in chunks) == "甲乙"
 
 
-# ── base.usage_of：非流式归一 ───────────────────────────────
-
-
-def test_usage_of_normalizes_non_stream_response():
-    from core.base import ProviderProtocol
-    from core.types import LLMResponse
-
-    class P(ProviderProtocol):
-        @property
-        def model_name(self) -> str:
-            return "m"
-
-        def chat(self, messages, tools=None, tool_choice="auto", temperature=None,
-                 max_tokens=None, response_format=None, reasoning_effort=None):
-            raise NotImplementedError
-
-        def stream(self, messages, tools=None, tool_choice="auto", temperature=None,
-                   max_tokens=None, reasoning_effort=None):
-            raise NotImplementedError
-
-    resp = LLMResponse(content="", tool_calls=[], finish_reason="stop",
-                       model="m", usage={"prompt_tokens": 3, "completion_tokens": 4})
-    assert P().usage_of(resp).total_tokens == 7
-
-
-def test_usage_of_handles_missing_usage():
-    """resp 没有 usage 属性 / usage 是 None → 全 0，不抛。"""
-    from core.base import ProviderProtocol
-    from core.types import LLMResponse
-
-    class P(ProviderProtocol):
-        @property
-        def model_name(self) -> str:
-            return "m"
-
-        def chat(self, messages, tools=None, tool_choice="auto", temperature=None,
-                 max_tokens=None, response_format=None, reasoning_effort=None):
-            raise NotImplementedError
-
-        def stream(self, messages, tools=None, tool_choice="auto", temperature=None,
-                   max_tokens=None, reasoning_effort=None):
-            raise NotImplementedError
-
-    resp = LLMResponse(content="", tool_calls=[], finish_reason="stop",
-                       model="m", usage=None)
-    assert P().usage_of(resp).total_tokens == 0

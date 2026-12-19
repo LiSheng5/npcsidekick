@@ -257,7 +257,7 @@ def build_tool_definitions(capabilities: Optional[List[dict]] = None,
     固定顺序（remember / recall 恒在前，check_player_log 紧随 recall、动作之前，
     动作按名排序）让工具定义前缀稳定，同一套能力反复出现时利于前缀缓存。
     capabilities 为空（mod 离线 / 未报到 / 没给执行接口）→ 只给记忆工具（不给动作工具）。
-    include_player_log 由调用方（turn 装配段）按 events.has_visible 决定 ——
+    include_player_log 由调用方（turn 装配段）按 events.digest_info 的可见性决定 ——
     该 NPC 没有任何可见玩家行为时不带查询工具。
     多 mod 时动作条目已由 Registry 起好不重名的工具名（`mod__action`）；
     这里仍按 name 去重（同名取先声明的，白名单口径）。

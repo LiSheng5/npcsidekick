@@ -489,9 +489,7 @@ def test_digest_info_counts_and_top_labels(tmp_store, monkeypatch):
     assert "修理×2" in line and "看电视×1" in line
     # 前 3 个 label 按次数降序
     assert line.index("开始做饭×5") < line.index("修理×2") < line.index("看电视×1")
-
-    assert events.has_visible("cang", store_dir=tmp_store, now=now + 20) is True
-    assert events.digest_line("cang", store_dir=tmp_store, now=now + 20) == line
+    assert events.digest_info("cang", store_dir=tmp_store, now=now + 20) == (line, True)
 
 
 def test_digest_info_excludes_out_of_window_and_invisible(tmp_store):

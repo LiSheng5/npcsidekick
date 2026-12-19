@@ -12,7 +12,7 @@
 
 执行模型：**动作 = LLM 直接调用的工具**。
   记忆工具由本进程执行；动作工具由本服务**同步调用**该动作所属 mod 的 `execute_url`（协议 §3），
-  结果作为工具消息回上下文继续推理（**不写记忆卡** —— 2026-12-14 用户拍板「全不记」）；
+  结果作为工具消息回上下文继续推理（**不写记忆卡**，完整约定见 README「执行结果与『不确定』契约」）；
   长动作 / 结果不确定（running / 超时 unknown）除外，按 call_id 走 `/api/action_result`
   回报销账（详见 README「执行结果与『不确定』契约」）。
   多 mod：每回合合并全部在线且给了 execute_url 的 mod 的动作（单 mod 裸名，多 mod `mod__action`），
@@ -146,8 +146,8 @@ class Registry:
     def actions(self, mod: Optional[str]) -> List[dict]:
         """该 mod 声明且在线时的动作清单；离线/未知 → 空（不调用动作）。
 
-        单 mod 视角（兼容 / 单元测试用）：`mod=None` 只在恰好一个在线 mod 时兜底。
-        `/api/talk` 用 `tool_capabilities()` 合并全部在线 mod 的动作。
+        **测试/兼容专用**：生产 `/api/talk` 已改走 `tool_capabilities()` 的条目级路由，
+        不再调用本方法。`mod=None` 只在恰好一个在线 mod 时兜底。
         """
         if mod:
             return list(self._mods[mod]["actions"]) if self.online(mod) else []
@@ -193,7 +193,8 @@ class Registry:
         """该 mod 的执行接口地址（协议 §1）；离线 / 未知 / 没给 → None。
 
         没给执行接口 = 该 mod 没有可执行的动作 —— 动作工具不进 LLM 的工具定义。
-        单 mod 视角（兼容 / 单元测试用）：`/api/talk` 走 tool_capabilities() 的条目级路由。
+        **测试/兼容专用**：生产 `/api/talk` 已改走 `tool_capabilities()` 的条目级路由，
+        不再调用本方法。`mod=None` 只在恰好一个在线 mod 时兜底。
         """
         if mod:
             entry = self._mods.get(mod)
@@ -278,10 +279,7 @@ class _GameCtx:
         return self.locks.setdefault(npc_id, asyncio.Lock())
 
     async def expire_pending_actions(self) -> None:
-        """TTL 到点还没等到回报的动作 → 顺手清掉（不开后台任务），只告警不写卡。
-
-        动作结果全不记（2026-12-14 用户拍板），所以这里没有"写失败卡 / 迟到回报覆盖"那套。
-        """
+        """TTL 到点还没等到回报的动作 → 顺手清掉（不开后台任务），只告警、不写卡。"""
         for info in self.pending_actions.expire():
             log.warning("pending_action_expired", call_id=info["call_id"],
                         npc_id=info["npc_id"], action=info["action"])
@@ -378,10 +376,9 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
 
     @app.post("/api/action_result")
     async def action_result(request: Request):
-        """长动作回报（协议 §4）：**只销账，不写记忆卡**。
+        """长动作回报（协议 §4）：**只销账，不写记忆卡**（完整约定见 README）。
 
-        动作结果全不记（2026-12-14 用户拍板）：回报只是把 pending 里那条销掉，
-        让它离开近况层的「进行中 / 待确认」。
+        回报只是把 pending 里那条销掉，让它离开近况层的「进行中 / 待确认」。
         1. 带 `call_id` 且命中登记 → 销账，`matched=true`
         2. 带 `call_id` 但没命中（重复回报 / 未知 / 已被 TTL 清掉）→ 仍返回 200，`matched=false`
         3. 不带 `call_id`（旧 mod）→ 按 `(npc_id, action)` 取最早的登记（FIFO）
@@ -538,6 +535,8 @@ def _routes_status(app: FastAPI, ctx: _GameCtx) -> None:
             # 双端共享值经这里下发（heartbeat_timeout_s 的先例）：前端不再各抄一份
             "avatar_max_bytes": console_api.AVATAR_MAX_BYTES,
             "delete_kept_note": console_api.DELETE_KEPT_NOTE,
+            # 角色卡字段说明（帮助表）：单一来源在 console_api，前端只渲染
+            "persona_field_help": console_api.PERSONA_FIELD_HELP,
             # 摘要阈值两项随 env 可热切，前端聊天页文案按它现算
             "summary_ratio": summary_ratio(),
             "summary_keep_recent": summary_keep_recent(),

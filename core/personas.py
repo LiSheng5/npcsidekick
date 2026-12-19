@@ -41,7 +41,7 @@ def persona_files(persona_dir: Path) -> List[Path]:
 
 
 def persona_ids(persona_dir: Path) -> List[str]:
-    """目录里的角色卡 id（`_` 开头的模板/备份/说明不算）；当前阶段 Mod 侧只启用 `cang`。"""
+    """目录里的角色卡 id（`_` 开头的模板/备份/说明不算）。"""
     return [path.stem for path in persona_files(persona_dir)]
 
 
@@ -80,8 +80,8 @@ def persona_blurb(persona: Dict[str, Any]) -> str:
 
 
 # 规矩段：整场不变的固定层，措辞在这里集中维护（scripts/prompt_compare.py 靠「规矩:」切分）。
-# 早期 6 条压成 4 条：合并"不编造"两条、把执行模型那段长句拆短。
-# 保留了与运行时耦合的锚点 —— recall 工具、【最近发生】的进行中/待确认，别再删。
+# 现行 6 条：输出形式 / 台词与工具同轮给出 / 工具结果是事实 / 事实接地与 recall /
+# 台词长度与【最近发生】状态 / 资料缺失不编造。含运行时锚点（recall、【最近发生】），别再删。
 _RULES = """规矩:
 1. 只输出角色说的话（台词），不写旁白或舞台说明，也不要提“调用工具/函数/参数”。
 2. 决定要做一件事，就在这一次回复里把台词和工具调用一起给出来：先说台词，紧接着调工具。只说“我去煮饭”“拿去吧”却不调工具，等于没做。不想做、不该做或做不到就别调工具，直接用台词回绝。

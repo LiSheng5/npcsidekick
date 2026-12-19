@@ -59,7 +59,8 @@ _GEMINI_EFFORT = {
     "high": "high", "xhigh": "high", "max": "high",
 }
 
-# 请求超时（秒）：SDK 默认 600s，挂死的网关会一直占住回合（与 talk 60s 预算对齐）。
+# 请求超时（秒）：SDK 默认 600s，挂死的网关会一直占住回合；这里压到 60s 作为单次请求上限
+# （没有全局 talk 预算；重试等待会在此之上叠加）。
 # 流式按"块间隔"计时，不是整段生成的总时长。
 _REQUEST_TIMEOUT_S = 60.0
 
@@ -505,15 +506,7 @@ class OpenAIProvider(ProviderProtocol):
             chunk_index += 1
             yield StreamChunk(model=self._model, index=chunk_index, usage=usage)
 
-    # ── 便捷方法 ─────────────────────────────────────────
-
-    def chat_with_structured_output(
-        self,
-        messages: List[Dict[str, str]],
-        tools: List[dict],
-    ) -> LLMResponse:
-        """强制返回工具调用 (或文本)。"""
-        return self.chat(messages, tools=tools, tool_choice="auto")
+    # ── 便捷属性 ─────────────────────────────────────────
 
     @property
     def base_url(self) -> str:

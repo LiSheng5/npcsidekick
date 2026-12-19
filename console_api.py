@@ -53,6 +53,25 @@ _AVATAR_DATA_RE = re.compile(r"^data:image/(png|jpeg|jpg|webp|gif);base64,([A-Za
 DELETE_KEPT_NOTE = ("记忆卡与聊天记录保留（数据在 store/，重建同名卡接着用）"
                     "—— 删卡不该连带删记忆")
 
+# 角色卡字段说明（控制台「角色卡」页帮助表）：经 /api/state 下发，前端只渲染，不再各抄一份。
+# personas/_角色卡说明.md 的「字段一览」表是面向用户的详细文档，字段键与中文名必须与这里
+# 保持一致（tests/test_console_api.py 的同步校验会在漂移时报错）。
+PERSONA_FIELD_HELP = [
+    ["id", "编号", "唯一必填：本文件的名字（不含 .json），可用字母（含大写）/数字/下划线/点/连字符，长度 1–64，必须与文件名一致"],
+    ["profile", "自由人设", "一段自由文本，原样进系统提示词 —— 想怎么写就怎么写。写了它，下面 identity/personality/speech_style/voice_samples/taboos 全部忽略"],
+    ["name", "显示名", "游戏里怎么称呼它，例如 哥特贝拉（不填就显示 id）"],
+    ["identity", "身份", "不用 profile 时生效：它是谁、干什么的、处在什么处境"],
+    ["personality", "性格", "不用 profile 时生效：脾气秉性、在意什么、怕什么"],
+    ["speech_style", "说话风格", "不用 profile 时生效：长短句、口癖、语气（\"短句不废话\"比\"很酷\"管用）"],
+    ["voice_samples", "语气锚点", "不用 profile 时生效：写几句它真会说的话，让模型抓住语气"],
+    ["taboos", "忌讳", "不用 profile 时生效：它绝不会做的事 / 不会说的话"],
+    ["rules.replies", "关键词兜底", "没接上大模型时：玩家话里包含该关键词 → 直接回这句；按 JSON 里的先后顺序，命中第一条就用它"],
+    ["rules.fallback", "万能兜底", "没接上大模型且没命中关键词时说的话"],
+    ["entity_synonyms", "同义词族", "同一东西的多种叫法归到一个标准词，供记忆检索（可留空）"],
+    ["voice", "音色", "TTS 音色名（要装 edge-tts 才有声），留空用默认"],
+    ["relations", "关系网", "只画控制台关系图，不影响对话；[{who, how, weight}]"],
+]
+
 
 @dataclass
 class _ConsoleCtx:

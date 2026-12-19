@@ -2,7 +2,7 @@
 
 同步做完的动作（`status: "done"` / 失败）结果已作为工具消息回到上下文，**不写卡**、不经过这里；本模块只管"还没定论"的：
   · mod 回 `status: "running"`（协议 §3）→ 登记，等 §4 的 `/api/action_result` 回报
-  · 同步等待超时（不知道 mod 到底做没做）→ 登记，等回报；TTL 到点还没回报就只告警并移除登记（不写记忆卡）
+  · 同步等待超时（不知道 mod 到底做没做）→ 登记，等回报；TTL 到点还没回报就只告警并移除登记
 
 关联规则（协议 §4）：
   · 回报带 `call_id` → 精确取出（同一 NPC 同名动作并发也不会串）
@@ -22,7 +22,7 @@ from uuid import uuid4
 from core.config_flags import env_num
 from core.logging_config import log
 
-# 待定动作存活上限（秒）：超过 = 只告警并移除登记（不下"没做成"的结论、不写记忆卡；
+# 待定动作存活上限（秒）：超过 = 只告警并移除登记（不下"没做成"的结论；
 # 清理是顺手做，不开后台任务）
 DEFAULT_PENDING_TTL = 120.0
 _ENV_PENDING_TTL = "NPC_PENDING_TTL"
@@ -131,7 +131,7 @@ class PendingActions:
         return None
 
     def expire(self, now: Optional[float] = None) -> List[Dict[str, Any]]:
-        """取出并移除超过 TTL 的条目（按登记序返回）；调用方只记告警，不写记忆卡。"""
+        """取出并移除超过 TTL 的条目（按登记序返回）；调用方只记告警。"""
         moment = time.time() if now is None else now
         ttl = self.ttl()
         expired = [info for info in self._items.values()
