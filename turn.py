@@ -266,10 +266,10 @@ async def invoke_action(execute_url: str, npc_id: str, name: str, args: Dict[str
     - 连不上 / 响应非法 → `ok=False` 的失败（请求大概率没到 mod），**绝不假装做成**（协议 §3）
     - **超时** → `status="unknown"`：请求可能已经到 mod 并被执行了，只是没等到回应，
       故不当作失败，由调用方登记待定（`pending`）等回报；TTL 到点仍没回报就只告警并移除登记
-    - **重复动作保护**：`pending_actions` 里已有同 NPC 同名同参的在途条目
+    - **重复动作保护**：`pending_actions` 里已有同 NPC 同名同参、**同一 mod** 的在途条目
       （`running` / `unknown`）→ 不发给 mod，直接回 `status="deduped"`（调用方据此
       不登记、不进 action 帧）。LLM 重发同一动作会生成新的 `call_id`，幂等拦不住，
-      只能按名 + 参识别；参数不同 = 新指令，正常放行
+      只能按名 + 参识别；参数不同 = 新指令，正常放行；不同 mod 的同名动作互不误判
     - `status`：`done`（已做完，默认）/ `running`（mod 说还在做）/ `unknown`（超时未定）
       / `failed`（大脑侧失败 —— 只给超时以外那些确定没做成的）/ `deduped`（重复，没下发）。
       mod 回应里的 status 只认 `done` / `running`（`failed` 按失败收、ok 压成 False）；
@@ -279,7 +279,7 @@ async def invoke_action(execute_url: str, npc_id: str, name: str, args: Dict[str
     - `executor` 可注入（测试用假实现）；缺省走真实 HTTP（`_http_execute`）
     """
     if pending_actions is not None:
-        dup = pending_actions.find_in_flight(npc_id, name, args)
+        dup = pending_actions.find_in_flight(npc_id, name, args, mod=mod)
         if dup is not None:
             log.warning("action_deduped", npc_id=npc_id, action=name,
                         state=dup.get("state"), call_id=dup.get("call_id"))
@@ -619,7 +619,7 @@ async def _assemble_prompt(llm: Optional[LLMClient], npc_id: str, persona: Dict[
 
 
 async def _run_action_call(c: Dict[str, Any], *, npc_id: str,
-                           capabilities: Optional[List[dict]], execute_url: str,
+                           capabilities: Optional[List[dict]], execute_url: Optional[str],
                            mod: Optional[str], executor: Optional[Any],
                            execute_timeout: Callable[[], float],
                            pending_actions: Optional[pending.PendingActions],
@@ -627,31 +627,40 @@ async def _run_action_call(c: Dict[str, Any], *, npc_id: str,
                            run: _TurnRun, trace: _TurnTrace) -> str:
     """执行一个动作工具调用 → 给 LLM 的工具消息文本。
 
+    多 mod：动作条目自带 `mod` / `execute_url` / 原始动作名（Registry.tool_capabilities
+    注入），按条目路由到对应 mod 的 execute_url，发给 mod 的 `action` 仍是原始动作名；
+    老调用方（裸声明 + 回合级 execute_url / mod）走回落值。
     同步调 mod 的 /execute、登记 pending、action 帧记录（run.executed）都在这
     （动作结果不写记忆卡）；trace 计时以进入本函数起算。
     """
     t_tool = time.perf_counter()
-    outcome = await invoke_action(execute_url, npc_id, c["name"], c["args"], mod,
+    entry = tools.find_action(c["name"], capabilities) or {}
+    target_url = tools.action_execute_url(entry, execute_url) or ""
+    target_mod = entry.get("mod") if entry.get("mod") is not None else mod
+    action_name = str(entry.get("action") or c["name"])
+    outcome = await invoke_action(target_url, npc_id, action_name, c["args"], target_mod,
                                   execute_timeout(), executor, pending_actions)
     trace.add_tool(c["name"], capabilities, bool(outcome["ok"]), outcome["status"],
                    (time.perf_counter() - t_tool) * 1000)
     if outcome["status"] == "deduped":
-        # 重复动作保护：同名同参的在途动作没下发给 mod ——
+        # 重复动作保护：同 mod 同名同参的在途动作没下发给 mod ——
         # 不登记、不进 action 帧，只回下面这条工具结果
         return action_tool_text(c["name"], outcome)
-    # 记录进 action 帧：name / params 之外再带上结果（ok / status）与 call_id，
-    # 否则失败的动作在帧里看起来跟做成了一样（mod 依旧不需要照它做任何事）
-    run.executed.append({"name": c["name"], "params": c["args"],
+    # 记录进 action 帧：name（工具名，多 mod 时带前缀）/ action（发给 mod 的原始动作名）/
+    # params / 结果（ok / status）/ call_id / 实际执行的 mod —— 只认裸动作名的老 mod
+    # 读 action 即可，不必自己剥离 `mod__` 前缀；mod 依旧不需要照它做任何事
+    run.executed.append({"name": c["name"], "action": action_name, "params": c["args"],
                          "ok": bool(outcome["ok"]),
                          "status": outcome["status"],
-                         "call_id": outcome["call_id"]})
+                         "call_id": outcome["call_id"],
+                         "mod": target_mod})
     if outcome["status"] in ("running", "unknown"):
         # 结果还没定（mod 说在做 / 超时没等到回应）：登记 call_id 等 §4 的回报。
         # state 记下"是 running 还是 unknown"：近况层据此把
-        # 「进行中」和「待确认」分开写
+        # 「进行中」和「待确认」分开写；pending 记原始动作名 + mod（回报按它销账）
         if pending_actions is not None:
-            pending_actions.register(outcome["call_id"], npc_id, c["name"], c["args"],
-                                     mod, state=outcome["status"])
+            pending_actions.register(outcome["call_id"], npc_id, action_name, c["args"],
+                                     target_mod, state=outcome["status"])
     # 动作结果**不写记忆卡**（2026-12-14 用户拍板「全不记」）：结果已经作为工具消息
     # 回到上下文；写卡只会留下「完成: 已让 NPC 去做 X」这种误导 —— mod 只报"已入队"，
     # 模型会把"已安排"读成"已经做完"，下回就不肯再调工具了。
@@ -710,6 +719,15 @@ async def _fast_ack_round(llm: LLMClient, npc_id: str, messages: List[Dict[str, 
         messages.append({"role": "user", "content": _FAST_ACK_CONTINUE})
 
 
+def _has_executable_action(capabilities: Optional[List[dict]],
+                           execute_url: Optional[str]) -> bool:
+    """本回合是否至少有一个可执行动作（条目自带 execute_url 或回合级回落）。"""
+    for name in tools.declared_action_names(capabilities):
+        if tools.action_execute_url(tools.find_action(name, capabilities), execute_url):
+            return True
+    return False
+
+
 async def _stream_llm_rounds(llm: LLMClient, npc_id: str, persona: Dict[str, Any],
                              messages: List[Dict[str, Any]], tool_defs: List[dict],
                              capabilities: Optional[List[dict]],
@@ -745,7 +763,7 @@ async def _stream_llm_rounds(llm: LLMClient, npc_id: str, persona: Dict[str, Any
                            for d in tool_defs)
     # 快回复段：先让玩家立刻听到回应，再进工具循环慢慢想动作。
     # 不占 MAX_TOOL_ROUNDS 预算；失败只告警并退回原行为（不把对话拖进降级）。
-    if fast_ack_enabled() and execute_url and any(
+    if fast_ack_enabled() and _has_executable_action(capabilities, execute_url) and any(
             tools.is_action_tool(str((d.get("function") or {}).get("name", "")), capabilities)
             for d in tool_defs):
         async for frame in _fast_ack_round(llm, npc_id, messages, store_dir, run, trace):
@@ -835,7 +853,11 @@ async def _stream_llm_rounds(llm: LLMClient, npc_id: str, persona: Dict[str, Any
             assistant_msg["reasoning_content"] = reasoning_text
         messages.append(assistant_msg)
         for c in calls:
-            is_action = bool(execute_url) and tools.is_action_tool(c["name"], capabilities)
+            # 动作工具：按条目路由（条目自带 execute_url；老调用方回落回合级 execute_url）
+            action_entry = (tools.find_action(c["name"], capabilities)
+                            if tools.is_action_tool(c["name"], capabilities) else None)
+            is_action = action_entry is not None and bool(
+                tools.action_execute_url(action_entry, execute_url))
             if is_action and c["id"] in bad_ids:
                 # 参数不是合法 JSON：别拿空参数去执行动作（等于拿玩家的世界瞎赌），
                 # 回给模型让它重发；记忆工具照旧执行（落在自己的缺参提示上）
@@ -959,7 +981,10 @@ async def stream_turn(*, llm: Optional[LLMClient], npc_id: str, message: str,
     三段式（见各私有函数）：装配 `_assemble_prompt` → 工具循环 `_stream_llm_rounds`
     → 收尾出帧 `_closing_frames`；回合可变状态在 `_TurnRun`、观测记录在 `_TurnTrace`。
 
-    - `capabilities` 为空 = 动作工具不进 LLM 的工具定义（mod 离线 / 未报到 / 没给执行接口，§1）
+    - `capabilities` 为空 = 动作工具不进 LLM 的工具定义（mod 离线 / 未报到 / 没给执行接口，§1）；
+      多 mod 时条目自带 `mod` / `execute_url` / 原始动作名（Registry.tool_capabilities），
+      按条目路由；老调用方传裸声明 + `execute_url` 时走回落值
+    - `execute_url` 回合级执行接口（老调用方 / 单 mod 兼容用；多 mod 传 None 即可）
     - `executor` 可注入（测试用假实现）；`execute_timeout` 传的是**取值的函数**（现读，可热切）
     - `lock` = 该 NPC 的 asyncio.Lock（同 NPC 串行，防并发写覆盖）
     - `pending_actions` = 待定动作登记表（`running` 的动作等 mod 回报；不传 = 不登记）

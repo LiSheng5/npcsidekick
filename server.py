@@ -11,10 +11,12 @@
   GET  /api/npcs           各 NPC 状态摘要（调试）
 
 执行模型：**动作 = LLM 直接调用的工具**。
-  记忆工具由本进程执行；动作工具由本服务**同步调用** mod 的 `execute_url`（协议 §3），
+  记忆工具由本进程执行；动作工具由本服务**同步调用**该动作所属 mod 的 `execute_url`（协议 §3），
   结果作为工具消息回上下文继续推理（**不写记忆卡** —— 2026-12-14 用户拍板「全不记」）；
   长动作 / 结果不确定（running / 超时 unknown）除外，按 call_id 走 `/api/action_result`
   回报销账（详见 README「执行结果与『不确定』契约」）。
+  多 mod：每回合合并全部在线且给了 execute_url 的 mod 的动作（单 mod 裸名，多 mod `mod__action`），
+  调用按条目自带的路由信息发回各自 mod。
 
 两条通道严格分离（台词只走 delta 帧，流末尾的 action 帧只是"已执行动作"的记录）：
   · 台词通道 = SSE 的 delta 帧，只有角色说的话
@@ -142,7 +144,11 @@ class Registry:
         return [m for m in self._mods if self.online(m)]
 
     def actions(self, mod: Optional[str]) -> List[dict]:
-        """该 mod 声明且在线时的动作清单；离线/未知 → 空（不调用动作）。"""
+        """该 mod 声明且在线时的动作清单；离线/未知 → 空（不调用动作）。
+
+        单 mod 视角（兼容 / 单元测试用）：`mod=None` 只在恰好一个在线 mod 时兜底。
+        `/api/talk` 用 `tool_capabilities()` 合并全部在线 mod 的动作。
+        """
         if mod:
             return list(self._mods[mod]["actions"]) if self.online(mod) else []
         online = self.online_mods()
@@ -150,10 +156,44 @@ class Registry:
             return list(self._mods[online[0]]["actions"])
         return []
 
+    def tool_capabilities(self) -> List[dict]:
+        """本回合可用的全部动作：所有在线、给了 execute_url 且声明了动作的 mod 合并。
+
+        命名规则（见 tools.action_tool_name）：
+          · 只有一个 mod 有可执行动作 → 工具名保持裸动作名（老行为，向后兼容）
+          · 多个 mod 有可执行动作 → 工具名 `mod__action`，不同 mod 的同名动作可共存
+        每条 = 原动作声明 + `{name: 工具名, action: 原始动作名, mod, execute_url}`：
+        turn 按条目里的 execute_url / mod 把调用路由回各自的 mod，发给 mod 的 `action`
+        仍是原始动作名（mod 不需要认识命名空间）。
+        保留字动作（remember / recall / check_player_log）始终过滤；同 mod 内同名动作
+        取先声明的。返回顺序 = 注册表顺序（按 mod、按声明序），build_tool_definitions
+        会再按工具名排序保证工具定义前缀稳定。
+        """
+        entries: List[dict] = []
+        mods = [m for m in self.online_mods()
+                if self._mods[m].get("execute_url") and self._mods[m].get("actions")]
+        namespaced = len(mods) > 1
+        taken: set = set()
+        for mod in mods:
+            seen_bare: set = set()
+            for action in self._mods[mod]["actions"]:
+                bare = str((action or {}).get("name", "")).strip()
+                if not bare or bare in tools.RESERVED_TOOLS or bare in seen_bare:
+                    continue
+                seen_bare.add(bare)
+                tool_name = tools.action_tool_name(mod, bare, namespaced, taken)
+                taken.add(tool_name)
+                entry = dict(action)
+                entry.update({"name": tool_name, "action": bare, "mod": mod,
+                              "execute_url": self._mods[mod]["execute_url"]})
+                entries.append(entry)
+        return entries
+
     def execute_url(self, mod: Optional[str]) -> Optional[str]:
         """该 mod 的执行接口地址（协议 §1）；离线 / 未知 / 没给 → None。
 
         没给执行接口 = 该 mod 没有可执行的动作 —— 动作工具不进 LLM 的工具定义。
+        单 mod 视角（兼容 / 单元测试用）：`/api/talk` 走 tool_capabilities() 的条目级路由。
         """
         if mod:
             entry = self._mods.get(mod)
@@ -314,9 +354,10 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
             raise HTTPException(status_code=400,
                                 detail=f"channel 只能是 {' / '.join(chatlog.CHANNELS)}")
         channel = raw_channel
-        # 动作要"能执行"才进 LLM 的工具定义：mod 在线 + 声明过动作 + 给了执行接口（协议 §1）
-        execute_url = ctx.registry.execute_url(mod)
-        capabilities = ctx.registry.actions(mod) if execute_url else []
+        # 动作要"能执行"才进 LLM 的工具定义：合并所有在线 + 给了执行接口的 mod。
+        # 单 mod → 裸动作名（兼容）；多 mod → `mod__action`，每条动作自带 execute_url / mod
+        # 由 turn 按条目路由（协议 §1/§3）。请求里的 mod 只用于心跳与事件按 game 过滤。
+        capabilities = ctx.registry.tool_capabilities()
         llm = ctx.llm_holder["client"]     # 页面换过脑就拿到新的
         timeout = ctx.registry.timeout()
         wants_voice = bool(body.get("voice"))        # 按需输出通道：默认纯文本
@@ -325,7 +366,7 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
         return StreamingResponse(
             turn.stream_turn(llm=llm, npc_id=npc_id, message=message, persona=persona,
                              observation=observation, capabilities=capabilities,
-                             execute_url=execute_url, mod=mod, executor=ctx.executor,
+                             execute_url=None, mod=mod, executor=ctx.executor,
                              lock=ctx.lock_for(npc_id), pending_actions=ctx.pending_actions,
                              wants_voice=wants_voice, save_id=save_id,
                              store_dir=ctx.store_dir, execute_timeout=execute_timeout,
@@ -363,10 +404,11 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
         call_id = (raw_call_id or "").strip()
 
         mod = body.get("mod")
-        if isinstance(mod, str) and mod.strip():
+        mod_value = mod.strip() if isinstance(mod, str) and mod.strip() else None
+        if mod_value:
             # 捎带 mod 也算一次心跳（协议 §1）：长动作执行完回报时，mod 不该被判离线。
             # 只刷新已报到过的 mod；不带 mod 就不猜是哪一个。
-            ctx.registry.touch(mod.strip())
+            ctx.registry.touch(mod_value)
 
         if call_id:
             matched = ctx.pending_actions.resolve(call_id) is not None
@@ -375,7 +417,9 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
                             call_id=call_id)
                 return {"ok": True, "npc_id": npc_id, "entry": None, "matched": False}
         else:
-            matched = ctx.pending_actions.resolve_legacy(npc_id, action) is not None
+            # 旧 mod 不带 call_id：带 mod 时只销该 mod 的登记（多 mod 同名动作不串账）
+            matched = ctx.pending_actions.resolve_legacy(
+                npc_id, action, mod=mod_value) is not None
 
         await ctx.expire_pending_actions()  # 每个回报到达顺手清理过期待定动作（§4）
         log.info("action_result_received", npc_id=npc_id, action=action, ok=ok,

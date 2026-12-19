@@ -97,14 +97,18 @@ class PendingActions:
                 and moment - float(info.get("created_at", moment)) <= ttl]
 
     def find_in_flight(self, npc_id: str, action: str,
-                       params: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+                       params: Optional[Dict[str, Any]] = None,
+                       mod: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """同 NPC 下「动作名 + 参数都相同」的在途条目（`running` / `unknown` 都算），没有 → None。
 
         重复动作保护：LLM 自己重发同一动作会生成**新的** `call_id`，
         `call_id` 幂等拦不住，只能按名 + 参（规范化 JSON 比较）识别。只读，不移除。
+        给了 `mod` 就只匹配同一 mod 的条目 —— 多 mod 同名动作（如都有 cook）互不误判。
         """
         target = _norm_params(params)
         for info in self.alive(npc_id):
+            if mod is not None and info.get("mod") != mod:
+                continue
             if info["action"] == action and _norm_params(info.get("params")) == target:
                 return info
         return None
@@ -113,10 +117,15 @@ class PendingActions:
         """按 `call_id` 精确取出并移除（取不到 = 重复回报 / 已过期 / 未知）。"""
         return self._items.pop(call_id, None)
 
-    def resolve_legacy(self, npc_id: str, action: str) -> Optional[Dict[str, Any]]:
-        """旧 mod（回报不带 `call_id`）：按 `(npc_id, action)` 取最早一条并移除（FIFO）。"""
+    def resolve_legacy(self, npc_id: str, action: str,
+                       mod: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        """旧 mod（回报不带 `call_id`）：按 `(npc_id, action)` 取最早一条并移除（FIFO）。
+
+        给了 `mod` 就只在同一 mod 的登记里取（多 mod 同名动作不串账）；不给按老口径。
+        """
         for call_id, info in self._items.items():
-            if info["npc_id"] == npc_id and info["action"] == action:
+            if (info["npc_id"] == npc_id and info["action"] == action
+                    and (mod is None or info.get("mod") == mod)):
                 del self._items[call_id]
                 return info
         return None

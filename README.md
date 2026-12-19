@@ -7,7 +7,8 @@
 
 - **对话**：按角色卡（persona）生成台词，SSE 流式输出，逐字到端不卡首字
 - **记忆**：记忆卡 + 相关度检索，NPC 需要往事时自己 `recall`，记得玩家说过的事
-- **动作**：动作 = LLM 直接调用的工具。mod 报到声明能力清单（白名单），LLM 只能调用声明过的动作，由服务同步转发给 mod 执行，结果当场写进记忆
+- **动作**：动作 = LLM 直接调用的工具。mod 报到声明能力清单（白名单），LLM 只能调用声明过的动作，由服务同步转发给对应 mod 执行，结果作为工具消息回到本轮上下文（不写记忆卡）
+- **多 mod**：同一回合合并**所有在线且给了执行接口的 mod** 的动作；单 mod 用裸动作名（兼容），多 mod 用 `mod__action` 命名空间，同名动作可共存，调用按条目路由回各自 mod
 - **语音**：可选 TTS 输出通道（装 `edge-tts` 才有声，缺依赖自动降级不出帧）
 - **控制台**：零构建本地 Web 控制台，管理角色卡、记忆卡、聊天记录与关系网
 
@@ -24,7 +25,15 @@
 
 两条通道严格分离：台词只走 SSE `delta` 帧；流末尾的 `action` 帧只是"已执行动作"的记录（带 `ok` / `status` / `call_id`），mod 无需照它做任何事。
 
-动作执行由**大脑**发起：`turn.py` 用 `httpx` POST 到该 mod 报到时给的 `execute_url`（仅收 `http(s)` URL），payload 为 `{npc_id, action, params, mod, call_id}`；mod 在线状态按心跳判断，离线/没声明动作/没给执行接口时，动作工具不会进 LLM 的工具定义。
+动作执行由**大脑**发起：`turn.py` 用 `httpx` POST 到**该动作所属 mod** 报到时给的 `execute_url`（仅收 `http(s)` URL），payload 为 `{npc_id, action, params, mod, call_id}`（`action` 始终是 mod 声明的原始动作名）。mod 在线状态按心跳判断，离线 / 没声明动作 / 没给执行接口的 mod 不贡献动作工具。
+
+多 mod 命名规则（`Registry.tool_capabilities()` + `tools.action_tool_name()`）：
+
+- 本回合**只有一个** mod 有可执行动作 → 工具名保持裸动作名（如 `cook`，老行为兼容）；
+- **多个** mod 有可执行动作 → 工具名 `mod__action`（如 `sims4__cook`、`weather__cook`）；OpenAI / Anthropic 函数名只认 `[A-Za-z0-9_-]` 且 ≤64 字符，非法字符压成 `_`，超长截断加哈希，撞名加 mod 哈希后缀；
+- 保留字动作（`remember` / `recall` / `check_player_log`）始终被过滤；同 mod 内同名动作取先声明的；
+- `/api/talk` 里的 `mod` 只用于心跳与事件按 `game` 过滤，**不再限定动作范围**；
+- SSE `action` 帧带 `mod` 字段标明实际执行的 mod，并带 `action` 字段给出原始动作名（`name` 是工具名）。
 
 ## 执行结果与「不确定」契约
 
@@ -46,7 +55,7 @@
   2. 带 `call_id` 但没命中（重复回报 / 未知 / 已被 TTL 清掉）→ 仍返回 200，`matched=false`
   3. 不带 `call_id`（旧 mod）→ 按 `(npc_id, action)` 取最早一条登记（FIFO），命中与否都返回 200；`matched` 表示是否销掉了登记
 - 待定动作存活上限 `NPC_PENDING_TTL`（默认 120 秒）。`/api/talk` 开始与 `/api/action_result` 到达时各清理一次（回报**先销账、后清理**，TTL 边界秒级迟到的回报仍能命中）；TTL 到点仍没回报 → 只告警（`pending_action_expired`）并移除登记，不写记忆卡。
-- 重复动作保护：同 NPC、同名、同参数的动作还在 `running` / `unknown` → 不下发，回 `deduped`（LLM 重发新 `call_id` 时幂等拦不住，只能按名 + 参识别；参数不同 = 新指令）。
+- 重复动作保护：同 NPC、**同 mod**、同名、同参数的动作还在 `running` / `unknown` → 不下发，回 `deduped`（LLM 重发新 `call_id` 时幂等拦不住，只能按名 + 参识别；参数不同 = 新指令；不同 mod 的同名动作互不误判）。
 - 工具调用轮次上限 3 轮（记忆与动作共用）；用满后追加一个**不带工具**的收尾轮，避免"动作做了、台词一句没有"。`NPC_SILENT_REMEMBER`（默认关）开启后，一轮里只有 `remember` 且台词已出时**当场收尾**（不再多跑一轮）；只有 remember、一句台词没有时，之后各轮不再给记忆工具（动作工具照给，没有动作就不带工具），防止连环 remember。
 
 ## SSE 帧类型
@@ -56,7 +65,7 @@
 | `type` | 载荷 | 何时出现 |
 |---|---|---|
 | `delta` | `{"type":"delta","text":"..."}` | 台词增量，可能多帧；LLM 不可用时是角色卡 `rules` 的兜底回复 |
-| `action` | `{"type":"action","action":{name, params, ok, status, call_id}}` | 本回合已执行的动作记录，可能多帧；`deduped` 不出帧 |
+| `action` | `{"type":"action","action":{name, action, params, ok, status, call_id, mod}}` | 本回合已执行的动作记录，可能多帧；`deduped` 不出帧；`name` 是工具名（多 mod 时为 `mod__action`），`action` 是发给 mod 的原始动作名（只认裸名的 mod 读它），`mod` 是实际执行的 mod |
 | `audio` | `{"type":"audio","audio":"<base64>","voice":"..."}` | 仅 `voice=true`、装了 `edge-tts` 且合成成功时；缺依赖/超时不出帧 |
 | `done` | `{"type":"done"}` | 总在最后 |
 
@@ -209,7 +218,7 @@ NPC 陪伴场景的 system（角色卡 + 规矩）与工具定义逐回合完全
 }
 ```
 
-`mod`、`actions[].name`、`actions[].desc` 必填；`execute_url` 可选（**没给 = 该 mod 没有可执行动作**，动作工具不进 LLM 工具定义）。成功返回 `{ok, mod, actions:[动作名]}`。
+`mod`、`actions[].name`、`actions[].desc` 必填；`execute_url` 可选（**没给 = 该 mod 没有可执行动作**，不贡献动作工具）。成功返回 `{ok, mod, actions:[动作名]}`。`actions[].name` 按 mod 自己的原始动作名声明（不用带命名空间）：单 mod 回合工具名就是它，多 mod 回合由大脑自动加 `mod__` 前缀（见「架构一览」）。
 
 `actions[].params` 的值两种写法都认（形态非法报到即 400）：
 
@@ -224,7 +233,7 @@ NPC 陪伴场景的 system（角色卡 + 规矩）与工具定义逐回合完全
 {"npc_id": "cang", "message": "在吗", "observation": {"time": "傍晚"}, "mod": "sims4", "save_id": "slot1", "voice": false}
 ```
 
-- `npc_id`、`message` 必填且非空；`observation` 任意 JSON/字符串（进【当前情况】块）；`mod` 可选（带上即刷新心跳）；`save_id` 可选（缺省 `default`，非法值 400，长度/字符限制同现有 NPC id 校验）；`voice` 可选（`true` 才尝试合成语音）。
+- `npc_id`、`message` 必填且非空；`observation` 任意 JSON/字符串（进【当前情况】块）；`mod` 可选（带上即刷新心跳，并决定事件按 `game = mod` 过滤；**不限定动作范围** —— 本回合的动作工具始终合并全部在线且给了执行接口的 mod）；`save_id` 可选（缺省 `default`，非法值 400，长度/字符限制同现有 NPC id 校验）；`voice` 可选（`true` 才尝试合成语音）。
 - 玩家行为库按 `save_id` 过滤；请求带 `mod` 时再按 `game = mod` 过滤（同时包含 `game='default'` 的旧数据），不带 `mod` 则不按游戏过滤。推送、【玩家行为记录】目录行与 `check_player_log` 查询用同一口径。
 - 成功返回 SSE（帧类型见上）；响应头含 `X-Mod-Heartbeat-Timeout`（当前心跳阈值秒数）。
 - 同一 NPC 的回合串行（进程内 `asyncio.Lock`），并发请求会排队。
@@ -235,7 +244,7 @@ NPC 陪伴场景的 system（角色卡 + 规矩）与工具定义逐回合完全
 {"npc_id": "cang", "action": "cook", "ok": true, "call_id": "…", "mod": "sims4"}
 ```
 
-`npc_id`、`action`、`ok`（布尔）必填；`call_id`、`mod` 可选（`mod` 用于顺手续心跳）；`note` 仍可传（旧 mod 兼容）但不参与销账。返回 `{ok, npc_id, entry, matched}`：**只销账、不写记忆卡**，`entry` 恒为 `null`（保留字段兼容），`matched` 表示是否命中待定动作。
+`npc_id`、`action`、`ok`（布尔）必填；`call_id`、`mod` 可选（`mod` 用于顺手续心跳；不带 `call_id` 的旧式回报若带 `mod`，只销该 mod 的待定登记，多 mod 同名动作不串账）；`note` 仍可传（旧 mod 兼容）但不参与销账。返回 `{ok, npc_id, entry, matched}`：**只销账、不写记忆卡**，`entry` 恒为 `null`（保留字段兼容），`matched` 表示是否命中待定动作。
 
 ### `POST /api/events`
 

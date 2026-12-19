@@ -9,13 +9,20 @@
 
 白名单即唯一闸门：只有 mod 在 /api/capabilities 声明过的动作才会
 变成工具定义，LLM 不可能调用未声明的动作。
+
+多 mod：`capabilities` 条目由 Registry.tool_capabilities() 合并而来 ——
+`name` 是进 LLM 的工具名（单 mod 裸名；多 mod 为 `mod__action`，见 action_tool_name），
+`action` 是发给 mod 的原始动作名，`mod` / `execute_url` 标明路由目标。
+老调用方只传裸声明（name/desc/params）+ 回合级 execute_url 时照旧工作。
 """
 from __future__ import annotations
 
+import hashlib
 import math
+import re
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from core import config
 from core.logging_config import log
@@ -29,6 +36,53 @@ TOOL_REMEMBER = "remember"
 TOOL_RECALL = "recall"
 TOOL_CHECK_LOG = "check_player_log"
 _RESERVED_TOOLS = frozenset({TOOL_REMEMBER, TOOL_RECALL, TOOL_CHECK_LOG})
+RESERVED_TOOLS = _RESERVED_TOOLS        # 公开别名（server.Registry 过滤保留字动作用）
+
+# LLM 工具名限制：OpenAI / Anthropic 的函数名只认 [A-Za-z0-9_-]，最长 64
+_TOOL_NAME_MAX = 64
+_TOOL_NAME_BAD = re.compile(r"[^A-Za-z0-9_-]+")
+
+
+def _safe_tool_part(text: str) -> str:
+    """任意文本 → 函数名合法片段（非法字符压成下划线；全被清掉时用哈希兜底，保证可区分）。"""
+    safe = _TOOL_NAME_BAD.sub("_", str(text)).strip("_")
+    if safe:
+        return safe
+    return "x" + hashlib.sha1(str(text).encode("utf-8")).hexdigest()[:6]
+
+
+def action_tool_name(mod: str, action: str, namespaced: bool,
+                     taken: Optional[Set[str]] = None) -> str:
+    """mod 声明的动作 → 进 LLM 的工具名。
+
+    - 单 mod（namespaced=False）：裸动作名（老行为，向后兼容）
+    - 多 mod（namespaced=True）：`mod__action` —— 不同 mod 的同名动作可共存
+    - 超长截断并加 6 位哈希（确定性）；与 `taken` 撞名时再加 mod 的 4 位哈希后缀
+    """
+    if namespaced:
+        base = f"{_safe_tool_part(mod)}__{_safe_tool_part(action)}"
+    else:
+        base = str(action).strip()
+    if len(base) > _TOOL_NAME_MAX:
+        digest = hashlib.sha1(base.encode("utf-8")).hexdigest()[:6]
+        base = f"{base[:_TOOL_NAME_MAX - 7]}_{digest}"
+    if taken is not None and base in taken:
+        digest = hashlib.sha1(str(mod).encode("utf-8")).hexdigest()[:4]
+        candidate = f"{base[:_TOOL_NAME_MAX - 5]}_{digest}"
+        n = 2
+        while candidate in taken:
+            candidate = f"{base[:_TOOL_NAME_MAX - 6]}_{digest}{n}"
+            n += 1
+        base = candidate
+    return base
+
+
+def action_execute_url(action: Optional[Dict[str, Any]],
+                       fallback: Optional[str] = None) -> Optional[str]:
+    """动作条目的执行接口：条目自带优先，缺省回落回合级 execute_url（老调用方兼容）。"""
+    url = (action or {}).get("execute_url") or fallback
+    return url or None
+
 
 # 静默工具：调用完不必再逼模型开口（NPC_SILENT_REMEMBER 开启时可提前收尾）。
 # 目前只有 remember —— 它是"顺手记一笔"，不影响台词输出义务。
@@ -205,6 +259,8 @@ def build_tool_definitions(capabilities: Optional[List[dict]] = None,
     capabilities 为空（mod 离线 / 未报到 / 没给执行接口）→ 只给记忆工具（不给动作工具）。
     include_player_log 由调用方（turn 装配段）按 events.has_visible 决定 ——
     该 NPC 没有任何可见玩家行为时不带查询工具。
+    多 mod 时动作条目已由 Registry 起好不重名的工具名（`mod__action`）；
+    这里仍按 name 去重（同名取先声明的，白名单口径）。
     """
     tools = [REMEMBER_TOOL.to_openai_function(), RECALL_TOOL.to_openai_function()]
     if include_player_log:
