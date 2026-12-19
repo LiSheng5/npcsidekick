@@ -25,7 +25,9 @@ def test_root_redirects_to_console(tmp_store, persona_dir, make_app_client):
 
 def test_console_assets_served(tmp_store, persona_dir, make_app_client):
     client = make_app_client()
-    for path in ("/console/", "/console/index.html", "/console/app.js", "/console/styles.css"):
+    for path in ("/console/", "/console/index.html", "/console/app.js", "/console/base.js",
+                 "/console/graph.js", "/console/model_page.js", "/console/pages/play.js",
+                 "/console/styles.css"):
         res = client.get(path)
         assert res.status_code == 200, path
     assert "失控NPC" in client.get("/console/index.html").text

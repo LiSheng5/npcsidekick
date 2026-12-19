@@ -1,0 +1,191 @@
+/* 失控NPC Console · 页面：角色卡。 */
+'use strict'
+// ── 页面：角色卡 ──────────────────────────────────────────
+
+// 新建卡的骨架：除 id 外全是可选的。想怎么写就怎么写，用不上的键直接删掉。
+const NEW_PERSONA_TPL = {
+  id: '', name: '', profile: '', voice: '', relations: [],
+  rules: { replies: {}, fallback: '嗯。' },
+  entity_synonyms: {},
+}
+
+// 与后端 core/paths.py 的 NPC_ID_RE 同口径（Python 的 \w 含中文，JS 用 Unicode 属性转义）。
+// `_` 开头是模板/说明文件的保留前缀，不能当 NPC id。
+const NPC_ID_RE = /^[\p{L}\p{N}_.-]{1,64}$/u
+
+function npcIdProblem(id) {
+  if (!id) return 'id 不能为空'
+  if (id === '.' || id === '..') return 'id 不能是 . 或 ..'
+  if (id.startsWith('_')) return 'id 不能以下划线开头（那是模板/说明文件的保留前缀）'
+  if (!NPC_ID_RE.test(id)) return 'id 只能用字母（含中文）/数字/下划线/点/连字符，长度 1–64'
+  return ''
+}
+
+function fieldHelp() {
+  // 字段说明由 /api/state 下发（单一来源：console_api.PERSONA_FIELD_HELP），前端只渲染
+  const rows = (store.state && store.state.persona_field_help) || []
+  return h('details', { class: 'fld-help' },
+    h('summary', { text: '这些字段怎么填？（点开看中文说明）' }),
+    h('div', { class: 'fld-table-wrap' },
+      h('table', { class: 'fld-table' },
+        h('thead', {},
+          h('tr', {},
+            h('th', { text: '字段' }), h('th', { text: '中文名' }), h('th', { text: '怎么填' }))),
+        h('tbody', {}, rows.map(([key, cn, desc]) => h('tr', {},
+          h('td', {}, h('code', { text: key })),
+          h('td', { text: cn }),
+          h('td', { text: desc })))))))
+}
+
+// 文案由后端下发，前端只展示。
+const keptNote = () => (store.state && store.state.delete_kept_note)
+  || '（数据在 store/ 保留，删卡不连带删记忆）'
+
+async function renderPersonas(view) {
+  view.replaceChildren(pageHead('角色卡', 'personas/{id}.json —— 一张卡一个 NPC；改完保存即生效（示例：personas/_模板.json）'))
+  const box = h('div', { class: 'mem-list' }, stateBlock('', '加载中…'))
+  const newId = h('input', { class: 'input narrow', placeholder: '新 NPC id，如 cang' })
+
+  // 删除用的下拉（不复用 npcSelect —— 那个会顺手改掉当前选中的 NPC）
+  const delSel = h('select', { class: 'input narrow', id: 'persona-del' },
+    store.personas.map((p) => h('option', {
+      value: p.id, text: p.name ? `${p.id} · ${p.name}` : p.id,
+    })))
+  if (store.npcId) delSel.value = store.npcId
+
+  const openSel = npcSelect((id) => openPersona(box, id), store.npcId)
+
+  view.append(
+    h('div', { class: 'filter-row' },
+      h('label', { class: 'hint', for: 'npc-pick', text: '打开：' }), openSel,
+      h('span', { class: 'spacer' }), newId,
+      h('button', {
+        class: 'btn', icon: 'plus', text: '新建',
+        onclick: async () => {
+          const id = newId.value.trim()
+          const problem = npcIdProblem(id)
+          if (problem) { bannerFlash(box, problem, 'error'); return }
+          if (store.personas.some((p) => p.id === id)) {
+            // 已存在：打开现有卡，绝不拿空模板覆盖它
+            newId.value = ''
+            store.npcId = id
+            if (openSel.tagName === 'SELECT') openSel.value = id
+            await openPersona(box, id)
+            bannerFlash(box, `「${id}」已存在，已打开现有角色卡（没有覆盖）`, 'warn')
+            return
+          }
+          await openPersona(box, id, { ...NEW_PERSONA_TPL, id })
+        },
+      })),
+    h('div', { class: 'filter-row' },
+      h('label', { class: 'hint', for: 'persona-del', text: '删除：' }), delSel,
+      h('button', {
+        class: 'btn tiny danger', icon: 'trash', text: '删除这张角色卡',
+        onclick: async () => {
+          const id = delSel.value
+          if (!id) return
+          // 二次确认必须说清"保留什么"（文案来自后端下发）—— 删卡不该连带删记忆
+          const ok = await confirmDialog({
+            title: `删掉角色卡「${id}」？`,
+            message: [keptNote(), `只会删掉 personas/${id}.json，此操作不可撤销。`],
+            confirmText: '删除角色卡',
+            danger: true,
+          })
+          if (!ok) return
+          try {
+            const res = await api(`/api/personas/${encodeURIComponent(id)}`, { method: 'DELETE' })
+            const kept = res.kept || {}
+            store.flash = {
+              text: `已删除角色卡 ${id} —— ${kept.note || keptNote()}（保留了 `
+                    + `${kept.memory_entries ?? '?'} 条记忆、${kept.chat_messages ?? '?'} 条聊天）`,
+              kind: 'ok',
+            }
+            if (store.npcId === id) store.npcId = null
+          } catch (e) {
+            store.flash = { text: `删除失败：${e.message}`, kind: 'error' }
+          }
+          await route()
+        },
+      }),
+      h('span', { class: 'hint', text: keptNote() })),
+    box)
+  await openPersona(box, store.npcId)
+}
+
+async function openPersona(box, npcId, tpl) {
+  if (!npcId) { box.replaceChildren(banner('先建一张角色卡', 'error')); return }
+  // 总是先问服务端：即使点了「新建」也要确认这张卡真的不存在，
+  // 否则列表缓存过期时会拿空模板覆盖真卡。
+  let persona = null
+  let existed = false
+  try {
+    persona = (await api(`/api/personas/${encodeURIComponent(npcId)}`)).persona
+    existed = true
+  } catch (e) {
+    // 只有 404（真没这张卡）才当「新建」进编辑器；其余失败（网络/500/坏响应）
+    // 一律不进编辑器 —— 否则点保存会把真卡覆盖成空模板
+    if (e.status !== 404) {
+      box.replaceChildren(banner(`角色卡加载失败：${e.message}（已禁用保存，避免覆盖真卡）`, 'error'))
+      return
+    }
+  }
+  if (!persona) persona = tpl || { ...NEW_PERSONA_TPL, id: npcId }
+  const existedNotice = tpl && existed
+    ? h('p', { class: 'hint', text: `「${npcId}」已存在，已打开现有角色卡（新建未覆盖）` })
+    : null
+  const initialText = JSON.stringify(persona, null, 2)
+  const area = h('textarea', {
+    class: 'input json-area', rows: '22', value: initialText,
+    spellcheck: 'false', 'aria-label': `personas/${npcId}.json 内容`,
+  })
+  const dirtyBadge = h('span', { class: 'dirty-badge', text: '未保存', style: 'display:none' })
+  const syncDirty = () => { dirtyBadge.style.display = area.value !== initialText ? '' : 'none' }
+
+  const save = async () => {
+    let parsed
+    try { parsed = JSON.parse(area.value) }
+    catch (err) { bannerFlash(box, `JSON 语法错误：${err.message}`, 'error'); return }
+    try {
+      const r = await api(`/api/personas/${npcId}`, { method: 'PUT', body: parsed })
+      store.npcId = r.npc_id || npcId
+      store.flash = { text: `已保存 ${store.npcId}`, kind: 'ok' }
+      await route()          // 重渲染整页：刷新「打开 / 删除」下拉并显示保存结果
+    } catch (e) { bannerFlash(box, e.message, 'error') }
+  }
+
+  const format = () => {
+    let parsed
+    try { parsed = JSON.parse(area.value) }
+    catch (err) { bannerFlash(box, `JSON 语法错误：${err.message}`, 'error'); return }
+    area.value = JSON.stringify(parsed, null, 2)
+    syncDirty()
+  }
+
+  area.addEventListener('input', syncDirty)
+  area.addEventListener('keydown', (ev) => {
+    if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && ev.key.toLowerCase() === 's') {
+      ev.preventDefault()      // 压掉浏览器自带的「保存网页」
+      save()
+    }
+  })
+
+  box.replaceChildren(h('div', { class: 'editor-json' },
+    existedNotice,
+    h('div', { class: 'fld-row editor-bar' },
+      h('span', { class: 'hint', text: `personas/${npcId}.json` }),
+      dirtyBadge,
+      h('span', { class: 'spacer' }),
+      h('button', {
+        class: 'btn', type: 'button', icon: 'format', text: '格式化',
+        title: '把 JSON 按 2 空格缩进重新排版（语法有错会提示）',
+        onclick: format,
+      }),
+      h('button', {
+        class: 'btn primary', type: 'button', icon: 'check', text: '保存',
+        title: '保存（Ctrl+S）',
+        onclick: save,
+      })),
+    area,
+    h('p', { class: 'hint', text: '除 id 外字段全是可选的：写个 profile 自由文本就能跑，用不上的键直接删掉。Ctrl+S 可直接保存；完整示例在 personas/_模板.json（复制 → 改名成你的 id → 改成你的内容）。' }),
+    fieldHelp()))
+}

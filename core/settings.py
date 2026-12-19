@@ -2,7 +2,7 @@
 AgentSettings — 可注入的配置数据类（只保留运行路径真正用到的字段）。
 
 ⚠️ 刻意**不做单例、不做缓存**：`core/config.py` 的每个访问函数都会新建一个实例，
-保证「改环境变量无需重启」的家规（见 `core/config_flags.py` 抬头）。
+保证「改环境变量无需重启」的配置约定（见 `core/config_flags.py` 抬头）。
 唯一例外是 `_default_base_dir()` 的 `@lru_cache`：项目根目录是进程内不变量，
 缓存它不碰任何可热切的配置值。
 """

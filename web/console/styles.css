@@ -1,5 +1,24 @@
-/* 设计系统: minimal / premium / calm —— 白底、深字、细灰边、柔和阴影、大留白。
-   刻意不做: 霓虹、渐变堆叠、发光描边、暗色 cyberpunk。 */
+/* 失控NPC 控制台样式（零构建，单文件维护）。
+   设计系统: minimal / premium / calm —— 白底、深字、细灰边、柔和阴影、大留白。
+   刻意不做: 霓虹、渐变堆叠、发光描边、暗色 cyberpunk。
+
+   分区目录（按出现顺序）：
+     1. 设计变量 / 基础重置 / 细滚动条
+     2. 布局（.app / 侧栏 / 侧栏底部 / 页头 / 指标 / 图标）
+     3. 通用控件（按钮 / 输入框 / 卡片 / 状态 / 提示条）
+     4. 关系网（画布 / 节点 / 连线）与详情面板
+     5. 编辑器
+     6. 记忆卡
+     7. 成本面板
+     8. 通用小按钮 / 提示条 / JSON 视图
+     9. 试对话（含聊天记录页共用气泡样式）
+    10. 关系网说明提示条
+    11. 模型页：卡片内表单行 / 连接方式分段控件
+    12. 站内确认弹窗
+    13. 角色卡页：JSON 编辑器 / 字段说明表
+    14. 窄屏适配
+    15. 动效关键帧与降级
+*/
 :root {
   --bg: #fbfbfd;
   --surface: #ffffff;
@@ -8,7 +27,7 @@
   --border-strong: #d9d9e3;
   --text: #16161a;
   --text-dim: #6b6b76;
-  --text-faint: #74747f;          /* 白底对比度约 4.6:1，过 AA（原 #9a9aa5 只有 2.8:1） */
+  --text-faint: #74747f;          /* 白底对比度约 4.6:1，过 AA */
 
   --accent: #4f46e5;
   --accent-hover: #4338ca;
@@ -62,7 +81,7 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* 细滚动条：面板内滚动（列表 / 检查器 / 调试栏 / 代码框）不再出现系统粗灰条 */
+/* 细滚动条：面板内滚动（列表 / 检查器 / 调试栏 / 代码框）统一用细滚动条 */
 * {
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong) transparent;
@@ -195,6 +214,30 @@ select {
 }
 
 /* ── 侧栏底部 ── */
+
+/* 侧栏底部状态（模型 / 思考档位 / mod 在线数）：
+   左右内边距与导航行同一条基线；小字统一 12px；
+   单行放不下的长值（模型名等）折成省略号，靠 title 补全信息。 */
+.sidebar-foot .kv {
+  padding: 4px var(--row-inset);
+  border-bottom: none;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.sidebar-foot .kv .k {
+  flex: none;
+  width: auto;
+}
+
+.sidebar-foot .kv .v {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .sidebar-foot {
   flex: none;
   margin-top: auto;
@@ -248,7 +291,7 @@ select {
   flex: 1;
 }
 
-/* 指标：标签在上、数值在下（列式），窄了自动折行，标签不再和数字黏在一起 */
+/* 指标：标签在上、数值在下（列式），窄了自动折行，标签与数字分行显示 */
 .metrics {
   display: flex;
   flex-wrap: wrap;
@@ -390,12 +433,12 @@ input[type='checkbox'] {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 16px 18px;              /* 卡片的统一内边距；.mem-row 等特例在各自规则里覆盖 */
+  padding: 16px 18px;              /* 卡片的统一内边距；.mem-row 等特例在各自规则里另行设置 */
   box-shadow: var(--shadow-sm);
 }
 
 /* ── 状态 ── */
-/* 空态不再自带 32px 外边距 —— 外边距统一交给所在容器（.mem-list / .turns 已有内边距） */
+/* 空态不带外边距，外边距统一交给所在容器（.mem-list / .turns 已有内边距） */
 .state {
   margin: 0;
   padding: 40px 32px;
@@ -406,7 +449,7 @@ input[type='checkbox'] {
   background: var(--surface);
 }
 
-/* 加载态：实线卡片 + 转圈，不再和空态共用虚线框 */
+/* 加载态：实线卡片 + 转圈（与空态的虚线框区分） */
 .state.loading {
   display: flex;
   align-items: center;
@@ -486,6 +529,131 @@ input[type='checkbox'] {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
+}
+
+/* 关系网（零依赖 SVG）：.graph-wrap / .graph-canvas / .inspector 沿用上方基础样式 */
+.graph-slot {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  animation: fadeUp var(--dur) var(--ease) both;
+}
+
+/* 画布给个下限，免得矮窗口里 SVG 被压成一条 */
+.graph-slot .graph-canvas {
+  min-height: 320px;
+}
+
+.graph-svg {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: block;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.graph-svg.panning {
+  cursor: grabbing;
+}
+
+.graph-svg .node {
+  cursor: pointer;
+  transition: opacity var(--dur) ease;
+}
+
+.graph-svg .node circle {
+  fill: var(--surface);
+  stroke: var(--border-strong);
+  stroke-width: 1.5;
+  transition: stroke var(--dur-fast), fill var(--dur-fast), stroke-width var(--dur-fast);
+}
+
+.graph-svg .node:hover circle {
+  stroke: var(--accent);
+}
+
+.graph-svg .node.on circle {
+  stroke: var(--accent);
+  stroke-width: 2.5;
+  fill: var(--accent-soft);
+}
+
+.graph-svg .node.synthetic circle {
+  stroke-dasharray: 4 3;
+}
+
+.graph-svg .node.focus circle {
+  stroke: var(--accent);
+  stroke-width: 3;
+}
+
+.graph-svg .node.dimmed {
+  opacity: 0.28;
+}
+
+/* 节点头像（圆形裁剪在 SVG 的 clipPath 里做） */
+.graph-svg .node .face {
+  pointer-events: none;
+}
+
+/* 没头像的占位：「+」+ 一行小字，点开文件选择 */
+.graph-svg .node .add-avatar {
+  cursor: pointer;
+}
+
+.graph-svg .node .plus {
+  font-size: 22px;
+  fill: var(--text-faint);
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+
+.graph-svg .node .add-hint {
+  font-size: 8.5px;
+  fill: var(--text-faint);
+  text-anchor: middle;
+}
+
+.graph-svg .node .add-avatar:hover .plus,
+.graph-svg .node .add-avatar:hover .add-hint {
+  fill: var(--accent);
+}
+
+.graph-svg .node .nm {
+  font-size: 12px;
+  fill: var(--text);
+  text-anchor: middle;
+}
+
+.graph-svg .edge {
+  transition: opacity var(--dur) ease;
+}
+
+.graph-svg .edge line {
+  stroke: var(--border-strong);
+  stroke-width: 1.5;
+  transition: stroke var(--dur-fast);
+}
+
+.graph-svg .edge.dimmed {
+  opacity: 0.25;
+}
+
+.graph-svg .edge .lbl-bg {
+  fill: var(--surface);
+}
+
+.graph-svg .edge .lbl {
+  font-size: 11px;
+  fill: var(--text-dim);
+  text-anchor: middle;
+}
+
+.graph-svg marker path {
+  fill: var(--border-strong);
 }
 
 /* ── 详情面板 ── */
@@ -696,7 +864,7 @@ input[type='checkbox'] {
 }
 
 /* ── 成本面板 ── */
-/* 卡片头：标题在左、操作在右（重置统计不再裸放在卡片外） */
+/* 卡片头：标题在左、操作在右 */
 .card-head {
   display: flex;
   align-items: center;
@@ -882,7 +1050,7 @@ input[type='checkbox'] {
   max-width: var(--content-w);
 }
 
-/* 卡片内的提示条贴着卡片内边距，不再多缩进 32px */
+/* 卡片内的提示条贴着卡片内边距，不额外缩进 */
 .card .banner {
   margin: 0 0 12px;
 }
@@ -939,6 +1107,13 @@ input[type='checkbox'] {
   overflow: hidden;
 }
 
+
+/* 卡片内进度条占满宽度 */
+.card .bar {
+  max-width: none;
+  width: 100%;
+  height: 8px;
+}
 .bar i {
   display: block;
   height: 100%;
@@ -952,7 +1127,7 @@ input[type='checkbox'] {
   color: var(--text-dim);
 }
 
-/* 聊天记录：翻页容器（逐页 prepend，保持 .mem-list 原来的 10px 间距） */
+/* 聊天记录：翻页容器（逐页 prepend，保持 .mem-list 的 10px 间距） */
 .chat-turns {
   display: flex;
   flex-direction: column;
@@ -1144,6 +1319,15 @@ input[type='checkbox'] {
   overflow-y: auto;
 }
 
+/* 试对话右侧调试栏里的分区间距 */
+.play-debug .sec-title {
+  margin-top: 4px;
+}
+
+.play-debug .fld {
+  margin-bottom: 10px;
+}
+
 .dbg-box {
   background: var(--surface-soft);
   border: 1px solid var(--border);
@@ -1173,231 +1357,14 @@ input[type='checkbox'] {
   font-weight: 600;
 }
 
-/* ── 增补（只补新面板用到的修饰类）── */
 
-/* 卡片内进度条占满宽度 */
-.card .bar {
-  max-width: none;
-  width: 100%;
-  height: 8px;
-}
 
-/* 侧栏底部状态（模型 / 思考档位 / mod 在线数）：
-   左右内边距与导航行同一条基线；小字统一 12px；
-   单行放不下的长值（模型名等）折成省略号，靠 title 补全信息。 */
-.sidebar-foot .kv {
-  padding: 4px var(--row-inset);
-  border-bottom: none;
-  gap: 8px;
-  font-size: 12px;
-  line-height: 1.5;
-}
 
-.sidebar-foot .kv .k {
-  flex: none;
-  width: auto;
-}
 
-.sidebar-foot .kv .v {
-  margin-left: auto;
-  font-variant-numeric: tabular-nums;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 
-/* 试对话右侧调试栏里的分区间距 */
-.play-debug .sec-title {
-  margin-top: 4px;
-}
-
-.play-debug .fld {
-  margin-bottom: 10px;
-}
-
-/* 关系网（零依赖 SVG）：.graph-wrap / .graph-canvas / .inspector 沿用上方基础样式 */
-.graph-slot {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  animation: fadeUp var(--dur) var(--ease) both;
-}
-
-/* 画布给个下限，免得矮窗口里 SVG 被压成一条 */
-.graph-slot .graph-canvas {
-  min-height: 320px;
-}
-
-.graph-svg {
-  flex: 1;
-  min-height: 0;
-  width: 100%;
-  display: block;
-  cursor: grab;
-  touch-action: none;
-  user-select: none;
-}
-
-.graph-svg.panning {
-  cursor: grabbing;
-}
-
-/* 工具栏已并入上方 .graph-canvas .toolbar 规则（不再浮在画布上） */
-
-.graph-svg .node {
-  cursor: pointer;
-  transition: opacity var(--dur) ease;
-}
-
-.graph-svg .node circle {
-  fill: var(--surface);
-  stroke: var(--border-strong);
-  stroke-width: 1.5;
-  transition: stroke var(--dur-fast), fill var(--dur-fast), stroke-width var(--dur-fast);
-}
-
-.graph-svg .node:hover circle {
-  stroke: var(--accent);
-}
-
-.graph-svg .node.on circle {
-  stroke: var(--accent);
-  stroke-width: 2.5;
-  fill: var(--accent-soft);
-}
-
-.graph-svg .node.synthetic circle {
-  stroke-dasharray: 4 3;
-}
-
-.graph-svg .node.focus circle {
-  stroke: var(--accent);
-  stroke-width: 3;
-}
-
-.graph-svg .node.dimmed {
-  opacity: 0.28;
-}
-
-/* 节点头像（圆形裁剪在 SVG 的 clipPath 里做） */
-.graph-svg .node .face {
-  pointer-events: none;
-}
-
-/* 没头像的占位：「+」+ 一行小字，点开文件选择 */
-.graph-svg .node .add-avatar {
-  cursor: pointer;
-}
-
-.graph-svg .node .plus {
-  font-size: 22px;
-  fill: var(--text-faint);
-  text-anchor: middle;
-  dominant-baseline: central;
-}
-
-.graph-svg .node .add-hint {
-  font-size: 8.5px;
-  fill: var(--text-faint);
-  text-anchor: middle;
-}
-
-.graph-svg .node .add-avatar:hover .plus,
-.graph-svg .node .add-avatar:hover .add-hint {
-  fill: var(--accent);
-}
-
-.graph-svg .node .nm {
-  font-size: 12px;
-  fill: var(--text);
-  text-anchor: middle;
-}
-
-.graph-svg .edge {
-  transition: opacity var(--dur) ease;
-}
-
-.graph-svg .edge line {
-  stroke: var(--border-strong);
-  stroke-width: 1.5;
-  transition: stroke var(--dur-fast);
-}
-
-.graph-svg .edge.dimmed {
-  opacity: 0.25;
-}
-
-.graph-svg .edge .lbl-bg {
-  fill: var(--surface);
-}
-
-.graph-svg .edge .lbl {
-  font-size: 11px;
-  fill: var(--text-dim);
-  text-anchor: middle;
-}
-
-.graph-svg marker path {
-  fill: var(--border-strong);
-}
-
-/* 角色卡页：字段中文说明表（原生 <details> 折叠，零构建） */
-.fld-help {
-  margin-top: 14px;
-}
-
-.fld-help > summary {
-  cursor: pointer;
-  font-size: 13px;
-  color: var(--text-dim);
-  user-select: none;
-}
-
-.fld-help > summary:hover {
-  color: var(--accent);
-}
-
-/* 窄屏下表格横向滚动，不把页面撑出横向滚动条 */
-.fld-table-wrap {
-  margin-top: 10px;
-  overflow-x: auto;
-}
-
-.fld-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 13px;
-}
-
-.fld-table th,
-.fld-table td {
-  text-align: left;
-  vertical-align: top;
-  padding: 7px 10px;
-  border-bottom: 1px solid var(--border);
-}
-
-.fld-table th {
-  font-weight: 600;
-  color: var(--text-faint);
-}
-
-.fld-table td:nth-child(2) {
-  white-space: nowrap;
-}
-
-.fld-table code {
-  font-size: 11.5px;
-  background: var(--surface-soft);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 1px 6px;
-}
-
-/* ── 卡片内表单行（模型页）────────────────────────────────
+/* ── 模型页：卡片内表单行 / 连接方式分段控件 ──────────────
    .filter-row 既是页面级工具条、也是卡片内表单行：卡片内把页面级的 32px 内边距归零，
-   标签固定 84px 列宽，控件撑满剩余宽度（不再缩在 185px 里截断 placeholder）。 */
+   标签固定 84px 列宽，控件撑满剩余宽度，长 placeholder 不会被截断。 */
 .card .filter-row {
   padding: 0;
   max-width: none;
@@ -1431,7 +1398,7 @@ input[type='checkbox'] {
   flex: none;
 }
 
-/* 连接方式二选一：分段控件（不再和「保存并应用」抢主按钮的视觉权重） */
+/* 连接方式二选一：分段控件（视觉权重低于「保存并应用」主按钮） */
 .seg {
   display: inline-flex;
   flex-wrap: wrap;
@@ -1470,7 +1437,7 @@ input[type='checkbox'] {
   outline-offset: 2px;
 }
 
-/* ── 站内确认弹窗（替代原生 confirm）── */
+/* ── 站内确认弹窗 ── */
 .modal {
   margin: auto;
   padding: 0;
@@ -1536,7 +1503,9 @@ input[type='checkbox'] {
   border-color: #b91c1c;
 }
 
-/* 角色卡 JSON 编辑器：工具条 + 未保存标记 */
+/* ── 角色卡页：JSON 编辑器 / 字段说明表 ── */
+
+/* JSON 编辑器：工具条 + 未保存标记 */
 .editor-bar {
   align-items: center;
 }
@@ -1558,6 +1527,60 @@ input[type='checkbox'] {
   border: 1px solid rgba(217, 119, 6, 0.28);
   white-space: nowrap;
 }
+
+/* 字段中文说明表（原生 <details> 折叠，零构建） */
+.fld-help {
+  margin-top: 14px;
+}
+
+.fld-help > summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--text-dim);
+  user-select: none;
+}
+
+.fld-help > summary:hover {
+  color: var(--accent);
+}
+
+/* 窄屏下表格横向滚动，不把页面撑出横向滚动条 */
+.fld-table-wrap {
+  margin-top: 10px;
+  overflow-x: auto;
+}
+
+.fld-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.fld-table th,
+.fld-table td {
+  text-align: left;
+  vertical-align: top;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.fld-table th {
+  font-weight: 600;
+  color: var(--text-faint);
+}
+
+.fld-table td:nth-child(2) {
+  white-space: nowrap;
+}
+
+.fld-table code {
+  font-size: 11.5px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 1px 6px;
+}
+
 
 /* ── 窄屏适配（控制台以桌面为主；以下保证 1080 以下不挤、不溢出）──
    断点：≤1080 侧栏收窄、工作区上下堆叠；≤860 侧栏收成图标轨（悬停显示标签浮层）。 */

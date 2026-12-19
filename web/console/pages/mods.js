@@ -1,0 +1,60 @@
+/* 失控NPC Console · 页面：Mod / 能力清单。 */
+'use strict'
+// ── 页面：Mod / 能力清单 ──────────────────────────────────
+
+async function renderMods(view) {
+  view.replaceChildren(pageHead('Mod / 能力清单', '白名单即唯一闸门：只有这里声明过、且给了执行接口的动作，大脑才可能调用'))
+  const box = h('div', { class: 'mem-list' }, stateBlock('', '加载中…'))
+  view.append(box)
+
+  const modName = h('input', { class: 'input narrow', placeholder: 'mod 名，如 mygame' })
+  const executeUrl = h('input', {
+    class: 'input',
+    placeholder: 'http://127.0.0.1:8766/execute（执行接口；不填 = 该 mod 没有可执行的动作）',
+  })
+  const actionsJson = h('textarea', {
+    class: 'input', rows: '6',
+    placeholder: '[\n  {"name":"cook","desc":"用厨房做饭","params":{"dish":"菜名(字符串)"}}\n]',
+  })
+  const compose = h('div', { class: 'mem-compose' },
+    h('div', { class: 'fld-row' },
+      h('label', { class: 'fld' }, h('span', { text: '模拟报到（POST /api/capabilities）' }), modName),
+      h('button', {
+        class: 'btn primary', icon: 'broadcast', text: '报到',
+        onclick: async (ev) => {
+          try {
+            const actions = JSON.parse(actionsJson.value || '[]')
+            const body = { mod: modName.value.trim(), actions }
+            if (executeUrl.value.trim()) body.execute_url = executeUrl.value.trim()
+            const r = await api('/api/capabilities', { method: 'POST', body })
+            // 走全局 flash + route()：直接 bannerFlash(box) 会被下面整页重渲染冲掉
+            store.flash = { text: `已登记 ${r.mod}：${r.actions.join(' / ')}`, kind: 'ok' }
+            await route()
+          } catch (e) { bannerFlash(box, e.message, 'error') }
+        },
+      })),
+    h('label', { class: 'fld' }, h('span', { text: '执行接口地址（可选）' }), executeUrl),
+    h('label', { class: 'fld' }, h('span', { text: '动作清单 JSON' }), actionsJson))
+
+  try {
+    const data = await api('/api/capabilities')
+    const mods = Object.entries(data.mods || {})
+    box.replaceChildren(
+      compose,
+      ...(mods.length ? mods.map(([name, m]) => card(
+        h('div', { class: 'sec-title' },
+          h('span', { class: 'dot', style: m.online ? 'background:var(--green)' : 'background:var(--text-faint)' }),
+          ` ${name}　${m.online ? '在线' : '离线（心跳超时 → 不调任何动作）'}　最后心跳 ${fmtAgo(m.last_seen_s_ago)}`),
+        h('div', { class: 'kv' },
+          h('span', { class: 'k', text: '执行接口' }),
+          h('span', { class: 'v', text: m.execute_url || '（没给执行接口 → 大脑不会调它的任何动作）' })),
+        h('div', { class: 'chips' }, (m.actions || []).map((a) => h('span', { class: 'chip', text: a.name }))),
+        ...(m.actions || []).map((a) => h('div', { class: 'kv' },
+          h('span', { class: 'k', text: a.name }),
+          h('span', { class: 'v', text: `${a.desc || ''}${a.params && Object.keys(a.params).length ? `　参数：${Object.entries(a.params).map(([k, v]) => `${k}=${v}`).join('，')}` : ''}` })))))
+        : [card(
+            h('div', { class: 'hint', text: `还没有 mod 报到（心跳超时 ${data.heartbeat_timeout_s}s）。上面表单可以模拟一次报到。` }))]))
+  } catch (e) {
+    box.replaceChildren(loadFail(e))
+  }
+}

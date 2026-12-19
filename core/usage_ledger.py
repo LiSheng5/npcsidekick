@@ -202,6 +202,24 @@ def record(usage: Optional[Usage], model: str, *,
 # ── 读取与聚合 ──────────────────────────────────────────────
 
 
+def _read_tail_lines(path: Path) -> deque:
+    """流式读取账本，只保留最后 `_MAX_SCAN_LINES` 行（deque 固定长度，不把整份账本读进内存）。"""
+    with path.open("r", encoding="utf-8") as fp:
+        return deque(fp, maxlen=_MAX_SCAN_LINES)
+
+
+def _parse_line(raw: str) -> Optional[Dict[str, Any]]:
+    """一行账本 → dict；空行 / 坏 JSON / 非对象 → None（手改坏、写一半崩溃的坏行直接跳过）。"""
+    raw = raw.strip()
+    if not raw:
+        return None
+    try:
+        row = json.loads(raw)
+    except ValueError:
+        return None
+    return row if isinstance(row, dict) else None
+
+
 def summarize(store_dir: Optional[Path] = None) -> LedgerSummary:
     """聚合账本：今日与累计，各按模型分组。
 
@@ -227,23 +245,15 @@ def summarize(store_dir: Optional[Path] = None) -> LedgerSummary:
             ts = ts.replace(tzinfo=timezone.utc)
         return ts.astimezone().date() == today_local
 
-    # 只扫尾部若干行：账本只追加，今日数据几乎总在尾部。deque 只保留最后 N 行，
-    # 避免整份账本读进内存；坏行在下面逐行跳过（手改坏/写一半崩溃）。
+    # 只扫尾部若干行：账本只追加，今日数据几乎总在尾部。
     try:
-        with path.open("r", encoding="utf-8") as fp:
-            lines = deque(fp, maxlen=_MAX_SCAN_LINES)
+        lines = _read_tail_lines(path)
     except OSError:
         return summary
 
     for raw in lines:
-        raw = raw.strip()
-        if not raw:
-            continue
-        try:
-            row = json.loads(raw)
-        except ValueError:
-            continue
-        if not isinstance(row, dict):
+        row = _parse_line(raw)
+        if row is None:
             continue
         model = str(row.get("model") or "")
         if not model:

@@ -53,7 +53,7 @@ _AVATAR_DATA_RE = re.compile(r"^data:image/(png|jpeg|jpg|webp|gif);base64,([A-Za
 DELETE_KEPT_NOTE = ("记忆卡与聊天记录保留（数据在 store/，重建同名卡接着用）"
                     "—— 删卡不该连带删记忆")
 
-# 角色卡字段说明（控制台「角色卡」页帮助表）：经 /api/state 下发，前端只渲染，不再各抄一份。
+# 角色卡字段说明（控制台「角色卡」页帮助表）：经 /api/state 下发，前端只渲染，不各抄一份。
 # personas/_角色卡说明.md 的「字段一览」表是面向用户的详细文档，字段键与中文名必须与这里
 # 保持一致（tests/test_console_api.py 的同步校验会在漂移时报错）。
 PERSONA_FIELD_HELP = [
@@ -200,7 +200,7 @@ def _routes_llm(router: APIRouter, ctx: _ConsoleCtx) -> None:
         不是所有端点都实现 /models，前端拿 error 回落手输模型名，不是错误路径。
         """
         if "models" not in ctx.llm_api:
-            raise HTTPException(status_code=404, detail="后端未挂模型列表接口（旧版本？重启服务）")
+            raise HTTPException(status_code=404, detail="当前服务未提供模型列表接口（可能是旧版后端）→ 请升级并重启后端；仍可手输模型名继续")
         body = await json_body(request)
         if not isinstance(body, dict):
             raise HTTPException(status_code=400, detail="请求体必须是 JSON 对象")
@@ -222,7 +222,7 @@ def _routes_llm(router: APIRouter, ctx: _ConsoleCtx) -> None:
         两个可以一起用：先从端点拉到 id，再来查档案卡补元数据。
         """
         if "catalog" not in ctx.llm_api:
-            raise HTTPException(status_code=404, detail="后端未挂模型目录接口（旧版本？重启服务）")
+            raise HTTPException(status_code=404, detail="当前服务未提供模型目录接口（可能是旧版后端）→ 请升级并重启后端；仍可手输模型名继续")
         take = max(1, min(int(limit or 60), 200))
         cards = await asyncio.to_thread(ctx.llm_api["catalog"], q, provider, take)
         match = None
@@ -245,7 +245,7 @@ def _routes_llm(router: APIRouter, ctx: _ConsoleCtx) -> None:
         页面提示一下就好，别当成错误中断用户正在做的事。
         """
         if "catalog_refresh" not in ctx.llm_api:
-            raise HTTPException(status_code=404, detail="后端未挂模型目录接口（旧版本？重启服务）")
+            raise HTTPException(status_code=404, detail="当前服务未提供模型目录接口（可能是旧版后端）→ 请升级并重启后端；仍可手输模型名继续")
         result = await asyncio.to_thread(ctx.llm_api["catalog_refresh"])
         result["catalog"] = await asyncio.to_thread(ctx.llm_api["catalog_status"])
         return result

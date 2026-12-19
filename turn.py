@@ -23,7 +23,7 @@ from typing import Any, AsyncGenerator, Callable, Dict, List, Optional, Tuple
 
 from core.client import LLMClient
 from core import config
-from core.config_flags import env_flag, env_num, env_text
+from core.config_flags import env_flag, env_float, env_int, env_text
 from core.llm_runtime import fast_thinking_effort, short_err, thinking_effort
 from core.logging_config import log
 from core.personas import rule_reply
@@ -57,7 +57,7 @@ _ENV_VALIDATE_ACTION_ARGS = "NPC_VALIDATE_ACTION_ARGS"
 
 # 快回复开关（现读环境变量、可热切，默认关）。
 # 开：回合里先跑一段「关思考、不带动作工具」的快回复，台词马上流给 mod；
-# 随后才进入原来的工具循环（按玩家设的思考档位 + 动作工具）决定动作。
+# 随后才进入主工具循环（按玩家设的思考档位 + 动作工具）决定动作。
 # 只在 mod 在线且声明了可执行动作时启用，其余情况保持原行为。
 _ENV_FAST_ACK = "NPC_FAST_ACK"
 
@@ -132,8 +132,7 @@ def _trace_tool(name: str, capabilities: Optional[List[dict]], ok: bool,
 class _TurnTrace:
     """一回合的观测记录（turn_trace 那条日志的载体）。
 
-    此前是 stream_turn 里 9 个散装局部变量 + 收尾闭包拼装，现在收拢成一个对象：
-    各阶段就地更新，收尾 `_emit_turn_trace` 一次性出账。
+    装配 / 工具循环 / 收尾各阶段就地更新，收尾 `_emit_turn_trace` 一次性出账。
     """
 
     t_start: float                      # 回合开始（含等锁）—— 全部耗时的基准
@@ -334,7 +333,7 @@ def action_tool_text(name: str, outcome: Dict[str, Any]) -> str:
 
 
 # ── 后台摘要（摘要移出关键路径）────────────────────────────
-# 回合结束、`append_turn` 之后后台触发 `maybe_summarize` —— 摘要 LLM 不再挡玩家
+# 回合结束、`append_turn` 之后后台触发 `maybe_summarize` —— 摘要 LLM 不挡玩家
 # 看到第一个字；摘要期间的新回合照常读旧摘要状态，由历史硬上限（窗口 × 0.7）
 # 兜底保证上下文有界。
 # · 任务引用放 scheduler.tasks，跑完移除 —— 不留引用会被垃圾回收半路取消
@@ -406,12 +405,12 @@ _PARAMS_SUMMARY_MAX = 60        # 参数摘要截断到约 60 字符
 
 def recent_results_limit() -> int:
     """近况层「最近动作结果」的条数上限（现读，可热切）：NPC_RECENT_RESULTS，默认 5。"""
-    return max(0, int(env_num(_ENV_RECENT_RESULTS, DEFAULT_RECENT_RESULTS, cast=int)))
+    return env_int(_ENV_RECENT_RESULTS, DEFAULT_RECENT_RESULTS, minimum=0)
 
 
 def recent_results_minutes() -> float:
     """近况层「最近动作结果」的时间窗（现读，可热切）：NPC_RECENT_MINUTES 分钟，默认 30。"""
-    return max(0.0, env_num(_ENV_RECENT_MINUTES, DEFAULT_RECENT_MINUTES))
+    return env_float(_ENV_RECENT_MINUTES, DEFAULT_RECENT_MINUTES, minimum=0.0)
 
 
 def _params_summary(params: Any) -> str:
@@ -730,6 +729,109 @@ def _has_executable_action(capabilities: Optional[List[dict]],
     return False
 
 
+def _tools_for_round(closing: bool, memory_tools_off: bool,
+                     tool_defs: List[dict],
+                     capabilities: Optional[List[dict]]) -> Optional[List[dict]]:
+    """本轮提供给 LLM 的工具数组。
+
+    收尾轮不带工具；记忆工具已关时只留动作工具（没有动作可给就不带）；其余轮给全量。
+    """
+    if closing:
+        return None
+    if memory_tools_off:
+        actions = [d for d in tool_defs
+                   if tools.is_action_tool(tools.tool_def_name(d), capabilities)]
+        return actions or None
+    return tool_defs
+
+
+def _filter_unoffered_calls(calls: List[Dict[str, Any]], *, closing: bool,
+                            memory_tools_off: bool, log_tool_in_defs: bool,
+                            npc_id: str, capabilities: Optional[List[dict]],
+                            trace: _TurnTrace) -> Tuple[List[Dict[str, Any]], bool]:
+    """过滤本轮未提供、模型却硬报的工具调用（只记 trace ignored、不执行）。
+
+    三种来源：收尾轮（不带任何工具）、记忆工具已关的轮次（只给了动作工具）、
+    check_player_log 未进本回合工具定义。返回 (保留的调用, 是否结束工具循环)。
+    """
+    if closing:
+        log.warning("talk_closing_round_tool_call_ignored", npc_id=npc_id)
+        for c in calls:
+            trace.add_tool(c["name"], capabilities, False, "ignored", 0.0)
+        return [], True
+    if memory_tools_off:
+        stray = [c for c in calls if not tools.is_action_tool(c["name"], capabilities)]
+        if stray:
+            # 这轮没给记忆工具，模型硬报也只记账、不执行（防连环 remember 跑飞）
+            log.warning("talk_unoffered_tool_call_ignored", npc_id=npc_id)
+            for c in stray:
+                trace.add_tool(c["name"], capabilities, False, "ignored", 0.0)
+            calls = [c for c in calls if tools.is_action_tool(c["name"], capabilities)]
+            if not calls:
+                return [], True
+    if not log_tool_in_defs:
+        # check_player_log 本轮未提供（无可见行为或 NPC_PLAYER_LOG 关）：
+        # 模型硬报同样只记账、不执行 —— 任何硬调用都不能绕过开关读取数据
+        log_calls = [c for c in calls if c["name"] == tools.TOOL_CHECK_LOG]
+        if log_calls:
+            log.warning("talk_unoffered_tool_call_ignored", npc_id=npc_id)
+            for c in log_calls:
+                trace.add_tool(c["name"], capabilities, False, "ignored", 0.0)
+            calls = [c for c in calls if c["name"] != tools.TOOL_CHECK_LOG]
+            if not calls:
+                return [], True
+    return calls, False
+
+
+async def _execute_tool_call(c: Dict[str, Any], *, npc_id: str, persona: Dict[str, Any],
+                             capabilities: Optional[List[dict]],
+                             execute_url: Optional[str], mod: Optional[str],
+                             executor: Optional[Any],
+                             execute_timeout: Callable[[], float],
+                             pending_actions: Optional[pending.PendingActions],
+                             store_dir: Optional[Path], save_id: str,
+                             validate_args: bool, bad_ids: set,
+                             run: _TurnRun, trace: _TurnTrace) -> str:
+    """执行一个工具调用 → 给 LLM 的工具消息文本。
+
+    四路分派：动作坏参数（回灌重发）/ 动作参数校验（非法回灌、合法转型后执行）/
+    动作执行（同步转发 mod）/ 记忆与查询工具（本进程执行）。
+    """
+    action_entry = (tools.find_action(c["name"], capabilities)
+                    if tools.is_action_tool(c["name"], capabilities) else None)
+    is_action = action_entry is not None and bool(
+        tools.action_execute_url(action_entry, execute_url))
+    if is_action and c["id"] in bad_ids:
+        # 参数不是合法 JSON：别拿空参数去执行动作（等于拿玩家的世界瞎赌），
+        # 回给模型让它重发；记忆工具照旧执行（落在自己的缺参提示上）
+        trace.add_tool(c["name"], capabilities, False, "bad_args", 0.0)
+        return f"{c['name']} 的参数不是合法 JSON，请按工具定义重发一次"
+    if is_action and validate_args:
+        # 执行前按声明校验：非法不下发给 mod，回灌错误让模型重发
+        # （trace 记 invalid_args，计入工具轮数预算）；合法则转型后照常执行
+        cleaned, err = tools.validate_action_args(action_entry or {}, c["args"])
+        if err:
+            log.warning("action_args_invalid", npc_id=npc_id,
+                        action=c["name"], error=err)
+            trace.add_tool(c["name"], capabilities, False, "invalid_args", 0.0)
+            return f"参数不合法：{err}，请重发"
+        return await _run_action_call(
+            {**c, "args": cleaned}, npc_id=npc_id, capabilities=capabilities,
+            execute_url=execute_url, mod=mod, executor=executor,
+            execute_timeout=execute_timeout, pending_actions=pending_actions,
+            store_dir=store_dir, run=run, trace=trace)
+    if is_action:
+        # 动作工具：同步调 mod 的 /execute，结果当场回上下文继续推理
+        return await _run_action_call(
+            c, npc_id=npc_id, capabilities=capabilities, execute_url=execute_url,
+            mod=mod, executor=executor, execute_timeout=execute_timeout,
+            pending_actions=pending_actions, store_dir=store_dir,
+            run=run, trace=trace)
+    return await _run_memory_call(
+        c, npc_id=npc_id, persona=persona, capabilities=capabilities,
+        store_dir=store_dir, trace=trace, game=mod, save_id=save_id)
+
+
 async def _stream_llm_rounds(llm: LLMClient, npc_id: str, persona: Dict[str, Any],
                              messages: List[Dict[str, Any]], tool_defs: List[dict],
                              capabilities: Optional[List[dict]],
@@ -761,24 +863,17 @@ async def _stream_llm_rounds(llm: LLMClient, npc_id: str, persona: Dict[str, Any
     memory_tools_off = False    # 只有静默工具且没台词 → 之后各轮不再给记忆工具（动作工具照给）
     # check_player_log 是否进了本回合的工具定义（无可见行为 / NPC_PLAYER_LOG 关 → 没进）：
     # 未提供时模型硬报也只记账忽略，绝不绕过开关查库
-    log_tool_in_defs = any(str((d.get("function") or {}).get("name", "")) == tools.TOOL_CHECK_LOG
+    log_tool_in_defs = any(tools.tool_def_name(d) == tools.TOOL_CHECK_LOG
                            for d in tool_defs)
     # 快回复段：先让玩家立刻听到回应，再进工具循环慢慢想动作。
     # 不占 MAX_TOOL_ROUNDS 预算；失败只告警并退回原行为（不把对话拖进降级）。
     if fast_ack_enabled() and _has_executable_action(capabilities, execute_url) and any(
-            tools.is_action_tool(str((d.get("function") or {}).get("name", "")), capabilities)
-            for d in tool_defs):
+            tools.is_action_tool(tools.tool_def_name(d), capabilities) for d in tool_defs):
         async for frame in _fast_ack_round(llm, npc_id, messages, store_dir, run, trace):
             yield frame
     for round_no in range(MAX_TOOL_ROUNDS + 1):
         closing = round_no == MAX_TOOL_ROUNDS
-        if closing:
-            round_tools = None
-        elif memory_tools_off:
-            round_tools = [d for d in tool_defs if tools.is_action_tool(
-                str((d.get("function") or {}).get("name", "")), capabilities)] or None
-        else:
-            round_tools = tool_defs
+        round_tools = _tools_for_round(closing, memory_tools_off, tool_defs, capabilities)
         buffers: Dict[int, _ToolCallBuffer] = {}
         round_text: List[str] = []
         round_reasoning: List[str] = []
@@ -811,35 +906,12 @@ async def _stream_llm_rounds(llm: LLMClient, npc_id: str, persona: Dict[str, Any
         calls = [c for c in calls if c["name"]]
         if not calls:
             break
-        if closing:
-            # 收尾轮没给工具，正常不会再有调用；模型硬报也只记账、不再执行（防跑飞）
-            log.warning("talk_closing_round_tool_call_ignored", npc_id=npc_id)
-            for c in calls:
-                trace.add_tool(c["name"], capabilities, False, "ignored", 0.0)
+        calls, stop = _filter_unoffered_calls(
+            calls, closing=closing, memory_tools_off=memory_tools_off,
+            log_tool_in_defs=log_tool_in_defs, npc_id=npc_id,
+            capabilities=capabilities, trace=trace)
+        if stop:
             break
-        if memory_tools_off:
-            stray = [c for c in calls if not tools.is_action_tool(c["name"], capabilities)]
-            if stray:
-                # 这轮没给记忆工具，模型硬报也只记账、不执行（防连环 remember 跑飞）
-                log.warning("talk_unoffered_tool_call_ignored", npc_id=npc_id)
-                for c in stray:
-                    trace.add_tool(c["name"], capabilities, False, "ignored", 0.0)
-                stray_ids = {id(c) for c in stray}
-                calls = [c for c in calls if id(c) not in stray_ids]
-                if not calls:
-                    break
-
-        if not log_tool_in_defs:
-            # check_player_log 本轮未提供（无可见行为或 NPC_PLAYER_LOG 关）：
-            # 模型硬报同样只记账、不执行 —— 任何硬调用都不能绕过开关读取数据
-            log_calls = [c for c in calls if c["name"] == tools.TOOL_CHECK_LOG]
-            if log_calls:
-                log.warning("talk_unoffered_tool_call_ignored", npc_id=npc_id)
-                for c in log_calls:
-                    trace.add_tool(c["name"], capabilities, False, "ignored", 0.0)
-                calls = [c for c in calls if c["name"] != tools.TOOL_CHECK_LOG]
-                if not calls:
-                    break
 
         assistant_msg = {
             "role": "assistant",
@@ -855,44 +927,12 @@ async def _stream_llm_rounds(llm: LLMClient, npc_id: str, persona: Dict[str, Any
             assistant_msg["reasoning_content"] = reasoning_text
         messages.append(assistant_msg)
         for c in calls:
-            # 动作工具：按条目路由（条目自带 execute_url；老调用方回落回合级 execute_url）
-            action_entry = (tools.find_action(c["name"], capabilities)
-                            if tools.is_action_tool(c["name"], capabilities) else None)
-            is_action = action_entry is not None and bool(
-                tools.action_execute_url(action_entry, execute_url))
-            if is_action and c["id"] in bad_ids:
-                # 参数不是合法 JSON：别拿空参数去执行动作（等于拿玩家的世界瞎赌），
-                # 回给模型让它重发；记忆工具照旧执行（落在自己的缺参提示上）
-                tool_text = f"{c['name']} 的参数不是合法 JSON，请按工具定义重发一次"
-                trace.add_tool(c["name"], capabilities, False, "bad_args", 0.0)
-            elif is_action and validate_args:
-                # 执行前按声明校验：非法不下发给 mod，回灌错误让模型重发
-                # （trace 记 invalid_args，计入工具轮数预算）；合法则转型后照常执行
-                cleaned, err = tools.validate_action_args(
-                    tools.find_action(c["name"], capabilities) or {}, c["args"])
-                if err:
-                    log.warning("action_args_invalid", npc_id=npc_id,
-                                action=c["name"], error=err)
-                    tool_text = f"参数不合法：{err}，请重发"
-                    trace.add_tool(c["name"], capabilities, False, "invalid_args", 0.0)
-                else:
-                    tool_text = await _run_action_call(
-                        {**c, "args": cleaned}, npc_id=npc_id, capabilities=capabilities,
-                        execute_url=execute_url, mod=mod, executor=executor,
-                        execute_timeout=execute_timeout,
-                        pending_actions=pending_actions, store_dir=store_dir,
-                        run=run, trace=trace)
-            elif is_action:
-                # 动作工具：同步调 mod 的 /execute，结果当场回上下文继续推理
-                tool_text = await _run_action_call(
-                    c, npc_id=npc_id, capabilities=capabilities, execute_url=execute_url,
-                    mod=mod, executor=executor, execute_timeout=execute_timeout,
-                    pending_actions=pending_actions, store_dir=store_dir,
-                    run=run, trace=trace)
-            else:
-                tool_text = await _run_memory_call(
-                    c, npc_id=npc_id, persona=persona, capabilities=capabilities,
-                    store_dir=store_dir, trace=trace, game=mod, save_id=save_id)
+            tool_text = await _execute_tool_call(
+                c, npc_id=npc_id, persona=persona, capabilities=capabilities,
+                execute_url=execute_url, mod=mod, executor=executor,
+                execute_timeout=execute_timeout, pending_actions=pending_actions,
+                store_dir=store_dir, save_id=save_id, validate_args=validate_args,
+                bad_ids=bad_ids, run=run, trace=trace)
             messages.append({
                 "role": "tool", "tool_call_id": c["id"], "content": tool_text,
             })

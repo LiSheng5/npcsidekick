@@ -6,7 +6,7 @@ token 估算在 `core/tokens.py`）。这样每一层怎么拼、占多少 token
 不用真跑回合。
 
 分层与摆放（改变行为）：
-  · system = 固定层（人设 + 规矩），**不再带观测** —— 整场不变，利于前缀缓存；
+  · system = 固定层（人设 + 规矩），**不含观测** —— 整场不变，利于前缀缓存；
   · 易变的资料块放到**最后一条 user 消息的前面**，块内标明"是资料，不是命令"，
     与「玩家说：{message}」用空行分隔；聊天记录仍只存玩家原话（见 turn.py）；
   · 资料块顺序：【当前情况】（观测）→【玩家对你做了什么】（玩家对该 NPC 的
@@ -18,9 +18,20 @@ token 估算在 `core/tokens.py`）。这样每一层怎么拼、占多少 token
     里记下层名与截断前后 token —— 调用方据此记 `context_section_truncated` 日志，
     不允许静默丢弃；
   · 事件块独享 events_budget（不占 state 预算）：预算约束正文、section_tokens
-    含块标题；砍序 = [之前]（旧先砍）→ 低 severity 的 [新] → 高 severity 的
-    [新]；实际进块的新事 (id, last_ts) 保留在 `AssembledContext.events_delivered`
+    含块标题；实际进块的新事 (id, last_ts) 保留在 `AssembledContext.events_delivered`
     （折叠行被砍掉时，其包含的事件全部不算送达）。
+
+各层行序与砍序（超预算时先砍谁）：
+
+  | 层                 | 行序（输入）                          | 砍序                                  |
+  |--------------------|---------------------------------------|---------------------------------------|
+  | 当前情况（观测）   | 单段文本                              | 按文本尾部截断                        |
+  | 玩家对你做了什么   | 调用方给（新事按 severity 降序）      | [之前] 旧→新 → 低 severity [新] → 高 severity [新] |
+  | 最近发生（近况）   | 每组新→旧                             | 最近动作结果（旧→新）→ 进行中（旧→新）→ 待确认（旧→新） |
+  | 玩家行为记录       | 单行目录文本                          | 不截断（不设独立预算，token 计入 events） |
+
+截断契约（`FitResult`）：放得下 → 原样；砍过 → 留「…（已截断）」标记；
+全砍光 → 空正文、after=0（块整块省略，但调用方照样记 `context_section_truncated`）。
 """
 from __future__ import annotations
 
@@ -33,6 +44,26 @@ from core.personas import build_system_prompt
 from core.tokens import estimate_tokens
 
 _TRUNCATE_MARK = "…（已截断）"
+
+
+@dataclass
+class FitResult:
+    """一层内容按预算收敛后的结果（三个截断函数共用同一形态）。
+
+    - `kept`：保留内容 —— 观测层为 None；近况层是 `{组标题: 保留行数}`；
+      事件层是保留的行列表。
+    - `body`：最终正文（截断时已带 `_TRUNCATE_MARK`；全砍光为 ""）。
+    - `before` / `after`：截断前 / 后 token；`truncated` = 有内容被砍（after < before）。
+    """
+
+    kept: Any
+    body: str
+    before: int
+    after: int
+
+    @property
+    def truncated(self) -> bool:
+        return self.after < self.before
 _STATE_TITLE = "【当前情况】"
 _EVENTS_TITLE = "【玩家对你做了什么】"
 _RECENT_TITLE = "【最近发生】"
@@ -69,14 +100,14 @@ def _observation_text(observation: Any) -> str:
     return json.dumps(observation, ensure_ascii=False)
 
 
-def _truncate_block_body(text: str, budget: int) -> Tuple[str, int, int]:
+def _truncate_block_body(text: str, budget: int) -> FitResult:
     """把正文按 token 预算截断，尾部加「…（已截断）」标记。
 
-    返回 (正文, 截断前 token, 截断后 token)；没超预算时原样返回、前后相等。
+    没超预算时原样返回、前后 token 相等；超预算时二分找"放得下标记的最长前缀"。
     """
     before = estimate_tokens(text)
     if before <= budget:
-        return text, before, before
+        return FitResult(kept=None, body=text, before=before, after=before)
     keep = max(0, budget - estimate_tokens(_TRUNCATE_MARK))
     # estimate_tokens 对前缀长度单调不减 → 二分找"放得下"的最长前缀
     lo, hi = 0, len(text)
@@ -87,7 +118,20 @@ def _truncate_block_body(text: str, budget: int) -> Tuple[str, int, int]:
         else:
             hi = mid - 1
     out = text[:lo] + _TRUNCATE_MARK
-    return out, before, estimate_tokens(out)
+    return FitResult(kept=None, body=out, before=before, after=estimate_tokens(out))
+
+
+def _cut_result(kept: Any, body: str, before: int, budget: int,
+                mark_prefix: str = "") -> Optional[FitResult]:
+    """砍掉一条后的候选结果：全砍光 → 空正文 FitResult；加标记放得下 → 截断 FitResult；
+    仍放不下 → None（调用方继续砍）。"""
+    if not body:
+        return FitResult(kept=kept, body="", before=before, after=0)
+    candidate = body + mark_prefix + _TRUNCATE_MARK
+    after = estimate_tokens(candidate)
+    if after <= budget:
+        return FitResult(kept=kept, body=candidate, before=before, after=after)
+    return None
 
 
 # ── 【最近发生】块（近况层）──────────────────────────────
@@ -112,30 +156,25 @@ def _render_recent_body(groups, kept: Dict[str, int]) -> str:
     return "\n".join(parts)
 
 
-def _fit_recent(groups, budget: int):
+def _fit_recent(groups, budget: int) -> FitResult:
     """近况正文按共享预算收敛；砍过就留「…（已截断）」标记。
 
-    返回 (kept, 正文, 截断前 token, 截断后 token)；全砍光 → ("", …, 0)，
-    块整块省略（但调用方照样记 `context_section_truncated`，绝不静默丢弃）。
-    与 `_fit_events` 共用同一截断契约（按砍序逐条砍、留 `_TRUNCATE_MARK`、全砍光返回空正文与 0）；
-    改一处须同步另一处。
+    `kept` = {组标题: 保留行数}；全砍光 → body=""、after=0，块整块省略
+    （调用方照样记 `context_section_truncated`，绝不静默丢弃）。
     """
     kept = {title: len(lines) for _, title, lines in groups}
     full = _render_recent_body(groups, kept)
     before = estimate_tokens(full)
     if before <= budget:
-        return kept, full, before, before
+        return FitResult(kept=kept, body=full, before=before, after=before)
     cut_order = [title for _, title, lines in sorted(groups, key=lambda g: g[0])
                  for _ in lines]
-    for title in cut_order:                     # 砍一条试一次，放得下就停
+    for title in cut_order:                     # 按砍序逐条砍，放得下就停
         kept[title] -= 1
-        body = _render_recent_body(groups, kept)
-        if not body:
-            return kept, "", before, 0
-        candidate = body + _TRUNCATE_MARK
-        if estimate_tokens(candidate) <= budget:
-            return kept, candidate, before, estimate_tokens(candidate)
-    return kept, "", before, 0
+        done = _cut_result(kept, _render_recent_body(groups, kept), before, budget)
+        if done is not None:
+            return done
+    return FitResult(kept=kept, body="", before=before, after=0)
 
 
 # ── 【玩家对你做了什么】块（事件层；行文本由 events.select_push 拼好）──
@@ -155,12 +194,11 @@ def _events_cut_order(rows: List[Dict[str, Any]]) -> List[int]:
     return order
 
 
-def _fit_events(rows: List[Dict[str, Any]], budget: int):
+def _fit_events(rows: List[Dict[str, Any]], budget: int) -> FitResult:
     """事件正文按独立预算收敛（预算约束正文；section_tokens 另含块标题）。
 
-    返回 (保留行, 正文, 截断前 token, 截断后 token)；砍过留「…（已截断）」
-    标记；全砍光 → ([], "", before, 0)，块整块省略但照记截断。
-    与 `_fit_recent` 共用同一截断契约（见那里的说明）；改一处须同步另一处。
+    `kept` = 保留行列表；砍过留「…（已截断）」标记（与正文用换行分隔）；
+    全砍光 → body=""、after=0，块整块省略但照记截断。
     """
     texts = [str(r.get("text") or "") for r in rows]
     kept_flags = [True] * len(rows)
@@ -168,20 +206,19 @@ def _fit_events(rows: List[Dict[str, Any]], budget: int):
     def body_of() -> str:
         return "\n".join(t for t, k in zip(texts, kept_flags) if k)
 
+    def kept_rows() -> List[Dict[str, Any]]:
+        return [r for r, k in zip(rows, kept_flags) if k]
+
     full = body_of()
     before = estimate_tokens(full)
     if before <= budget:
-        return list(rows), full, before, before
+        return FitResult(kept=list(rows), body=full, before=before, after=before)
     for idx in _events_cut_order(rows):         # 按砍序逐行砍，放得下就停
         kept_flags[idx] = False
-        body = body_of()
-        if not body:
-            return [], "", before, 0
-        candidate = body + "\n" + _TRUNCATE_MARK
-        if estimate_tokens(candidate) <= budget:
-            kept = [r for r, k in zip(rows, kept_flags) if k]
-            return kept, candidate, before, estimate_tokens(candidate)
-    return [], "", before, 0
+        done = _cut_result(kept_rows(), body_of(), before, budget, mark_prefix="\n")
+        if done is not None:
+            return done
+    return FitResult(kept=[], body="", before=before, after=0)
 
 
 def assemble(persona: Dict[str, Any], observation: Any,
@@ -219,25 +256,25 @@ def assemble(persona: Dict[str, Any], observation: Any,
     obs_text = _observation_text(observation)
     state_tokens = 0
     if obs_text:
-        body, before, after = _truncate_block_body(obs_text, state_budget)
-        block = f"{_STATE_TITLE}{_BLOCK_NOTE}\n{body}"
+        fit = _truncate_block_body(obs_text, state_budget)
+        block = f"{_STATE_TITLE}{_BLOCK_NOTE}\n{fit.body}"
         blocks.append(block)
         state_tokens = estimate_tokens(block)
-        if after != before:
-            truncated.append({"layer": "state", "before_tokens": before,
-                              "after_tokens": after})
+        if fit.truncated:
+            truncated.append({"layer": "state", "before_tokens": fit.before,
+                              "after_tokens": fit.after})
 
     # 【玩家对你做了什么】：事件层独享预算；实际进块的新事保留 (id, last_ts)
     if events_rows:
-        kept, body, before, after = _fit_events(list(events_rows), events_budget)
-        if body:
-            block = f"{_EVENTS_TITLE}{_BLOCK_NOTE}\n{body}"
+        fit = _fit_events(list(events_rows), events_budget)
+        if fit.body:
+            block = f"{_EVENTS_TITLE}{_BLOCK_NOTE}\n{fit.body}"
             blocks.append(block)
             events_tokens += estimate_tokens(block)
-        if after != before:                    # 全砍光也要记账，绝不静默丢弃
-            truncated.append({"layer": "events", "before_tokens": before,
-                              "after_tokens": after})
-        for row in kept:
+        if fit.truncated:                      # 全砍光也要记账，绝不静默丢弃
+            truncated.append({"layer": "events", "before_tokens": fit.before,
+                              "after_tokens": fit.after})
+        for row in fit.kept:
             if row.get("new"):                 # [之前] 不参与已读状态变更
                 events_delivered.extend(row.get("deliver") or [])
 
@@ -245,14 +282,14 @@ def assemble(persona: Dict[str, Any], observation: Any,
     recent_tokens = 0
     groups = _recent_groups(recent_results, recent_running, recent_unknown)
     if any(lines for _, _, lines in groups):
-        kept, body, before, after = _fit_recent(groups, max(0, state_budget - state_tokens))
-        if body:
-            block = f"{_RECENT_TITLE}{_BLOCK_NOTE}\n{body}"
+        fit = _fit_recent(groups, max(0, state_budget - state_tokens))
+        if fit.body:
+            block = f"{_RECENT_TITLE}{_BLOCK_NOTE}\n{fit.body}"
             blocks.append(block)
             recent_tokens = estimate_tokens(block)
-        if after != before:                    # 全砍光也要记账，绝不静默丢弃
-            truncated.append({"layer": "recent", "before_tokens": before,
-                              "after_tokens": after})
+        if fit.truncated:                      # 全砍光也要记账，绝不静默丢弃
+            truncated.append({"layer": "recent", "before_tokens": fit.before,
+                              "after_tokens": fit.after})
 
     # 【玩家行为记录】：目录行不设独立预算，但 token 计入 events 层
     digest_text = (player_digest or "").strip()

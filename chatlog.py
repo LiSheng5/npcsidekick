@@ -5,7 +5,7 @@
     + 历史 + 玩家这句）用到模型上下文窗口的 NPC_SUMMARY_RATIO（默认 40%）时 →
     回合结束后台把旧轮次压成一段摘要，
     存 store/{id}_summary.json，下次拼上下文时放在最前面，只保留最近
-    NPC_SUMMARY_KEEP_RECENT 轮逐字；不再按固定 token 预算砍历史
+    NPC_SUMMARY_KEEP_RECENT 轮逐字；历史不按固定 token 预算砍
     （仅 build_history 的硬上限兜底，见那里的 docstring）
   · 记忆不自动注入上下文（由 NPC 自己 recall）；摘要只保脉络，重要事实由 remember
     落进记忆卡（摘要不替代记忆）
@@ -610,8 +610,8 @@ def build_history(npc_id: str, llm, token_budget: Optional[int] = None,
     （默认 `config.budget_history()` = 窗口 × 0.7），只防摘要失败（LLM 不可用）
     时历史撑爆上下文，正常不会触发。
 
-    `summarize=True`（默认）= 旧行为：拼历史前同步**强制**摘要一次（不看阈值）；
-    turn.py 传 `False` —— 摘要移出回合关键路径，改在回合结束后台按
+    `summarize=True`（默认）= 拼历史前同步**强制**摘要一次（不看阈值）；
+    turn.py 传 `False`：摘要移出回合关键路径，改在回合结束后台按
     本回合提示 token 触发，回合内只读现成的摘要状态。
 
     `reasoning_replay=True` 时把落盘的思考内容作为 `reasoning_content` 带回

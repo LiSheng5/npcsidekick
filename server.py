@@ -44,7 +44,7 @@ from fastapi.staticfiles import StaticFiles
 
 from core.client import LLMClient
 from core.config import context_window, summary_keep_recent, summary_ratio
-from core.config_flags import env_num
+from core.config_flags import env_float
 from core import model_catalog
 from core import usage_ledger
 from core.llm_runtime import (
@@ -71,7 +71,7 @@ import tools
 import tts
 import turn
 
-# 控制台静态资源（零构建：index.html + app.js + styles.css）—— 属代码文件，不随 Paths 注入
+# 控制台静态资源（零构建：index.html + styles.css + 多个按职责拆分的 JS）—— 属代码文件，不随 Paths 注入
 CONSOLE_DIR = Path(__file__).resolve().parent / "web" / "console"
 
 # 不预设厂商：模型名 / key / 端点三件套由用户自配（AGENT_MODEL / NPC_API_KEY / NPC_BASE_URL）
@@ -87,12 +87,12 @@ _ENV_EXECUTE_TIMEOUT = "NPC_EXECUTE_TIMEOUT"
 
 def heartbeat_timeout() -> float:
     """mod 心跳超时（现读，可热切）：NPC_MOD_HEARTBEAT_TIMEOUT 秒，默认 60。"""
-    return max(0.0, env_num(_ENV_HEARTBEAT_TIMEOUT, DEFAULT_HEARTBEAT_TIMEOUT))
+    return env_float(_ENV_HEARTBEAT_TIMEOUT, DEFAULT_HEARTBEAT_TIMEOUT, minimum=0.0)
 
 
 def execute_timeout() -> float:
     """动作执行等待上限（现读，可热切）：NPC_EXECUTE_TIMEOUT 秒，默认 30。"""
-    return max(0.0, env_num(_ENV_EXECUTE_TIMEOUT, DEFAULT_EXECUTE_TIMEOUT))
+    return env_float(_ENV_EXECUTE_TIMEOUT, DEFAULT_EXECUTE_TIMEOUT, minimum=0.0)
 
 
 # ── 角色卡（读取/枚举在 core/personas.py，这里只管 HTTP 口径）──
@@ -147,8 +147,8 @@ class Registry:
     def actions(self, mod: Optional[str]) -> List[dict]:
         """该 mod 声明且在线时的动作清单；离线/未知 → 空（不调用动作）。
 
-        **测试/兼容专用**：生产 `/api/talk` 已改走 `tool_capabilities()` 的条目级路由，
-        不再调用本方法。`mod=None` 只在恰好一个在线 mod 时兜底。
+        **测试/兼容专用**：生产 `/api/talk` 走 `tool_capabilities()` 的条目级路由，
+        不调用本方法。`mod=None` 只在恰好一个在线 mod 时兜底。
         """
         if mod:
             return list(self._mods[mod]["actions"]) if self.online(mod) else []
@@ -194,8 +194,8 @@ class Registry:
         """该 mod 的执行接口地址（协议 §1）；离线 / 未知 / 没给 → None。
 
         没给执行接口 = 该 mod 没有可执行的动作 —— 动作工具不进 LLM 的工具定义。
-        **测试/兼容专用**：生产 `/api/talk` 已改走 `tool_capabilities()` 的条目级路由，
-        不再调用本方法。`mod=None` 只在恰好一个在线 mod 时兜底。
+        **测试/兼容专用**：生产 `/api/talk` 走 `tool_capabilities()` 的条目级路由，
+        不调用本方法。`mod=None` 只在恰好一个在线 mod 时兜底。
         """
         if mod:
             entry = self._mods.get(mod)
@@ -223,8 +223,7 @@ class Registry:
         """全部登记条目的只读视图（含完整动作清单）。
 
         控制台的能力清单页用这个（要展示每条动作的 desc/params）；
-        /api/state 用 state()（只报数量，更紧凑）。此前控制台直接摸 `_mods`
-        私有字段，与 state() 口径还对不齐 —— 现在统一走公开方法。
+        /api/state 用 state()（只报数量，更紧凑）。控制台不直接访问 `_mods`。
         """
         return {m: dict(e) for m, e in self._mods.items()}
 
@@ -540,7 +539,7 @@ def _routes_status(app: FastAPI, ctx: _GameCtx) -> None:
             "npcs": len(persona_ids(ctx.persona_dir)),
             "mods": ctx.registry.state(),
             "heartbeat_timeout_s": ctx.registry.timeout(),
-            # 双端共享值经这里下发（heartbeat_timeout_s 的先例）：前端不再各抄一份
+            # 双端共享值经这里下发（与 heartbeat_timeout_s 同口径）：前端只渲染，不各抄一份
             "avatar_max_bytes": console_api.AVATAR_MAX_BYTES,
             "delete_kept_note": console_api.DELETE_KEPT_NOTE,
             # 角色卡字段说明（帮助表）：单一来源在 console_api，前端只渲染

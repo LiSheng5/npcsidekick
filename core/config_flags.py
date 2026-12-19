@@ -1,6 +1,6 @@
 """NPC_* 环境变量统一读取器。
 
-家规契约: 功能开关默认关（特例：NPC_PROMPT_CACHE / NPC_PLAYER_LOG 默认开，见各开关说明）
+配置约定: 功能开关默认关（特例：NPC_PROMPT_CACHE / NPC_PLAYER_LOG 默认开，见各开关说明）
 + 每次现读可热切 —— 本模块只提供函数, 绝不做 import 时缓存
 （`_WARNED` 只用于非法值告警去重, 不缓存任何配置值）。
 布尔词表统一: ON = {1, true, yes, on}(大小写/空白不敏感), 其余一律 OFF。
@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import os
+from typing import Optional
 
 from core.logging_config import log
 
@@ -46,6 +47,18 @@ def env_num(name: str, default, cast=float):
         warn_once(name, "env_num_invalid_fallback", str(raw)[:40],
                   raw=str(raw)[:40], fallback=str(cast(default)))
         return cast(default)
+
+
+def env_int(name: str, default: int, minimum: Optional[int] = None) -> int:
+    """整数数值项：未设置/空 → default；非法 → default 并告警一次；`minimum` 非空时下限钳制。"""
+    value = int(env_num(name, default, cast=int))
+    return max(minimum, value) if minimum is not None else value
+
+
+def env_float(name: str, default: float, minimum: Optional[float] = None) -> float:
+    """浮点数值项：未设置/空 → default；非法 → default 并告警一次；`minimum` 非空时下限钳制。"""
+    value = float(env_num(name, default))
+    return max(minimum, value) if minimum is not None else value
 
 
 def env_text(name: str, default: str = "") -> str:

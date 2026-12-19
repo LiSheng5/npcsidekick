@@ -454,8 +454,7 @@ class OpenAIProvider(ProviderProtocol):
             # usage 的落点各家不同，两种都要接住：
             #   · 单独一帧：choices 为空、只有 usage（OpenAI / OpenRouter 的 include_usage 约定）
             #   · 挂在最后一个带 choices 的帧上（DeepSeek 实测如此：finish_reason=stop 那一帧）
-            # 以前只在「choices 为空」时取 usage，DeepSeek 的尾帧带着 choices 就被整帧漏掉，
-            # 账本一条都记不上。有 choices 的帧取完 usage 还要继续往下吐 delta。
+            # 有 choices 的帧取完 usage 仍要继续往下处理 delta（不要 continue），否则会漏记账。
             if getattr(event, "usage", None) is not None:
                 usage = Usage.from_any(event.usage)
                 if not event.choices:

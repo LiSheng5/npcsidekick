@@ -129,6 +129,19 @@ def test_summarize_skips_corrupt_lines(tmp_path):
     assert "ok" in s.total
 
 
+def test_summarize_scans_only_tail_lines(tmp_path, monkeypatch):
+    """超过扫描上限的旧行不再计入：deque(maxlen) 只保留账本最后 N 行。"""
+    monkeypatch.setattr(usage_ledger, "_MAX_SCAN_LINES", 3)
+    path = tmp_path / usage_ledger.LEDGER_NAME
+    rows = [{"model": f"m{i}", "prompt_tokens": 1, "completion_tokens": 0,
+             "ts": "2026-12-09T00:00:00+00:00"} for i in range(5)]
+    path.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+
+    s = usage_ledger.summarize(store_dir=tmp_path)
+    assert s.total_calls == 3
+    assert set(s.total) == {"m2", "m3", "m4"}          # 只保留最后 3 行
+
+
 def test_cost_is_none_when_price_unknown(tmp_path, monkeypatch):
     """目录里查不到这个模型 → cost_usd 必须是 None，不能是 0。
 

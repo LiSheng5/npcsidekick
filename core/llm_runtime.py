@@ -5,7 +5,7 @@
   2. `store/llm_config.json`（页面保存的，落盘）
   3. 环境变量（`AGENT_MODEL` / `NPC_API_KEY` / `NPC_BASE_URL` / `NPC_REASONING_EFFORT`）
 
-家规：**每次现读**（不 import 时缓存）—— 页面改完立即生效，环境变量改了也无需重启。
+统一约定：**每次现读**（不在 import 时缓存）—— 页面改完立即生效，环境变量改了也无需重启。
 key 的明文只可能出现在两处：`api_key.txt` 与 `store/llm_config.json`（两者权限由
 `key_perm_hint` 只检测、不代改）；接口与日志一律只给掩码（`mask_secret` / `scrub`）。
 
@@ -155,9 +155,9 @@ def _world_readable_lines(icacls_output: str, path: str = "") -> List[str]:
 def _console_text(raw: Any) -> str:
     """控制台输出 → 文本：先 UTF-8，再系统 ANSI 代码页（中文 Windows = GBK），最后替换。
 
-    icacls 在中文机器上吐 GBK，而本项目按 UTF-8 模式跑 —— 之前用 `text=True`
+    icacls 在中文机器上输出 GBK，而本项目按 UTF-8 模式跑；直接用 `text=True`
     会在子进程读取线程里抛 UnicodeDecodeError（只留一条 warning），权限提示
-    因此永远为空。收字节自己解，两种代码页都能读。
+    因此为空。所以收字节后自己按 UTF-8 / 系统 ANSI 代码页依次解码。
     """
     if isinstance(raw, str):
         return raw

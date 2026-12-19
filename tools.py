@@ -96,6 +96,9 @@ _SILENT_TOOLS = frozenset({TOOL_REMEMBER})
 #     个别网关不认）
 _PARAM_TYPES = frozenset({"string", "integer", "number", "boolean"})
 
+# 下面三个工具描述是喂给模型的规则（不是普通注释）：改措辞属于行为变更，
+# 必须跑 scripts/prompt_compare.py 做 A/B 回归（回复长度 / 句数 / 工具调用率），
+# 并同步更新测试锚点；测试只断言关键锚点，不锁死整段文案。
 REMEMBER_TOOL = ToolSchema(
     name=TOOL_REMEMBER,
     description=("把值得记住的事写进记忆卡。只在确实值得记时才调用（玩家说的重要信息、"
@@ -150,6 +153,16 @@ PLAYER_LOG_TOOL = ToolSchema(
     },
     category="log",
 )
+
+
+def tool_def_name(definition: Any) -> str:
+    """OpenAI 工具定义（`{type, function: {name, ...}}`）→ 工具名；缺字段 / 形状不对 → ""。"""
+    if not isinstance(definition, dict):
+        return ""
+    function = definition.get("function")
+    if not isinstance(function, dict):
+        return ""
+    return str(function.get("name") or "")
 
 
 def is_player_log_tool(name: str) -> bool:

@@ -4,7 +4,7 @@
   1. 没配端点时按模型名认厂商，用内置端点兜底（factory.create_provider）
   2. 判断该走原生 Anthropic 协议还是 OpenAI 兼容路径（is_anthropic_native）
   3. 思考参数的「方言」判定（DeepSeek 系 / OpenAI 官方 / OpenRouter / GLM 各不同）——
-     openai_provider 只消费这里的标签，不再自己按域名重猜一遍
+     openai_provider 只消费这里的标签，不自行按域名重判
 """
 from __future__ import annotations
 
@@ -106,7 +106,7 @@ def detect_base_url(model_name: str, configured_url: str = "") -> str:
     """解析端点：用户配的端点永远优先。
 
     优先级:
-      1. configured_url 非空 → 原样返回（厂商推断不再覆盖它）
+      1. configured_url 非空 → 原样返回（厂商推断不覆盖显式配置）
       2. 未配置 + 认出厂商且有内置端点 → 该端点兜底
       3. 都没有 → 空字符串（= 未配置）
     """

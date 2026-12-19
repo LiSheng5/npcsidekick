@@ -420,6 +420,16 @@ def test_system_prompt_rules_for_short_replies_and_pending():
     assert "台词要短" in prompt and "一到三句" in prompt
     assert "别重复下达" in prompt and "别说成已经做成了" in prompt
 
+def test_system_prompt_rules_keep_runtime_anchors():
+    """规矩段必须保留运行时锚点（测试只断言锚点存在，不锁死整段文案）。"""
+    from core.personas import build_system_prompt
+
+    prompt = build_system_prompt({"identity": "老猎手"})
+
+    for anchor in ("recall", "【最近发生】", "进行中", "待确认"):
+        assert anchor in prompt
+
+
 def test_system_prompt_rules_for_grounding_unknown_details():
     """接地规矩：资料里没有的细节直接说不知道/没看见，不顺着玩家的话或气氛往下编。"""
     from core.personas import build_system_prompt

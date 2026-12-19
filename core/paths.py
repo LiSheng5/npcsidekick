@@ -1,8 +1,8 @@
 """路径注入 —— 运行时数据目录的单一来源。
 
   · `Paths` 只收**运行时数据**目录（store / personas / avatars），
-    由调用方显式注入（`server.create_app(paths=...)`），测试传 `Paths(root=tmp_path)`，
-    不再 monkeypatch 模块级路径常量
+    由调用方显式注入（`server.create_app(paths=...)`），测试传 `Paths(root=tmp_path)`；
+    模块不持有可变的全局路径常量
   · 控制台静态资源（web/console）与 `api_key.txt` 属于**代码/工程文件**，不在此列
   · memory / chatlog / llm_runtime 的函数接受单个目录参数（store_dir），
     None = 工程默认（default_paths()）

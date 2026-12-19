@@ -19,7 +19,7 @@ from collections import OrderedDict
 from typing import Any, Dict, List, Optional
 from uuid import uuid4
 
-from core.config_flags import env_num
+from core.config_flags import env_float
 from core.logging_config import log
 
 # 待定动作存活上限（秒）：超过 = 只告警并移除登记（不下"没做成"的结论；
@@ -30,7 +30,7 @@ _ENV_PENDING_TTL = "NPC_PENDING_TTL"
 
 def pending_ttl() -> float:
     """待定动作存活上限（现读，可热切）：NPC_PENDING_TTL 秒，默认 120。"""
-    return max(0.0, env_num(_ENV_PENDING_TTL, DEFAULT_PENDING_TTL))
+    return env_float(_ENV_PENDING_TTL, DEFAULT_PENDING_TTL, minimum=0.0)
 
 
 def new_call_id() -> str:

@@ -4,8 +4,8 @@ LLM 数据类型 — 请求/响应管道的数据契约。
 StreamChunk: LLM 流式响应的最小单位（provider → client → turn）
 LLMResponse: LLM 非流式响应的封装（provider → client / 摘要等调用方）
 
-放一起的理由：两者同属跨层数据契约；此前 LLMResponse 长在实现层
-（core/client.py）里、抽象层（core/base.py）还要反向 import 它，层次是拧的。
+放一起的理由：两者同属跨层数据契约，统一放在 core 层供 provider / client / turn
+共同引用 —— 契约不定义在实现层，避免抽象层反向依赖具体实现。
 """
 from __future__ import annotations
 

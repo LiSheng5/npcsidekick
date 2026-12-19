@@ -85,7 +85,7 @@ def current_llm_config() -> Dict[str, Any]:
     """现读环境变量解析三件套（端点与模型名每次现读，可热切）。
 
     env 回退链只有一份（core/settings.AgentSettings 的字段默认值），
-    这里直接走 core.config，不再自己 or 一遍。
+    这里直接走 core.config，不重复拼一遍环境变量回退。
     """
     from core import config
 

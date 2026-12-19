@@ -1,7 +1,7 @@
 """
 运行路径真正读取的配置项 —— **每次现读**环境变量。
 
-家规（见 `core/config_flags.py` 抬头）：功能开关默认关（特例：NPC_PROMPT_CACHE /
+配置约定（见 `core/config_flags.py` 抬头）：功能开关默认关（特例：NPC_PROMPT_CACHE /
 NPC_PLAYER_LOG 默认开，见各开关说明）+ 每次现读可热切，**绝不做 import 时缓存**。
 所以这里只提供函数、不提供模块常量：`config.api_key()` 每次都用当刻的环境变量取，
 改环境变量后无需重启。代价是每次调用重建一个 `AgentSettings`（纯读环境变量，可忽略）。
@@ -11,7 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Optional
 
-from core.config_flags import env_flag, env_num, env_text, warn_once
+from core.config_flags import env_flag, env_float, env_int, env_num, env_text, warn_once
 from core.settings import AgentSettings
 
 # 上下文压缩（窗口 × 比例触发）默认值；环境变量每次现读可热切
@@ -120,8 +120,7 @@ def summary_ratio() -> float:
 
 def summary_keep_recent() -> int:
     """压缩后仍逐字保留的最近轮数。NPC_SUMMARY_KEEP_RECENT，默认 3。"""
-    return max(0, int(env_num(_ENV_SUMMARY_KEEP_RECENT, _DEFAULT_SUMMARY_KEEP_RECENT,
-                              cast=int)))
+    return env_int(_ENV_SUMMARY_KEEP_RECENT, _DEFAULT_SUMMARY_KEEP_RECENT, minimum=0)
 
 
 # ── 上下文各层预算（装配层 context.assemble 的入参，由 turn.py 读好再传）──
@@ -139,7 +138,7 @@ _ENV_BUDGET_HISTORY = "NPC_BUDGET_HISTORY"
 
 def budget_state() -> int:
     """观测块预算（token），现读环境变量；负数钳到 0。"""
-    return max(0, int(env_num(_ENV_BUDGET_STATE, DEFAULT_BUDGET_STATE, cast=int)))
+    return env_int(_ENV_BUDGET_STATE, DEFAULT_BUDGET_STATE, minimum=0)
 
 
 def budget_history(store_dir: Optional[Path] = None) -> int:
@@ -151,7 +150,7 @@ def budget_history(store_dir: Optional[Path] = None) -> int:
     失败（LLM 不可用）时历史无限涨、把上下文撑爆。
     """
     default = int(context_window(store_dir) * HISTORY_BUDGET_RATIO)
-    return max(0, int(env_num(_ENV_BUDGET_HISTORY, default, cast=int)))
+    return env_int(_ENV_BUDGET_HISTORY, default, minimum=0)
 
 
 # ── 玩家行为库（事件层）──────────────────────────────────
@@ -159,7 +158,7 @@ def budget_history(store_dir: Optional[Path] = None) -> int:
 # （target_npc 非空，回合推送进提示词）与玩家一般行为（target_npc 为空，
 # check_player_log 按可见性拉取）。这里只放
 # 预算与窗口的读取函数（events.py 现读调用，服务端/turn 侧也各取所需）；
-# 全部现读可热切，与上面各层预算同一套家规。
+# 全部现读可热切，与上面各层预算遵循同一套配置约定。
 DEFAULT_BUDGET_EVENTS = 600
 DEFAULT_EVENT_PUSH_MAX = 8
 DEFAULT_EVENT_RECENT_MAX = 5
@@ -191,40 +190,40 @@ def player_log_enabled() -> bool:
 
 def budget_events() -> int:
     """【玩家对你做了什么】块 token 预算（独立预算，不占 state）；负数钳到 0。"""
-    return max(0, int(env_num(_ENV_BUDGET_EVENTS, DEFAULT_BUDGET_EVENTS, cast=int)))
+    return env_int(_ENV_BUDGET_EVENTS, DEFAULT_BUDGET_EVENTS, minimum=0)
 
 
 def event_push_max() -> int:
     """推送块「新事」条数上限：NPC_EVENT_PUSH_MAX，默认 8。"""
-    return max(0, int(env_num(_ENV_EVENT_PUSH_MAX, DEFAULT_EVENT_PUSH_MAX, cast=int)))
+    return env_int(_ENV_EVENT_PUSH_MAX, DEFAULT_EVENT_PUSH_MAX, minimum=0)
 
 
 def event_recent_max() -> int:
     """推送块「近事」条数上限：NPC_EVENT_RECENT_MAX，默认 5。"""
-    return max(0, int(env_num(_ENV_EVENT_RECENT_MAX, DEFAULT_EVENT_RECENT_MAX, cast=int)))
+    return env_int(_ENV_EVENT_RECENT_MAX, DEFAULT_EVENT_RECENT_MAX, minimum=0)
 
 
 def event_recent_minutes() -> float:
     """「近事」时间窗（分钟）：NPC_EVENT_RECENT_MINUTES，默认 30。"""
-    return max(0.0, env_num(_ENV_EVENT_RECENT_MINUTES, DEFAULT_EVENT_RECENT_MINUTES))
+    return env_float(_ENV_EVENT_RECENT_MINUTES, DEFAULT_EVENT_RECENT_MINUTES, minimum=0.0)
 
 
 def player_log_digest_minutes() -> float:
     """目录行（【玩家行为记录】）统计窗（分钟）：NPC_PLAYER_LOG_DIGEST_MINUTES，默认 120。"""
-    return max(0.0, env_num(_ENV_PLAYER_LOG_DIGEST_MINUTES,
-                            DEFAULT_PLAYER_LOG_DIGEST_MINUTES))
+    return env_float(_ENV_PLAYER_LOG_DIGEST_MINUTES,
+                     DEFAULT_PLAYER_LOG_DIGEST_MINUTES, minimum=0.0)
 
 
 def event_merge_seconds() -> float:
     """事件合并窗口（秒）：NPC_EVENT_MERGE_SECONDS，默认 60。"""
-    return max(0.0, env_num(_ENV_EVENT_MERGE_SECONDS, DEFAULT_EVENT_MERGE_SECONDS))
+    return env_float(_ENV_EVENT_MERGE_SECONDS, DEFAULT_EVENT_MERGE_SECONDS, minimum=0.0)
 
 
 def events_max() -> int:
     """每表条数上限：NPC_EVENTS_MAX，默认 5000（severity>=8 豁免）。"""
-    return max(1, int(env_num(_ENV_EVENTS_MAX, DEFAULT_EVENTS_MAX, cast=int)))
+    return env_int(_ENV_EVENTS_MAX, DEFAULT_EVENTS_MAX, minimum=1)
 
 
 def events_keep_days() -> float:
     """事件保留天数：NPC_EVENTS_KEEP_DAYS，默认 30。"""
-    return max(0.0, env_num(_ENV_EVENTS_KEEP_DAYS, DEFAULT_EVENTS_KEEP_DAYS))
+    return env_float(_ENV_EVENTS_KEEP_DAYS, DEFAULT_EVENTS_KEEP_DAYS, minimum=0.0)

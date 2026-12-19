@@ -140,6 +140,18 @@ def test_tokenize_fallback_without_jieba(monkeypatch):
     assert memory._tokenize("abc123 面") == ["abc123", "面"]  # ASCII 连串当整词
 
 
+def test_runs_of_splits_ascii_and_cjk_runs():
+    assert memory._runs_of("AI助手v2") == [("ascii", "AI"), ("cjk", "助手"), ("ascii", "v2")]
+    assert memory._runs_of("面!abc") == [("cjk", "面"), ("ascii", "abc")]
+    assert memory._runs_of("a!b") == [("ascii", "a"), ("ascii", "b")]   # ASCII 符号丢弃
+
+
+def test_tokenize_fallback_mixed_script(monkeypatch):
+    """中英混排：ASCII 串整词、中文二元组、标点丢弃。"""
+    monkeypatch.setattr(memory, "jieba", None)
+    assert memory._tokenize("AI助手v2，做饭") == ["AI", "助手", "v2", "做饭"]
+
+
 def test_retrieve_without_jieba_bigrams(tmp_store, monkeypatch):
     """没装 jieba 时用字二元组兜底：无空格中文 query 能检索到含相同词的条目。"""
     monkeypatch.setattr(memory, "jieba", None)

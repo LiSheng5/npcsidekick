@@ -259,8 +259,7 @@ class _Usage:
 
     def __init__(self, prompt_tokens: Any = 0, completion_tokens: Any = 0):
         # 收 Any 而非 int：调用方传的是 `usage.get("input_tokens")`，端点不返回
-        # usage 时就是 None。None 由下面的 `or 0` 兜住 —— 行为与标 int 时完全一致，
-        # 只是不再骗类型检查器说「这里一定是 int」。
+        # usage 时就是 None；类型标注如实写 Any，None 由下面的 `or 0` 兜住。
         self.prompt_tokens = int(prompt_tokens or 0)
         self.completion_tokens = int(completion_tokens or 0)
         self.total_tokens = self.prompt_tokens + self.completion_tokens

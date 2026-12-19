@@ -1,0 +1,418 @@
+/* 失控NPC Console · 基础层：小工具 / 接口封装 / 全局状态 / 通用组件 / 成本面板。
+   零构建普通脚本，所有文件共享同一全局作用域；加载顺序见 index.html。 */
+'use strict'
+
+// ── 小工具 ────────────────────────────────────────────────
+
+const $ = (sel, root = document) => root.querySelector(sel)
+const SVG_NS = 'http://www.w3.org/2000/svg'
+
+/** 线性图标：引用 index.html 里的 SVG sprite（#i-*），描边/填充由 .ico 样式统一控制。 */
+function icon(name) {
+  const svg = document.createElementNS(SVG_NS, 'svg')
+  svg.setAttribute('class', 'ico')
+  svg.setAttribute('aria-hidden', 'true')
+  svg.setAttribute('focusable', 'false')
+  const use = document.createElementNS(SVG_NS, 'use')
+  use.setAttribute('href', `#i-${name}`)
+  svg.append(use)
+  return svg
+}
+
+/** h() 与 svgEl() 共用的属性应用。svg=true 跳过 HTML 专属快捷键
+ *  （SVG 的 className 是只读的 SVGAnimatedString，只能走 setAttribute）。 */
+function applyAttrs(node, attrs, svg = false) {
+  if (!attrs) return
+  let iconName = null
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === null || v === undefined || v === false) continue
+    // on* 必须走 addEventListener：写成属性只会得到一个永不调用的函数表达式
+    if (k.startsWith('on') && typeof v === 'function') node.addEventListener(k.slice(2), v)
+    else if (!svg && k === 'class') node.className = v
+    else if (!svg && k === 'text') node.textContent = v
+    else if (!svg && k === 'value') node.value = v
+    else if (!svg && k === 'checked') node.checked = Boolean(v)
+    else if (!svg && k === 'icon') iconName = v
+    else node.setAttribute(k, v)
+  }
+  // 图标在 text 之后插入：textContent 赋值会清空子节点，顺序反了图标会被冲掉
+  if (iconName) node.prepend(icon(iconName))
+}
+
+function h(tag, attrs, ...kids) {
+  const node = document.createElement(tag)
+  applyAttrs(node, attrs)
+  for (const kid of kids.flat()) {
+    if (kid === null || kid === undefined || kid === false) continue
+    node.append(kid instanceof Node ? kid : document.createTextNode(String(kid)))
+  }
+  return node
+}
+
+const fmtClock = (ts) => (ts ? new Date(ts * 1000).toLocaleString('zh-CN', { hour12: false }) : '—')
+
+/** 耗时短写：120ms / 1.2s */
+const fmtMs = (ms) => {
+  const n = Number(ms) || 0
+  return n >= 1000 ? `${(n / 1000).toFixed(1)}s` : `${Math.round(n)}ms`
+}
+
+/** token 数的短写（1048576 → 1M）—— 模型档案卡与窗口提示共用一套口径 */
+const fmtWindow = (n) => (n == null ? '?'
+  : n >= 1000000 ? `${+(n / 1000000).toFixed(1)}M`
+    : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n))
+
+function fmtAgo(sec) {
+  if (sec === null || sec === undefined) return '—'
+  if (sec < 60) return `${sec.toFixed(0)}s 前`
+  if (sec < 3600) return `${(sec / 60).toFixed(0)}m 前`
+  if (sec < 86400) return `${(sec / 3600).toFixed(1)}h 前`
+  return `${(sec / 86400).toFixed(1)}d 前`
+}
+
+/** 运行时长（秒）→ 可读短写：26s / 5m 12s / 2h 05m / 3d 4h */
+function fmtUptime(sec) {
+  if (sec === null || sec === undefined) return '—'
+  const s = Math.max(0, Math.floor(Number(sec) || 0))
+  if (s < 60) return `${s}s`
+  if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`
+  if (s < 86400) return `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m`
+  return `${Math.floor(s / 86400)}d ${Math.floor((s % 86400) / 3600)}h`
+}
+
+/**
+ * 金额（USD）—— 口径只有这一份，面板与摘要行共用。
+ *
+ * null / undefined 一律显示「—」而不是 $0.0000：后端查不到模型价格时给的是 null
+ * （"不知道"），显示成 0 会被读成"这个模型免费"，是错的信号。
+ * 小于 $0.01 时多给两位小数，否则 $0.00 会掩盖真实花费。
+ */
+function fmtCost(v) {
+  if (v === null || v === undefined) return '—'
+  const n = Number(v)
+  if (!Number.isFinite(n)) return '—'
+  if (n === 0) return '$0'
+  if (n < 0.01) return `$${n.toFixed(5)}`
+  if (n < 1) return `$${n.toFixed(4)}`
+  return `$${n.toFixed(2)}`
+}
+
+// ── 接口封装 ──────────────────────────────────────────────────
+
+async function api(path, { method = 'GET', body } = {}) {
+  const opts = { method, headers: {} }
+  if (body !== undefined) {
+    opts.headers['Content-Type'] = 'application/json'
+    opts.body = JSON.stringify(body)
+  }
+  const res = await fetch(path, opts)
+  const text = await res.text()
+  let data = null
+  try { data = text ? JSON.parse(text) : null } catch (_) { data = { raw: text } }
+  if (!res.ok) {
+    const detail = (data && (data.detail || data.error)) || `HTTP ${res.status}`
+    const err = new Error(typeof detail === 'string' ? detail : JSON.stringify(detail))
+    err.status = res.status
+    throw err
+  }
+  return data
+}
+
+/** POST + SSE 逐帧回调（/api/talk 专用）：帧切分/解析集中在这里，
+ *  单帧 JSON 坏了跳过该帧不中断整流；非 2xx 抛错（与 api() 同风格）。
+ *  signal 用于「停止」按钮中止流式读取（AbortError 由调用方识别）。 */
+async function apiSSE(path, body, onFrame, signal) {
+  const res = await fetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal,
+  })
+  if (!res.ok) {
+    const t = await res.text()
+    let detail = t.slice(0, 200)
+    try {
+      const j = JSON.parse(t)
+      detail = j.detail || j.error || detail
+    } catch (_) { /* 非 JSON 就用原文 */ }
+    throw new Error(`HTTP ${res.status} ${typeof detail === 'string' ? detail : JSON.stringify(detail)}`)
+  }
+  const reader = res.body.getReader()
+  const dec = new TextDecoder()
+  let buf = ''
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buf += dec.decode(value, { stream: true })
+    let idx
+    while ((idx = buf.indexOf('\n\n')) >= 0) {
+      const raw = buf.slice(0, idx)
+      buf = buf.slice(idx + 2)
+      for (const line of raw.split('\n')) {
+        if (!line.startsWith('data: ')) continue
+        let frame = null
+        try { frame = JSON.parse(line.slice(6)) } catch (_) { continue }
+        onFrame(frame)
+      }
+    }
+  }
+}
+
+// ── 全局状态（跨页共享）───────────────────────────────────
+
+// flash = 跨页一次性提示（改完配置重渲染后还能看见结果）
+const store = { state: null, personas: [], npcId: null, flash: null }
+
+// 模型与端点由用户自配（AGENT_MODEL / NPC_API_KEY / NPC_BASE_URL）：
+// 配齐 → 显示模型名（悬浮看端点）；没配齐 → 显示"未配置"并说清缺哪几项。
+function llmSummary(state) {
+  const llm = (state && state.llm) || null
+  if (llm && llm.ready === false) {
+    return {
+      ok: false,
+      text: '未配置',
+      title: `缺 ${(llm.missing || []).join('、')} —— 配齐后保存/应用即可（在「模型」页填写，或配好环境变量后重新加载服务）`,
+    }
+  }
+  const model = (llm && llm.model) || (state && state.model) || ''
+  if (model) {
+    const inferred = llm && llm.source === 'inferred' ? '（端点按模型名推断，建议显式配 NPC_BASE_URL）' : ''
+    return { ok: true, text: model, title: (llm && llm.base_url) ? llm.base_url + inferred : '' }
+  }
+  return { ok: false, text: '（无 key，规则回复）', title: '' }
+}
+
+function llmEndpointText(state) {
+  const llm = (state && state.llm) || null
+  if (!llm) return '—'
+  if (!llm.base_url) return `未配置（缺 ${(llm.missing || []).join('、')}）`
+  return llm.source === 'inferred'
+    ? `${llm.base_url}（按模型名推断，建议显式配 NPC_BASE_URL）`
+    : llm.base_url
+}
+
+async function refreshGlobals() {
+  try { store.state = await api('/api/state') } catch (_) { store.state = null }
+  try { store.personas = (await api('/api/personas')).personas || [] } catch (_) { store.personas = [] }
+  if (!store.npcId && store.personas.length) store.npcId = store.personas[0].id
+  const s = store.state
+  const footModel = $('#foot-model')
+  if (!s) {
+    footModel.textContent = '离线'
+  } else {
+    const llm = llmSummary(s)
+    footModel.textContent = llm.text
+    // 底部这一格可能被省略号截断（长模型名），title 至少给回完整文案
+    footModel.title = llm.title || llm.text
+  }
+  $('#foot-effort').textContent = s ? (s.reasoning_effort || '默认') : '—'
+  const mods = s && s.mods ? Object.keys(s.mods) : []
+  const online = mods.filter((m) => s.mods[m].online)
+  $('#foot-mod').textContent = mods.length ? `${online.length}/${mods.length} 在线` : '未报到'
+}
+
+// ── 通用组件 ──────────────────────────────────────────────
+
+/** 标准内边距的卡片容器（内边距在 styles.css 的 .card 里；动作记录卡自带更紧凑的内边距）。 */
+function card(...kids) {
+  return h('div', { class: 'card' }, ...kids)
+}
+
+/** 列表页加载失败的统一占位。 */
+const loadFail = (e) => banner(`加载失败：${e.message}`, 'error')
+
+/** 页头右上角的「刷新」—— 8 个页面统一在这里生成，图标与文案只有一份。 */
+function refreshBtn() {
+  return h('button', { class: 'btn', icon: 'refresh', text: '刷新', onclick: () => route() })
+}
+
+function pageHead(title, desc, ...right) {
+  return h('div', { class: 'page-head' },
+    h('div', { class: 'page-title' }, h('h1', { text: title }), h('p', { text: desc })),
+    ...right, refreshBtn())
+}
+
+/** 改按钮文案但保留前置图标（直接赋 textContent 会把 .ico 子节点一起清掉）。 */
+function setLabel(btn, text) {
+  for (const n of [...btn.childNodes]) if (n.nodeType === Node.TEXT_NODE) n.remove()
+  btn.append(document.createTextNode(text))
+}
+
+function stateBlock(kind, text) {
+  if (text === '加载中…') {
+    return h('div', { class: 'state loading', role: 'status', 'aria-live': 'polite' },
+      h('span', { class: 'spinner', 'aria-hidden': 'true' }), h('p', { text }))
+  }
+  return h('div', { class: kind === 'error' ? 'state error' : 'state' }, h('p', { text }))
+}
+
+function banner(text, kind) {
+  const k = kind || 'ok'
+  return h('div', { class: `banner ${k}`, role: k === 'error' ? 'alert' : 'status', text })
+}
+
+/**
+ * 站内确认弹窗（替代原生 confirm）：返回 Promise<boolean>。
+ * opts: { title, message, confirmText, cancelText, danger }
+ *   message 可为字符串或字符串数组（每项一段）；cancelText 传 null 只留确认按钮（提示用）。
+ * Esc / 点遮罩 = 取消；默认焦点落在「取消」，避免回车误触破坏性操作。
+ */
+function confirmDialog({ title, message, confirmText = '确定', cancelText = '取消', danger = false }) {
+  return new Promise((resolve) => {
+    const dlg = h('dialog', { class: 'modal', 'aria-label': title })
+    let settled = false
+    const finish = (ok) => {
+      if (settled) return
+      settled = true
+      if (dlg.open) dlg.close()
+      dlg.remove()
+      resolve(ok)
+    }
+    const cancelBtn = cancelText === null ? null : h('button', {
+      class: 'btn', type: 'button', text: cancelText, onclick: () => finish(false),
+    })
+    const okBtn = h('button', {
+      class: danger ? 'btn danger-solid' : 'btn primary',
+      type: 'button', text: confirmText, onclick: () => finish(true),
+    })
+    const paras = (Array.isArray(message) ? message : [message])
+      .filter(Boolean)
+      .map((t) => h('p', { class: 'modal-msg', text: t }))
+    dlg.append(h('div', { class: 'modal-card' },
+      h('h2', { class: 'modal-title', text: title }),
+      ...paras,
+      h('div', { class: 'modal-actions' }, cancelBtn, okBtn)))
+    dlg.addEventListener('cancel', (e) => { e.preventDefault(); finish(false) })   // Esc
+    dlg.addEventListener('click', (e) => { if (e.target === dlg) finish(false) })  // 点遮罩
+    document.body.append(dlg)
+    dlg.showModal()
+    ;(cancelBtn || okBtn).focus()
+  })
+}
+
+function npcSelect(onChange, value) {
+  if (!store.personas.length) {
+    return h('div', { class: 'hint', text: '还没有角色卡 —— 去「角色卡」页新建一个 personas/{id}.json' })
+  }
+  const sel = h('select', { class: 'input narrow', id: 'npc-pick' },
+    store.personas.map((p) => h('option', {
+      value: p.id, text: p.name ? `${p.id} · ${p.name}` : p.id,
+    })))
+  sel.value = value || store.npcId || store.personas[0].id
+  sel.addEventListener('change', () => { store.npcId = sel.value; onChange(sel.value) })
+  return sel
+}
+
+// ── 成本面板（/api/state 的 usage 字段）─────────────────────
+
+/**
+ * 一个模型分组的用量行。
+ *
+ * cost_usd 为 null 时只显示 token 数，并在 title 里说清原因 —— 不显示 $0，
+ * 否则用户会以为这个模型免费。
+ */
+function usageModelRow(m) {
+  const hasPrice = m.cost_usd !== null && m.cost_usd !== undefined
+  const cache = m.cache_read_tokens
+    ? `　缓存读 ${fmtWindow(m.cache_read_tokens)}`
+    : ''
+  return h('div', { class: 'kv' },
+    h('span', { class: 'k usage-model', text: m.model, title: m.model }),
+    h('span', { class: 'v' },
+      `${m.calls} 次　${fmtWindow(m.total_tokens)} token${cache}`,
+      h('b', {
+        class: hasPrice ? 'usage-cost' : 'usage-cost none',
+        text: hasPrice ? fmtCost(m.cost_usd) : '无价格数据',
+        title: hasPrice
+          ? `输入 ${fmtWindow(m.prompt_tokens)} / 输出 ${fmtWindow(m.completion_tokens)}`
+          : '模型目录里查不到这个模型的价格，所以只统计 token、不估算费用',
+      })))
+}
+
+/** 一个时间段（今日 / 累计）的汇总块 —— 放进 usagePanel 的一张卡片里并排。 */
+function usageGroup(title, group, hint) {
+  if (!group || !group.calls) {
+    return h('div', { class: 'usage-group' },
+      h('div', { class: 'sec-title', text: title }),
+      h('div', { class: 'hint', text: hint || '还没有调用记录' }))
+  }
+  const unpriced = (group.models || []).filter((m) => m.cost_usd === null).length
+  return h('div', { class: 'usage-group' },
+    h('div', { class: 'sec-title', text: title }),
+    h('div', { class: 'metrics usage-metrics' },
+      h('div', null, '调用', h('b', { text: `${group.calls} 次` })),
+      h('div', null, 'token', h('b', { text: fmtWindow(group.total_tokens) })),
+      h('div', null, '估算费用', h('b', {
+        class: group.cost_usd === null ? 'usage-cost none' : 'usage-cost',
+        text: fmtCost(group.cost_usd),
+        title: group.cost_usd === null
+          ? '所有调用都查不到模型价格 —— 只能给 token 数'
+          : '按 OpenRouter 挂牌价估算，非实际账单',
+      }))),
+    // 有模型查不到价 → 说清楚，别让"费用"这一格看起来像全额
+    unpriced
+      ? h('p', { class: 'hint', text: `其中 ${unpriced} 个模型在目录里查不到价格，只统计了 token、未计入费用。` })
+      : null,
+    (group.models || []).map(usageModelRow))
+}
+
+/** 总览页的花费一行摘要 —— 明细与重置在「模型」页。 */
+function usageSummaryLine(usage) {
+  if (!usage) {
+    return h('div', { class: 'hint', text: '当前服务未返回 usage 字段（可能是旧版后端）—— 升级并重启后端后可见' })
+  }
+  const t = usage.today || {}
+  const all = usage.total || {}
+  if (!all.calls) {
+    return h('div', { class: 'hint', text: '还没有调用记录 —— 聊一句就有了（详见「模型」页）' })
+  }
+  return h('div', null,
+    h('div', { class: 'kv' },
+      h('span', { class: 'k', text: '今日' }),
+      h('span', { class: 'v', text: t.calls
+        ? `${t.calls} 次　${fmtWindow(t.total_tokens)} token　${fmtCost(t.cost_usd)}`
+        : '今天还没调用过' })),
+    h('div', { class: 'kv' },
+      h('span', { class: 'k', text: '累计' }),
+      h('span', { class: 'v', text: `${all.calls} 次　${fmtWindow(all.total_tokens)} token　${fmtCost(all.cost_usd)}` })),
+    h('p', { class: 'hint', text: '费用按 OpenRouter 挂牌价估算，非实际账单；按模型分组与重置见「模型」页。' }))
+}
+
+/**
+ * 成本面板 —— 今日 + 累计并排在一张卡片里。
+ * `onReset` 传进来才显示「重置统计」按钮（只有模型页给，避免总览页误触）。
+ */
+function usagePanel(usage, onReset) {
+  if (!usage) {
+    return card(
+      h('div', { class: 'sec-title', text: '花费' }),
+      h('div', { class: 'hint', text: '当前服务未返回 usage 字段（可能是旧版后端）—— 升级并重启后端后可见' }))
+  }
+  // 估算口径的免责声明 —— 后端也在 note 里给了，前端只负责显示
+  return card(
+    h('div', { class: 'card-head' },
+      h('div', { class: 'sec-title', text: '花费（估算）' }),
+      onReset ? h('button', {
+        class: 'btn tiny', icon: 'rotate', text: '重置统计',
+        title: '清空 store/usage_ledger.jsonl（只清花费统计，不动聊天记录与记忆）',
+        onclick: onReset,
+      }) : null),
+    h('div', { class: 'usage-grid' },
+      usageGroup('今日', usage.today, '今天还没有调用过 LLM'),
+      usageGroup('累计', usage.total, '还没有任何调用记录 —— 聊一句就有了')),
+    usage.note ? h('p', { class: 'hint usage-note', text: usage.note }) : null)
+}
+
+// ── 一次性提示（各页面共用）──────────────────────────────
+
+const FLASH_MS = 4000        // 一次性提示的停留时长
+
+function bannerFlash(host, text, kind) {
+  const b = banner(text, kind)
+  host.prepend(b)
+  // 先淡出再移除，避免 4 秒后「啪」地消失
+  setTimeout(() => {
+    b.classList.add('leaving')
+    setTimeout(() => b.remove(), 220)
+  }, FLASH_MS)
+}

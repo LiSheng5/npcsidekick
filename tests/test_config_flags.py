@@ -52,6 +52,19 @@ def test_env_num_unset_or_empty_stays_quiet(monkeypatch):
     assert calls == []
 
 
+def test_env_int_and_float_clamp_minimum(monkeypatch):
+    """env_int / env_float：传 minimum 时下限钳制，不传保持原值；未设置回落默认。"""
+    monkeypatch.setenv("NPC_TEST_INT", "-5")
+    monkeypatch.setenv("NPC_TEST_FLOAT", "-1.5")
+    assert config_flags.env_int("NPC_TEST_INT", 7, minimum=0) == 0
+    assert config_flags.env_int("NPC_TEST_INT", 7) == -5
+    assert config_flags.env_float("NPC_TEST_FLOAT", 2.5, minimum=0.0) == 0.0
+    assert config_flags.env_float("NPC_TEST_FLOAT", 2.5) == -1.5
+
+    monkeypatch.delenv("NPC_TEST_INT")
+    assert config_flags.env_int("NPC_TEST_INT", 7, minimum=1) == 7
+
+
 def test_summary_ratio_clamped_with_warning(monkeypatch):
     """NPC_SUMMARY_RATIO 超出 [0,1] 钳到边界，同样告警不静默。"""
     calls = _capture(monkeypatch)

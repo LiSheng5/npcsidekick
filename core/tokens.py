@@ -1,7 +1,7 @@
 """token 估算（纯本地确定性，只用于量级判断，不求精确）。
 
-此前长在 chatlog（持久层）里、context（装配层）又反过来 import chatlog 取用，
-两头拧着 —— 下沉到 core 后两模块都只依赖 core。
+放在 core 层供 chatlog（持久层）与 context（装配层）共同使用：两边都只依赖 core，
+持久层与装配层之间不互相 import。
 """
 from __future__ import annotations
 

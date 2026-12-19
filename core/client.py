@@ -20,7 +20,7 @@ import asyncio
 import time
 from typing import Any, AsyncGenerator, Dict, List, Optional, TYPE_CHECKING
 
-from core.config_flags import env_text, warn_once
+from core.config_flags import env_flag, env_text, warn_once
 from core.types import LLMResponse, StreamChunk
 from core.logging_config import log
 from core import config
@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     from core.base import ProviderProtocol
 
 # ── 网关抖动重试 ──
-# 开关: NPC_LLM_RETRY=1 才启用（代码默认关 — 家规）。每次调用现读环境变量，可热切。
+# 开关: NPC_LLM_RETRY=1 才启用（默认关）。每次调用现读环境变量，可热切。
 # 节奏: 默认最多补试 2 次，等待 2s/6s（默认最坏多等 8s；单次请求超时 60s，
 #       重试等待叠加后总耗时可能超过 60s —— 没有全局 talk 预算兜底）。
 #       NPC_LLM_RETRY_DELAYS="3,9" 可自定义（无条数上限）。
@@ -65,13 +65,11 @@ def _is_retryable(exc: BaseException) -> bool:
 
 def llm_retry_enabled() -> bool:
     """重试开关（现读环境变量，可热切）。"""
-    from core.config_flags import env_flag
     return env_flag("NPC_LLM_RETRY")
 
 
 def _chat_with_retry(provider: "ProviderProtocol", kwargs: Dict[str, Any]) -> "LLMResponse":
-    from core.config_flags import env_flag
-    delays = _retry_delays() if env_flag("NPC_LLM_RETRY") else []
+    delays = _retry_delays() if llm_retry_enabled() else []
     attempt = 0
     while True:
         try:

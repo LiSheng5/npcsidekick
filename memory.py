@@ -19,7 +19,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from core.config_flags import env_num
+from core.config_flags import env_float
 from core.logging_config import log
 from core.paths import require_npc_id, resolve_store
 
@@ -36,7 +36,7 @@ DEFAULT_CATEGORY = "general"
 # "参数未显式传入"哨兵（与显式传默认值区分开，remember_entry 用）
 _UNSET: Any = object()
 
-# ── 分词（jieba 可选依赖，缺失时优雅降级 —— 零惩罚哲学）──────
+# ── 分词（jieba 是可选依赖，缺失时自动降级到内置切词）──────
 try:                                    # pragma: no cover - 取决于环境
     import jieba  # type: ignore
 except ImportError:                     # pragma: no cover
@@ -45,33 +45,48 @@ except ImportError:                     # pragma: no cover
 _PUNCT = "，。？！、；：,.;:!? \t\r\n（）()「」『』\"'“”‘’—…·/\\"
 
 
+def _runs_of(segment: str) -> List[Tuple[str, str]]:
+    """把一段文本切成连续的同类片段：("ascii", 字母数字串) / ("cjk", 连续非 ASCII 字符)。
+
+    规则：ASCII 字母数字归为 ("ascii", …)，其余非 ASCII 字符归为 ("cjk", …)；
+    其它 ASCII 标点/符号充当分隔符并丢弃（中文标点在 `_tokenize` 里已先换成空格）。
+    返回值如 `"AI助手v2"` → `[("ascii", "AI"), ("cjk", "助手"), ("ascii", "v2")]`。
+    """
+    runs: List[Tuple[str, str]] = []
+    kind = ""
+    buf = ""
+    for ch in segment:
+        if ch.isascii() and ch.isalnum():
+            ch_kind = "ascii"
+        elif not ch.isascii():
+            ch_kind = "cjk"
+        else:
+            ch_kind = ""
+        if not ch_kind:                 # 标点/符号：收束当前片段
+            if buf:
+                runs.append((kind, buf))
+                buf = ""
+            continue
+        if ch_kind == kind:
+            buf += ch
+        else:
+            if buf:
+                runs.append((kind, buf))
+            kind, buf = ch_kind, ch
+    if buf:
+        runs.append((kind, buf))
+    return runs
+
+
 def _fallback_tokens(text: str) -> List[str]:
-    """没装 jieba 时的兜底切词：按标点和空白切段后——
+    """没装 jieba 时的兜底切词：按空白切段后——
     连续的 ASCII 字母数字当一个词，连续的中日韩字符取字二元组
     （长度 1 的片段保留该单字）。
     """
     tokens: List[str] = []
     for seg in text.split():
-        runs: List[tuple] = []
-        cur, kind = "", None
-        for ch in seg:
-            k = ("ascii" if ch.isascii() and ch.isalnum()
-                 else "cjk" if not ch.isascii() else None)
-            if k is None:
-                if cur:
-                    runs.append((kind, cur))
-                    cur, kind = "", None
-                continue
-            if k == kind:
-                cur += ch
-            else:
-                if cur:
-                    runs.append((kind, cur))
-                cur, kind = ch, k
-        if cur:
-            runs.append((kind, cur))
-        for k, chunk in runs:
-            if k == "ascii" or len(chunk) == 1:
+        for kind, chunk in _runs_of(seg):
+            if kind == "ascii" or len(chunk) == 1:
                 tokens.append(chunk)
             else:
                 tokens.extend(chunk[i:i + 2] for i in range(len(chunk) - 1))
@@ -281,7 +296,7 @@ def remember_entry(npc_id: str, content: str,
 
 def _recall_min_rel() -> float:
     """recall 相关度门槛（现读，可热切）：NPC_MEM_RECALL_MIN_REL，默认 RECALL_MIN_REL。"""
-    return max(0.0, float(env_num("NPC_MEM_RECALL_MIN_REL", RECALL_MIN_REL)))
+    return env_float("NPC_MEM_RECALL_MIN_REL", RECALL_MIN_REL, minimum=0.0)
 
 
 def retrieve(npc_id: str, query: str, top_k: int = 5,
