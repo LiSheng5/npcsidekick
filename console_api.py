@@ -480,7 +480,7 @@ def _routes_memory(router: APIRouter, ctx: _ConsoleCtx) -> None:
         body = await json_body(request)
         content = body.get("content")
         if not isinstance(content, str) or not content.strip():
-            raise HTTPException(status_code=400, detail="字段 content 必填且必须是非空字符串")
+            raise HTTPException(status_code=400, detail="内容（字段 content）必填且必须是非空字符串")
         importance = body.get("importance", memory.DEFAULT_IMPORTANCE)
         category = body.get("category") or memory.DEFAULT_CATEGORY
         async with ctx.lock_for(npc_id):

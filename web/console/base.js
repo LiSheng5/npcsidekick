@@ -408,7 +408,10 @@ function usagePanel(usage, onReset) {
 const FLASH_MS = 4000        // 一次性提示的停留时长
 
 function bannerFlash(host, text, kind) {
+  // 同一容器只保留一条一次性提示：连续触发时新提示替换旧提示并重新计时，不叠罗汉
+  host.querySelectorAll(':scope > .banner.flash').forEach((n) => n.remove())
   const b = banner(text, kind)
+  b.classList.add('flash')
   host.prepend(b)
   // 先淡出再移除，避免 4 秒后「啪」地消失
   setTimeout(() => {

@@ -29,16 +29,23 @@ async function loadMemory(box, npcId) {
         h('button', {
           class: 'btn primary', icon: 'plus', text: '添加',
           onclick: async () => {
+            const contentEl = $('#mem-content', box)
+            if (!contentEl.value.trim()) {
+              bannerFlash(box, '请先填写内容', 'error')
+              contentEl.focus()
+              return
+            }
             try {
               await api(`/api/npcs/${npcId}/memory`, {
                 method: 'POST',
                 body: {
-                  content: $('#mem-content', box).value,
+                  content: contentEl.value,
                   importance: Number($('#mem-imp', box).value || 5),
                   category: $('#mem-cat', box).value || undefined,
                 },
               })
-              loadMemory(box, npcId)
+              await loadMemory(box, npcId)
+              bannerFlash(box, '已添加一条记忆', 'ok')
             } catch (e) { bannerFlash(box, e.message, 'error') }
           },
         })))
@@ -81,7 +88,8 @@ function memoryRow(box, npcId, entry) {
           if (!ok) return
           try {
             await api(`/api/npcs/${npcId}/memory/${entry.id}`, { method: 'DELETE' })
-            loadMemory(box, npcId)
+            await loadMemory(box, npcId)
+            bannerFlash(box, '已删除该条记忆', 'ok')
           } catch (e) { bannerFlash(box, e.message, 'error') }
         },
       })))
@@ -102,6 +110,11 @@ function editRow(box, npcId, entry) {
       h('button', {
         class: 'btn tiny primary', icon: 'check', text: '保存',
         onclick: async () => {
+          if (!content.value.trim()) {
+            bannerFlash(box, '内容不能为空', 'error')
+            content.focus()
+            return
+          }
           try {
             await api(`/api/npcs/${npcId}/memory/${entry.id}`, {
               method: 'PUT',
@@ -110,7 +123,8 @@ function editRow(box, npcId, entry) {
                 category: cat.value,
               },
             })
-            loadMemory(box, npcId)
+            await loadMemory(box, npcId)
+            bannerFlash(box, '已保存修改', 'ok')
           } catch (e) { bannerFlash(box, e.message, 'error') }
         },
       }),
