@@ -1,8 +1,8 @@
 """控制台端点（**调试面**）—— 与给 mod 用的游戏面端点分开（本文件的端点不属于 mod 契约）。
 
-游戏面 = mod 用的四件事（报到 / 对话 / 动作执行 / 动作结果回报）+ 状态查询；
+游戏面端点（报到 / 对话 / 动作结果回报 / 玩家行为库 / TTS / 状态 / 用量重置）见 server.py 模块头；
 本文件只服务于本地控制台 UI：
-角色卡读写、关系网（含头像）、记忆卡增删改查、聊天记录查看 / 归档 / 删除。
+角色卡读写、关系网（含头像）、记忆卡增删改查、聊天记录查看 / 归档 / 删除、模型设置与模型目录。
 
 约定：
   · 找不到资源 → 404；请求体非法 → 400（与游戏面的"字段非法 → 400"区分开）
@@ -33,7 +33,7 @@ from fastapi import APIRouter, HTTPException, Request
 from core.logging_config import log
 from core.paths import resolve_store, valid_npc_id
 from core.personas import (PersonaError, persona_blurb, persona_files, persona_path,
-                           read_persona)
+                           read_persona, valid_persona_id)
 from http_util import json_body
 
 import chatlog
@@ -87,8 +87,11 @@ class _ConsoleCtx:
     # ── 角色卡（读取实现在 core/personas.py，这里只管 HTTP 口径）──
 
     def read_persona(self, npc_id: str) -> Dict[str, Any]:
-        """读一张角色卡：没有这张卡 → 404；卡坏了 → 400。"""
-        path = persona_path(self.persona_dir, npc_id)
+        """读一张角色卡：没有这张卡 → 404；卡坏了 / id 非法 → 400。"""
+        try:
+            path = persona_path(self.persona_dir, npc_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         try:
             return read_persona(path)
         except PersonaError as exc:
@@ -96,8 +99,12 @@ class _ConsoleCtx:
                                 detail=str(exc)) from exc
 
     def require_id(self, npc_id: str) -> str:
-        """npc_id 会被拼进文件名：非法（含 `../` 穿越企图）→ 400。"""
-        if not valid_npc_id(npc_id):
+        """npc_id 会被拼进文件名：非法（含 `../` 穿越企图或 `_` 开头）→ 400。
+
+        与角色卡口径一致（`core.personas.valid_persona_id`）：`_` 开头是模板/说明文件的
+        保留前缀，不算 NPC，控制台所有按 NPC id 定位的端点都不收。
+        """
+        if not valid_persona_id(npc_id):
             raise HTTPException(status_code=400, detail=f"非法的 NPC id: {npc_id}")
         return npc_id
 
@@ -296,12 +303,10 @@ def _routes_personas(router: APIRouter, ctx: _ConsoleCtx) -> None:
     def delete_persona(npc_id: str):
         """删掉一张角色卡（只删 `personas/{id}.json`）。
 
-        `_` 开头的文件是模板/说明，不算 NPC，也不许删。
+        `_` 开头的文件是模板/说明，不算 NPC，也不许删（`require_id` 统一拒绝）。
         **记忆卡与聊天记录不动**（数据在 store/ 里，重建同名角色卡就能接着用 —— 删卡不该连带删记忆）；
         响应与日志都会写明保留了什么（`DELETE_KEPT_NOTE`，前端直接展示响应里的 kept.note）。
         """
-        if npc_id.startswith("_"):
-            raise HTTPException(status_code=400, detail=f"非法的 NPC id: {npc_id}")
         ctx.require_id(npc_id)
         path = persona_path(ctx.persona_dir, npc_id)
         if not path.exists():
@@ -652,11 +657,15 @@ def build_router(persona_dir: Path,
     registry = server 的 Registry（能力清单 + 心跳）；给了才挂 GET /api/capabilities。
     avatar_dir = 头像存放目录（server 里静态挂在 /avatars）；None 表示不启用头像。
     store_dir = 记忆卡/聊天记录的运行时数据目录（None = 工程默认 store/）。
-    llm_api = 模型设置的读写回调 {status, apply, reset, models}；给了才挂 /api/llm 四个端点。
+    llm_api = 模型设置 / 目录的回调字典 {status, apply, reset, models, catalog,
+    catalog_match, catalog_status, catalog_refresh}；给了才挂 `_routes_llm` 里的 6 个端点
+    （GET/PUT/DELETE /api/llm、POST /api/llm/models、GET /api/llm/catalog、
+    POST /api/llm/catalog/refresh）。
     可改字段：model / base_url / api_key / reasoning_effort / thinking_unsupported / context_window；
     其中 api_key **明文落 store/llm_config.json**（页面已带醒目提示），接口永远只回掩码。
     token / authorization / secret / password 这类字段一律 400。
-    models(base_url, api_key) = 拉远端 /models 模型列表（POST /api/llm/models，供页面下拉选模型）。
+    models(base_url, api_key) = 拉远端 /models 模型列表（POST /api/llm/models，供页面下拉选模型）；
+    catalog / catalog_match / catalog_status / catalog_refresh = 本地模型目录的搜索 / 匹配 / 状态 / 刷新。
 
     端点本体按资源分组在 `_routes_*` 工厂（见上），这里只做装配。
     """

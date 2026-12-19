@@ -430,11 +430,18 @@ def _pending_label(action: str, params: Any) -> str:
 
 def _pending_lines(infos: List[Dict[str, Any]],
                    now: Optional[float] = None) -> Tuple[List[str], List[str]]:
-    """pending 条目 → (进行中行, 待确认行)，按 state **分开写**。"""
+    """pending 条目 → (进行中行, 待确认行)，按 state **分开写**。
+
+    行序按 `created_at` 降序（新→旧）—— 与 context.py 对【最近发生】的
+    「行序 = 新→旧、超预算从尾部（较旧）砍起」约定一致。
+    """
     moment = time.time() if now is None else now
     running: List[str] = []
     unknown: List[str] = []
-    for info in infos:
+    ordered = sorted(infos,
+                     key=lambda info: float(info.get("created_at", moment)),
+                     reverse=True)
+    for info in ordered:
         secs = max(0, int(moment - float(info.get("created_at", moment))))
         label = _pending_label(info.get("action", ""), info.get("params"))
         if str(info.get("state") or "unknown") == "running":

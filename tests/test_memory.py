@@ -178,6 +178,20 @@ def test_resolve_id_skips_action_entries(tmp_store):
     assert memory.resolve_id("cang", e["id"][:6], store_dir=tmp_store) is None
 
 
+def test_retrieve_skips_action_entries(tmp_store, no_jieba):
+    """旧版 category=action 动作结果卡照常读，但不进 recall 结果。"""
+    _add(tmp_store, content="完成: 已让 NPC 去做 煮饭", importance=9, category="action")
+    _add(tmp_store, content="玩家爱吃煮饭", importance=5, category="general")
+
+    entries = memory.retrieve("cang", "煮饭", store_dir=tmp_store)
+
+    assert [e["category"] for e in entries] == ["general"]
+    assert memory.retrieve("cang", "完成", store_dir=tmp_store) == []
+    # 卡本身仍在：只是检索过滤
+    assert any(e["category"] == "action"
+               for e in memory.load_card("cang", store_dir=tmp_store))
+
+
 def test_remember_entry_replaces_updates_in_place(tmp_store):
     old = _add(tmp_store, content="玩家爱吃面", importance=7,
                category="preference")

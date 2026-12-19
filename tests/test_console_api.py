@@ -89,6 +89,22 @@ def test_underscore_template_is_not_an_npc(tmp_store, persona_dir, write_persona
     assert [n["id"] for n in client.get("/api/relationships").json()["nodes"]] == ["cang"]
 
 
+def test_underscore_persona_is_not_readable_or_writable(tmp_store, persona_dir,
+                                                        make_app_client):
+    """`_` 开头的文件是保留前缀：控制台读 / 写 / 删与按 NPC 定位的端点一律 400。"""
+    (persona_dir / "_模板.json").write_text(
+        json.dumps({"id": "my_npc", "name": "模板"}, ensure_ascii=False), encoding="utf-8")
+    client = make_app_client()
+
+    assert client.get("/api/personas/_模板").status_code == 400
+    assert client.put("/api/personas/_隐藏", json={"name": "藏起来"}).status_code == 400
+    assert not (persona_dir / "_隐藏.json").exists()
+    assert client.delete("/api/personas/_模板").status_code == 400
+    assert client.get("/api/npcs/_模板/memory").status_code == 400
+    assert client.get("/api/npcs/_模板/chat").status_code == 400
+    assert (persona_dir / "_模板.json").exists()
+
+
 def test_get_persona_and_404(tmp_store, write_persona, make_app_client):
     write_persona("cang")
     client = make_app_client()

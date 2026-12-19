@@ -5,8 +5,9 @@
   · 静态表一定会过期。把模型目录在构建期固化成一个快照，新款模型上市就落后；
     这里改为**运行时拉取 + 本地缓存**：拉一次落盘，之后离线也能用，过期了再刷。
   · 数据源用 OpenRouter 的公开目录（`GET /api/v1/models`，无需 key），
-    它覆盖 460+ 模型、含国内主流厂商，且每条都带 context_length / pricing /
-    input_modalities / supported_parameters —— 正好是档案卡需要的全部字段。
+    覆盖数百个模型、含国内主流厂商（具体数量以本地快照 `status()` 的 count 为准），
+    且每条都带 context_length / pricing / input_modalities / supported_parameters ——
+    正好是档案卡需要的全部字段。
   · 价格是 **OpenRouter 挂牌价（USD / 百万 token）**，与厂商官网直连价可能有差；
     展示时必须标注来源，别让用户拿它当账单。这里只做数据，不做换算。
 
@@ -38,7 +39,7 @@ CACHE_NAME = "model_catalog.json"
 # 缓存多久算「过期」。过期不阻塞使用，只是提醒该刷了（控制台显示）。
 STALE_AFTER_DAYS = 7
 
-# 精简后落盘的字段（全量 465 条约 1MB，裁掉 description 等无关字段后约 120KB）
+# 精简后落盘的字段（裁掉 description 等无关字段后约 120KB；模型总数以快照 count 为准）
 _KEEP_INPUTS = ("text", "image", "audio", "video")
 
 
@@ -330,7 +331,7 @@ def refresh(store_dir: Optional[Path] = None, timeout: float = 15.0) -> Dict[str
 
 
 def status(store_dir: Optional[Path] = None) -> Dict[str, Any]:
-    """目录自身的状态（控制台显示「465 条，3 天前更新」，或提示还没拉过）。"""
+    """目录自身的状态（控制台显示「N 条，X 天前更新」，或提示还没拉过；N 取当前快照）。"""
     path = _cache_path(store_dir)
     cards = load(store_dir)
     raw = _read_cache(path)

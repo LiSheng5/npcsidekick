@@ -290,6 +290,7 @@ def retrieve(npc_id: str, query: str, top_k: int = 5,
     """相关度检索：候选 = 相关度 ≥ 门槛，排序 = 相关度为主、重要度为辅，返回前 top_k 条。
 
     不相关的条目不返回（哪怕重要度高）；全不相关 → 空列表。
+    `category == "action"` 的旧版动作结果卡不进 recall（与 resolve_id 同口径）。
     synonyms = 本次检索的同义词表（通常来自该 NPC 的角色卡 entity_synonyms）；
     不传 = 没有同义词召回（没有进程级全局表，多 NPC 并发互不污染）。
     """
@@ -303,6 +304,8 @@ def retrieve(npc_id: str, query: str, top_k: int = 5,
 
     scored = []
     for e in entries:
+        if e.get("category") == "action":          # 旧版动作结果卡：照常读、不进 recall
+            continue
         rel = _relevance_score(e["content"], query, tokens, q_canon,
                                _canonical_terms(e["content"], table), table=table)
         if rel < min_rel:

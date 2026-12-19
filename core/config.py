@@ -1,7 +1,8 @@
 """
 运行路径真正读取的配置项 —— **每次现读**环境变量。
 
-家规（见 `core/config_flags.py` 抬头）：默认关 + 每次现读可热切，**绝不做 import 时缓存**。
+家规（见 `core/config_flags.py` 抬头）：功能开关默认关（特例：NPC_PROMPT_CACHE /
+NPC_PLAYER_LOG 默认开，见各开关说明）+ 每次现读可热切，**绝不做 import 时缓存**。
 所以这里只提供函数、不提供模块常量：`config.api_key()` 每次都用当刻的环境变量取，
 改环境变量后无需重启。代价是每次调用重建一个 `AgentSettings`（纯读环境变量，可忽略）。
 """

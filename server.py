@@ -7,6 +7,7 @@
   POST /api/events         玩家行为库写入（Sims 4 mod：对这个 NPC 的互动 + 一般行为）
   GET  /api/events         玩家行为库调试查询（kind=to_npc / by_player）
   POST /api/tts            语音合成（独立输出通道，不属于 mod 契约）
+  POST /api/usage/reset    清空花费统计（控制台「重置统计」用，幂等）
   GET  /api/state          服务器概况（调试）
   GET  /api/npcs           各 NPC 状态摘要（调试）
 
@@ -464,6 +465,7 @@ def _routes_events(app: FastAPI, ctx: _GameCtx) -> None:
     async def get_events(request: Request):
         """调试查询：`kind` 必填（to_npc / by_player，避免混合两种行结构）；
         `npc_id` 可选（to_npc 过滤目标 NPC；by_player 过滤该 NPC 可见的行为）；
+        `game` / `save_id` 可选（不给则不做该维度过滤）；
         `limit` 默认 50、上限 200；按 `last_ts` 倒序返回原始行。"""
         params = request.query_params
         kind = (params.get("kind") or "").strip()
@@ -475,12 +477,17 @@ def _routes_events(app: FastAPI, ctx: _GameCtx) -> None:
             _require_npc_id(npc_id)
         else:
             npc_id = None
+        game = (params.get("game") or "").strip() or None
+        save_id = (params.get("save_id") or "").strip() or None
+        if save_id is not None and not events.valid_save_id(save_id):
+            raise HTTPException(status_code=400, detail=f"非法的 save_id: {save_id}")
         try:
             limit = int((params.get("limit") or "50").strip())
         except ValueError as exc:
             raise HTTPException(status_code=400, detail="参数 limit 必须是整数") from exc
         rows = await asyncio.to_thread(events.list_events, kind, npc_id,
-                                       limit, ctx.store_dir)
+                                       limit, ctx.store_dir,
+                                       game=game, save_id=save_id)
         return {"ok": True, "kind": kind, "events": rows}
 
 
@@ -521,7 +528,8 @@ def _routes_status(app: FastAPI, ctx: _GameCtx) -> None:
         return {"audio": tts.to_base64(audio) if audio else "", "voice": voice}
 
     @app.get("/api/state")
-    async def state():
+    def state():
+        """同步 def：内部有文件 IO（llm_config / usage 账本），FastAPI 自动放线程池。"""
         return {
             "model": getattr(ctx.llm_holder["client"], "model", None),
             "llm": llm_config_status(store_dir=ctx.store_dir),   # 三件套状态：缺什么写什么
@@ -549,7 +557,8 @@ def _routes_status(app: FastAPI, ctx: _GameCtx) -> None:
         }
 
     @app.get("/api/npcs")
-    async def npcs():
+    def npcs():
+        """同步 def：内部有文件 IO（记忆卡 / 聊天记录），FastAPI 自动放线程池。"""
         result = []
         for npc_id in persona_ids(ctx.persona_dir):
             try:

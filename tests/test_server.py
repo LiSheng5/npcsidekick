@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 import chatlog
@@ -193,6 +195,31 @@ def test_talk_rejects_traversal_npc_id(tmp_store, write_persona, make_app_client
     assert client.post("/api/action_result",
                        json={"npc_id": "cang/../x", "action": "cook", "ok": True}
                        ).status_code == 400
+
+
+def test_talk_rejects_underscore_persona(tmp_store, persona_dir, write_persona,
+                                         make_app_client):
+    """`_` 开头的模板/说明文件不算 NPC：/api/talk 不能把它当角色读。"""
+    (persona_dir / "_模板.json").write_text(
+        json.dumps({"id": "my_npc", "name": "模板", "rules": {"fallback": "嗯。"}},
+                   ensure_ascii=False), encoding="utf-8")
+    client = make_app_client()
+
+    res = client.post("/api/talk", json={"npc_id": "_模板", "message": "在吗"})
+
+    assert res.status_code == 400
+    assert "_模板" in res.json()["detail"]
+
+
+def test_persona_path_rejects_underscore_prefix(tmp_path):
+    """角色卡专用 id 校验：`_` 开头 → ValueError；普通合法 id 照常。"""
+    from core.personas import persona_path, valid_persona_id
+
+    assert valid_persona_id("cang") and valid_persona_id("角色.1")
+    assert not valid_persona_id("_模板") and not valid_persona_id("../x")
+    assert persona_path(tmp_path, "cang") == tmp_path / "cang.json"
+    with pytest.raises(ValueError):
+        persona_path(tmp_path, "_模板")
 
 def test_talk_broken_persona_400(tmp_store, persona_dir, make_app_client):
     (persona_dir / "cang.json").write_text("{坏", encoding="utf-8")
@@ -466,3 +493,25 @@ def test_rule_reply_keyword_and_fallback():
     assert rule_reply(persona, "柴火怎么选") == "挑干透的。"
     assert rule_reply(persona, "你好") == "嗯。"
     assert rule_reply({}, "你好") == "……"
+
+
+def test_rule_reply_tolerates_wrong_rules_type():
+    """角色卡字段类型写错不崩：rules 不是对象时当没写处理（与文档承诺一致）。"""
+    from core.personas import rule_reply
+
+    for bad in ("oops", ["x"], 123, True):
+        assert rule_reply({"rules": bad}, "你好") == "……"
+    assert rule_reply({"rules": {"replies": "oops", "fallback": "嗯。"}}, "你好") == "嗯。"
+
+
+def test_talk_fallback_tolerates_wrong_rules_type(tmp_store, write_persona,
+                                                  make_app_client):
+    """降级路径上 rules 写坏也不能中断 SSE：照常给默认兜底台词并收尾。"""
+    write_persona("cang", rules="oops")
+    client = make_app_client(provider=BoomProvider())
+
+    res = client.post("/api/talk", json={"npc_id": "cang", "message": "在吗"})
+
+    assert res.status_code == 200
+    assert kinds(res) == ["delta", "done"]
+    assert text_of(res) == "……"

@@ -188,6 +188,30 @@ def test_get_events_rejects_traversal_npc_id(tmp_store, make_app_client):
                       params={"kind": "to_npc", "npc_id": "../x"}).status_code == 400
 
 
+def test_get_events_filters_game_and_save_id(tmp_store, make_app_client):
+    """调试查询支持可选 game / save_id 过滤（与 events.list_events 口径一致）；不给则不过滤。"""
+    client = make_app_client()
+    client.post("/api/events", json={"mod": "sims4", "save_id": "slot1",
+                                     "events": [hug_event(merge_key="a")]})
+    client.post("/api/events", json={"mod": "sims4", "save_id": "slot2",
+                                     "events": [hug_event(merge_key="b")]})
+    client.post("/api/events", json={"mod": "other", "save_id": "slot1",
+                                     "events": [hug_event(merge_key="c")]})
+
+    def keys(**params):
+        res = client.get("/api/events", params={"kind": "to_npc", **params})
+        assert res.status_code == 200
+        return {r["merge_key"] for r in res.json()["events"]}
+
+    assert keys() == {"a", "b", "c"}                   # 不给过滤 = 全量
+    assert keys(save_id="slot1") == {"a", "c"}
+    assert keys(game="sims4") == {"a", "b"}            # game 过滤同时含 default 旧数据口径
+    assert keys(game="sims4", save_id="slot1") == {"a"}
+    assert keys(game="nope") == set()
+    assert client.get("/api/events", params={"kind": "to_npc", "save_id": "../x"}
+                      ).status_code == 400
+
+
 # ── 推送进提示词 + 已读标记（turn 链路）──────────────────
 
 def test_events_push_into_prompt_and_mark_after_success(tmp_store, write_persona,

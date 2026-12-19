@@ -20,7 +20,7 @@ import asyncio
 import time
 from typing import Any, AsyncGenerator, Dict, List, Optional, TYPE_CHECKING
 
-from core.config_flags import env_text
+from core.config_flags import env_text, warn_once
 from core.types import LLMResponse, StreamChunk
 from core.logging_config import log
 from core import config
@@ -42,9 +42,15 @@ def _retry_delays() -> List[float]:
     if not raw:
         return [2.0, 6.0]
     try:
-        return [max(0.0, float(x)) for x in raw.split(",") if x.strip()]
+        delays = [max(0.0, float(x)) for x in raw.split(",") if x.strip()]
     except ValueError:
+        delays = []
+    if not delays:
+        # 非法/解析不出任何数值：回落默认并告警一次（与 env_num 同口径，不静默）
+        warn_once("NPC_LLM_RETRY_DELAYS", "env_value_invalid_fallback", raw[:40],
+                  raw=raw[:40], fallback="[2.0, 6.0]")
         return [2.0, 6.0]
+    return delays
 
 
 def _is_retryable(exc: BaseException) -> bool:

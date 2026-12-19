@@ -62,3 +62,27 @@ def test_summary_ratio_clamped_with_warning(monkeypatch):
     monkeypatch.setenv("NPC_SUMMARY_RATIO", "0.5")
     assert config.summary_ratio() == 0.5
     assert len(calls) == 1                              # 合法值不告警
+
+
+def test_retry_delays_invalid_falls_back_with_warning(monkeypatch):
+    """NPC_LLM_RETRY_DELAYS 非法值回落默认并告警一次（同坏值不刷屏），合法值不告警。"""
+    from core import client
+
+    calls = _capture(monkeypatch)
+    monkeypatch.setenv("NPC_LLM_RETRY_DELAYS", "abc")
+    assert client._retry_delays() == [2.0, 6.0]
+    assert [event for event, _ in calls] == ["env_value_invalid_fallback"]
+    assert client._retry_delays() == [2.0, 6.0]
+    assert len(calls) == 1
+
+    monkeypatch.setenv("NPC_LLM_RETRY_DELAYS", "2,x")    # 换坏值 → 再提醒一次
+    assert client._retry_delays() == [2.0, 6.0]
+    assert len(calls) == 2
+
+    monkeypatch.setenv("NPC_LLM_RETRY_DELAYS", "3, 9")
+    assert client._retry_delays() == [3.0, 9.0]
+    assert len(calls) == 2
+
+    monkeypatch.delenv("NPC_LLM_RETRY_DELAYS")
+    assert client._retry_delays() == [2.0, 6.0]
+    assert len(calls) == 2

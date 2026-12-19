@@ -21,7 +21,8 @@ DeepSeek 带 tools 时要求回传 assistant 的 reasoning_content，补丁作�
 说明：
   · 配置一律取现有 LLM 设置（store/llm_config.json > 环境变量），不另造一份；
   · 没有 key / 三件套不齐 → 打印该配什么后退出（退出码 2），不发任何请求；
-  · 输出里绝不打印 key（只报模型名、端点与状态码）。
+  · 输出里绝不打印 key（只报模型名、端点与状态码）；
+  · 脚本里的 SYSTEM 只是测试夹具，不代表生产规矩（生产规矩见 core.personas.build_system_prompt）。
 """
 from __future__ import annotations
 
@@ -42,6 +43,9 @@ from turn import _FAST_ACK_CONTINUE  # noqa: E402
 
 _DEFAULT_OUT = ROOT / "out" / "v2_fast_ack_replay.json"
 
+# 测试夹具（不是生产规矩）：本脚本只验证「快回复段产生的无 reasoning_content 的
+# assistant 消息」在带 tools 的后续请求里会不会 400，故意用一句简短的 system；
+# 生产提示词的规矩段由 core.personas.build_system_prompt 生成，不要拿这段对照生产契约。
 SYSTEM = ("你是部落的老猎手「叔」。寡言直接，短句，不废话。"
           "玩家请你做事时，先口头答应或拒绝，再考虑要不要调用工具。")
 USER = "去做碗面"

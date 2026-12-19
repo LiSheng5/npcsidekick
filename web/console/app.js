@@ -172,7 +172,7 @@ function llmSummary(state) {
     return {
       ok: false,
       text: '未配置',
-      title: `缺 ${(llm.missing || []).join('、')} —— 配齐 AGENT_MODEL / NPC_API_KEY / NPC_BASE_URL 后重启`,
+      title: `缺 ${(llm.missing || []).join('、')} —— 配齐后保存/应用即可（在「模型」页填写，或配好环境变量后重新加载服务）`,
     }
   }
   const model = (llm && llm.model) || (state && state.model) || ''
@@ -1972,7 +1972,7 @@ const MODEL_MANUAL = '__manual__'   // 模型下拉里「手动输入」那一�
 const ORIGIN_TEXT = {
   env: '环境变量',
   file: 'store/llm_config.json（上次保存的）',
-  runtime: '本次改的（还没重启）',
+  runtime: '本次改的（立即生效，已落盘）',
 }
 
 async function renderModel(view) {

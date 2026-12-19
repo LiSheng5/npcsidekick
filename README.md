@@ -100,7 +100,7 @@ uvicorn server:app --host 127.0.0.1 --port 8000
 
 控制台「模型」页填了模型名，下面会显示这张**档案卡**：多大上下文、每百万 token 多少钱、认不认图、认不认思考档。
 
-- 数据来自 [OpenRouter 公开目录](https://openrouter.ai/api/v1/models)（免费、无需 key、覆盖 375+ 模型 / 66 家厂商），首次点「刷新目录」拉一次落盘到 `store/model_catalog.json`，**之后完全离线可用**，7 天后提示过期。
+- 数据来自 [OpenRouter 公开目录](https://openrouter.ai/api/v1/models)（免费、无需 key，覆盖数百个模型 / 数十家厂商；当前快照数量以 `store/model_catalog.json` 的 `count` / `providers` 为准），首次点「刷新目录」拉一次落盘到 `store/model_catalog.json`，**之后完全离线可用**，7 天后提示过期。
 - 它是**本地快照 + 联网刷新**，不是发布时固化的静态表 —— 新模型上市，点一下刷新就有。
 - 价格是 **OpenRouter 挂牌价（USD / 百万 token）**，与各家官网直连价可能有差，别拿它当账单。
 - 窗口只是**建议**：档案卡说 1M，不会自动改你已生效的 `context_window`（那个值直接决定滚动压缩触发线，静默改会按错的基数算）。要采纳点「用这个窗口」。
@@ -148,7 +148,7 @@ uvicorn server:app --host 127.0.0.1 --port 8000
 | `NPC_FAST_ACK` | 快回复：回合里先跑一段「思考显式关、不带动作工具」的快回复，台词立刻流给 mod，之后才进入原工具循环（按设定的思考档位）决定动作。仅在 mod 在线且声明了动作时生效；快回复失败自动退回原行为；不占工具轮预算。trace 多一个 `fast_ack` 字段 | 关 |
 | `NPC_TRACE_FILE` | 回合 trace 落盘（JSONL，只记长度不记原文） | 不落盘 |
 
-布尔词表：`1` / `true` / `yes` / `on` 为开（大小写、首尾空白不敏感），其余一律关。数值项未设置/空 → 默认值；**非法 → 回落默认值并告警一次**（同一取值只告警一次；`NPC_SUMMARY_RATIO` 超出 [0,1] 钳到边界，同样告警）。除 `api_key.txt` 权限检测外，全部**每次现读环境变量**，改完不用重启（可热切）。
+布尔词表：`1` / `true` / `yes` / `on` 为开（大小写、首尾空白不敏感），其余一律关。数值项未设置/空 → 默认值；**非法 → 回落默认值并告警一次**（同一取值只告警一次；`NPC_SUMMARY_RATIO` 超出 [0,1] 钳到边界，同样告警）。除 `api_key.txt` 权限检测外，全部**每次现读环境变量**，改完不用重启（可热切）。功能开关默认关；默认开的白名单只有 `NPC_PROMPT_CACHE` 与 `NPC_PLAYER_LOG`（见上表「默认」列）。
 
 思考档位按端点方言**自动转换**（`NPC_REASONING_EFFORT` 与控制台「模型」页同口径）：
 
@@ -183,7 +183,7 @@ NPC 陪伴场景的 system（角色卡 + 规矩）与工具定义逐回合完全
 两个容易踩的点：
 
 - **思考模式切换会让消息缓存失效**。本服务是三段式（快回复段关思考、主循环开思考），每次切换都会打掉消息缓存 —— 所以显式断点必须打在 `system` 与 `tools` 上（**这两处不受思考参数影响**），不能只靠顶层自动缓存。
-- **前缀太短不会缓存也不报错**。Anthropic 最小约 1024 token（Haiku 2048）、OpenAI 1024 起。按项目自带的 `estimate_tokens` 口径（CJK 1 token/字、ASCII 4 字符/token，与 trace 里 `system` / `tools` 同源）实测，`cang` 卡 system **约 500**、`remember` + `recall` + 3 个动作工具 **约 580**（`remember` 一个就占近 300），合计 **约 1080** —— 正好卡在门槛边缘：只有记忆工具、没有动作时约 **900**（明确够不到），带上 `check_player_log` 时约 **1300**（明确过线）。所以别指望单靠 system + tools 稳定命中，且本地估算比真实分词器偏大（JSON schema 通常更省），实际要靠自动缓存把历史也纳入前缀才有收益。
+- **前缀太短不会缓存也不报错**。Anthropic 最小约 1024 token（Haiku 2048）、OpenAI 1024 起。按项目自带的 `estimate_tokens` 口径（CJK 1 token/字、ASCII 4 字符/token，与 trace 里 `system` / `tools` 同源；2026-12-19 按现行 6 条规矩复测，脚本 = `build_system_prompt` + `build_tool_definitions` 的 JSON 文本）估算，`cang` 卡 system **约 605**、`remember` + `recall` + 3 个动作工具 **约 566**（`remember` 一个就占约 297），合计 **约 1171** —— 刚过门槛：只有记忆工具、没有动作时 system + tools 约 **1006**（离 1024 只差 18 token，已不能算"明确够不到"），带上 `check_player_log` 且无动作时约 **1231**、带 3 个动作时约 **1396**（明确过线）。所以别指望单靠 system + tools 稳定命中，且本地估算比真实分词器偏大（JSON schema 通常更省），实际要靠自动缓存把历史也纳入前缀才有收益；数字随规矩段 / 工具定义变化，改完规矩请按同口径重测。
 
 端点不认缓存标记（自建 Anthropic 兼容代理、部分云厂商代理）时，400 会被识别并**自动去掉标记重发一次**（日志 `anthropic_cache_rejected`）；要彻底关掉设 `NPC_PROMPT_CACHE=0`。TTL 默认 5 分钟（每次命中续上，陪伴场景够用），`NPC_PROMPT_CACHE_TTL=1h` 改一小时（写入贵一倍）。
 - 档位玩家自选，不做自动切换；对话场景推荐 `off` 或 `low`（控制台「模型」页有同样提示）。
@@ -201,6 +201,7 @@ NPC 陪伴场景的 system（角色卡 + 规矩）与工具定义逐回合完全
 | `GET /api/events` | 玩家行为库调试查询 |
 | `POST /api/tts` | 语音合成（独立输出通道） |
 | `GET /api/state`、`GET /api/npcs` | 状态查询（调试） |
+| `POST /api/usage/reset` | 清空花费统计（只删 `store/usage_ledger.jsonl`，控制台「重置统计」用，幂等） |
 
 ### `POST /api/capabilities`
 
@@ -230,10 +231,10 @@ NPC 陪伴场景的 system（角色卡 + 规矩）与工具定义逐回合完全
 ### `POST /api/talk`
 
 ```json
-{"npc_id": "cang", "message": "在吗", "observation": {"time": "傍晚"}, "mod": "sims4", "save_id": "slot1", "voice": false}
+{"npc_id": "cang", "message": "在吗", "observation": {"time": "傍晚"}, "mod": "sims4", "save_id": "slot1", "channel": "main", "voice": false}
 ```
 
-- `npc_id`、`message` 必填且非空；`observation` 任意 JSON/字符串（进【当前情况】块）；`mod` 可选（带上即刷新心跳，并决定事件按 `game = mod` 过滤；**不限定动作范围** —— 本回合的动作工具始终合并全部在线且给了执行接口的 mod）；`save_id` 可选（缺省 `default`，非法值 400，长度/字符限制同现有 NPC id 校验）；`voice` 可选（`true` 才尝试合成语音）。
+- `npc_id`、`message` 必填且非空；`observation` 任意 JSON/字符串（进【当前情况】块）；`mod` 可选（带上即刷新心跳，并决定事件按 `game = mod` 过滤；**不限定动作范围** —— 本回合的动作工具始终合并全部在线且给了执行接口的 mod）；`save_id` 可选（缺省 `default`，非法值 400，长度/字符限制同现有 NPC id 校验）；`channel` 可选（缺省 `main`，聊天记录按通道分文件；`play` 是控制台试对话的独立窗口，不混进主对话）；`voice` 可选（`true` 才尝试合成语音）。
 - 玩家行为库按 `save_id` 过滤；请求带 `mod` 时再按 `game = mod` 过滤（同时包含 `game='default'` 的旧数据），不带 `mod` 则不按游戏过滤。推送、【玩家行为记录】目录行与 `check_player_log` 查询用同一口径。
 - 成功返回 SSE（帧类型见上）；响应头含 `X-Mod-Heartbeat-Timeout`（当前心跳阈值秒数）。
 - 同一 NPC 的回合串行（进程内 `asyncio.Lock`），并发请求会排队。
@@ -293,7 +294,7 @@ NPC 陪伴场景的 system（角色卡 + 规矩）与工具定义逐回合完全
 - **当前接口不承诺幂等**：mod 不得对结果不确定的请求自动重发。
 - 只有实际捕获到对应白名单交互后才允许发送，不能定时伪造。
 
-`GET /api/events?kind=to_npc|by_player&npc_id=…&limit=…`（调试）：参数保持原样；`kind` 必填避免混合两类事件（`to_npc` 取 `target_npc` 非空、`by_player` 取 `target_npc IS NULL`）；`limit` 默认 50、上限 200；按 `last_ts` 倒序返回 `world_events` 原始行（含 `game` / `save_id` / `actor` / `target_npc` / `visibility` 字段，调试查询不按 game/save_id 过滤）。`by_player` 带 `npc_id` 时只返回该 NPC **可见**的行为（public 或自己是目击者），便于调试可见性。
+`GET /api/events?kind=to_npc|by_player&npc_id=…&game=…&save_id=…&limit=…`（调试）：参数保持原样；`kind` 必填避免混合两类事件（`to_npc` 取 `target_npc` 非空、`by_player` 取 `target_npc IS NULL`）；`npc_id` 可选；`game` / `save_id` 可选（不给则不做该维度过滤；`game` 过滤同时包含 `game='default'` 的旧数据）；`limit` 默认 50、上限 200；按 `last_ts` 倒序返回 `world_events` 原始行（含 `game` / `save_id` / `actor` / `target_npc` / `visibility` 字段）。`by_player` 带 `npc_id` 时只返回该 NPC **可见**的行为（public 或自己是目击者），便于调试可见性。
 
 ### `POST /api/tts`
 
@@ -303,7 +304,7 @@ NPC 陪伴场景的 system（角色卡 + 规矩）与工具定义逐回合完全
 
 `GET /api/state` 返回模型名、LLM 三件套状态（key 只给掩码）、思考档位、上下文窗口（`context_window`，页面 > `store/llm_config.json` > `NPC_CONTEXT_WINDOW` 的三层合并值）、TTS 是否可用、各 mod 在线状态与心跳阈值、摘要阈值（`summary_ratio` / `summary_keep_recent`）、运行时长等。`GET /api/npcs` 返回每个 NPC 的记忆条数、聊天消息数、最近活动时间。
 
-控制台端点（角色卡 / 记忆 / 聊天记录 / 关系网 / 模型设置）是独立的调试面，不属于 mod 契约。
+控制台端点（角色卡 / 记忆 / 聊天记录 / 关系网 / 模型设置，以及清空花费统计的 `POST /api/usage/reset`）是独立的调试面，不属于 mod 契约。
 
 ## 上下文分层与预算
 
@@ -376,6 +377,7 @@ MOD 侧配置（`NPCSidekickSims4.json`，默认关闭事件上报，完成游�
 | `llm_fallback` | 是否走了角色卡 `rules` 兜底 |
 | `summarized` | 本回合是否启动了后台摘要（不代表已跑完） |
 | `ended_early` | 是否提前收尾（T4：一轮里只有 `remember` 且台词已出 → 当场收尾） |
+| `fast_ack` | 是否先跑了快回复段（仅 `NPC_FAST_ACK` 开启且 mod 在线并声明了动作时可能为 true） |
 | `no_dialogue` | 是否一句台词都没产出 |
 | `tools` | 每次工具调用 `{name, kind, ok, status, ms}`；`kind` 取 `action` / `memory` / `log`（check_player_log） |
 | `tokens` | `{system, history, state, user, tools, total}` + 实际注入事件块时的 `events`（本地估算口径；`tools` = 工具定义，D3 起计入压缩触发估算） |
@@ -387,7 +389,7 @@ MOD 侧配置（`NPCSidekickSims4.json`，默认关闭事件上报，完成游�
 
 ## 角色卡
 
-一张角色卡 = 一个 NPC = `personas/{id}.json` 一个文件，加文件即加角色，改完存盘即生效，不用重启。文件名即游戏侧认的 `npc_id`；以 `_` 开头的文件是示例/说明/备份（如 `_cang_原版备份.json` 是换主角前的原版卡留档），不算 NPC、不会被加载。
+一张角色卡 = 一个 NPC = `personas/{id}.json` 一个文件，加文件即加角色，改完存盘即生效，不用重启。文件名即游戏侧认的 `npc_id`；以 `_` 开头的文件是示例/说明/备份（如 `_模板.json`、`_角色卡说明.md`），不算 NPC、不会被加载——角色列表/关系网会跳过它们，`/api/talk` 与控制台的角色卡接口也一律拒绝 `_` 开头的 id。
 
 **除 `id` 外所有字段都是可选的**，人设有两条路线二选一：
 
@@ -404,7 +406,7 @@ pytest
 
 覆盖回合循环、上下文分层与预算、记忆检索与 replaces 更新、滚动摘要、近况层、动作去重、pending / call_id 对账、玩家行为库（world_events 存储/合并/清理/推送/可见性/game 与 save_id 隔离/旧库迁移/API/check_player_log 工具，含 FakeProvider 端到端）、回合 trace、控制台 API、Claude 原生协议转换（消息/工具/思考块/流式事件，全零网络）等。
 
-MOD 侧离线测试（不依赖游戏运行时）：`python test_player_events_offline.py`（`D:\模拟人生4——MOD`）——覆盖事件开关、白名单映射、来源过滤、一次 SI 只报一次、纯 JSON 数据、events → talk 串行，以及阶段4 的 by_player 事件与保守目击者。
+MOD 侧离线测试（不依赖游戏运行时，位于**外部仓库** `D:\模拟人生4——MOD`，不随本库提供）：`python test_player_events_offline.py` ——覆盖事件开关、白名单映射、来源过滤、一次 SI 只报一次、纯 JSON 数据、events → talk 串行，以及阶段4 的 by_player 事件与保守目击者。
 
 手测脚本（真实 HTTP、可打印可直接贴回来的 JSON 汇总）：
 
@@ -431,12 +433,19 @@ console_api.py  控制台端点（调试面）
 core/           LLM 接入（OpenAI 兼容 + Claude 原生）、配置、角色卡编译、日志
   anthropic_provider.py  Claude 原生 Messages API（system/工具/思考块协议转换）
   model_catalog.py  模型档案卡目录（窗口/价格/能力，本地快照 + 联网刷新）
-personas/       角色卡（每 NPC 一个 JSON）
+personas/       角色卡（每 NPC 一个 JSON；`_` 开头的是模板/说明，不算 NPC）
 web/console/    本地控制台（零构建：index.html + app.js + styles.css）
-scripts/        手测脚本（manual_checks.py）
-docs/           手测记录等文档
+scripts/        手测与验证脚本（均不参与运行时）：
+  manual_checks.py            手测：llm-down / disconnect / uncertain（真实 HTTP）
+  prompt_compare.py           提示词前后对比：v4 初版 4 条规矩 vs 现行 6 条
+  baseline_trace.py           基线采集：真实 key 跑受控会话，统计 trace 的 p50/p95
+  fold_dryrun.py              老存档折叠干跑（复制 store 到临时目录，不联网、不动原档）
+  verify_fast_ack_replay.py   快回复段（NPC_FAST_ACK）真实端点请求形状验证
+  verify_reasoning_replay.py  DeepSeek 历史思考回传真实端点验证
 tests/          pytest 测试
-store/          运行时数据（聊天记录、记忆卡、摘要、events.db）—— 不进仓库
+store/          运行时数据（聊天记录、记忆卡、摘要、events.db、llm_config.json、model_catalog.json、usage_ledger.jsonl、archive/）—— 不进仓库
+avatars/        关系网节点头像（运行时生成）—— 不进仓库
+start_brain.bat Windows 启动脚本（用项目 venv 起 uvicorn）
 ```
 
 ## License

@@ -136,3 +136,38 @@ def test_summary_llm_does_not_block_event_loop(tmp_store, paths, write_persona, 
                 await asyncio.sleep(0.01)             # 摘要最终落盘才收场
 
     asyncio.run(main())
+
+
+def test_state_and_npcs_do_not_block_event_loop(tmp_store, paths, write_persona,
+                                                make_client, monkeypatch):
+    """状态路由（/api/state、/api/npcs）是同步 def，FastAPI 自动放线程池：
+    内部同步读文件（usage 账本 / 记忆卡）再慢也不占事件循环。"""
+    import asyncio
+    import time
+
+    import httpx
+
+    import server
+    from core import usage_ledger
+
+    write_persona("cang")
+    real_status = usage_ledger.status
+
+    def slow_status(store_dir=None):
+        time.sleep(0.4)                       # 模拟账本变大后的读盘耗时
+        return real_status(store_dir=store_dir)
+
+    monkeypatch.setattr(usage_ledger, "status", slow_status)
+    app = server.create_app(llm_client=make_client(), paths=paths)
+
+    async def main() -> float:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as ac:
+            started = time.perf_counter()
+            reading = asyncio.create_task(ac.get("/api/state"))
+            await asyncio.sleep(0.1)          # 循环若被读盘占住，这一觉会被一起拖长
+            drift = time.perf_counter() - started - 0.1
+            assert (await reading).status_code == 200
+        return drift
+
+    assert asyncio.run(main()) < 0.2, "状态路由把事件循环占住了"

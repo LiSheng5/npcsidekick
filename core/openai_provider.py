@@ -53,7 +53,7 @@ _QWEN_BUDGET = {
     "high": 8192, "xhigh": 16384, "max": 32768,
 }
 
-# Gemini 的 OpenAI 兼容层认 reasoning_effort，档位集合与 OpenAI 官方一致
+# Gemini 的 OpenAI 兼容层认顶层 reasoning_effort（与 OpenAI 官方同字段），但 minimal 归一到 low
 _GEMINI_EFFORT = {
     "minimal": "low", "low": "low", "medium": "medium",
     "high": "high", "xhigh": "high", "max": "high",

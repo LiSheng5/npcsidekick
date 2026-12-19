@@ -66,7 +66,7 @@ def configure_logging(
       level: 日志级别 (DEBUG / INFO / WARNING / ERROR)
       mode: "console" — Rich 渲染, 适合开发
             "json"   — JSON 输出, 适合生产
-            "test"   — 捕获到列表, 适合测试
+            "test"   — 无颜色控制台输出（ConsoleRenderer colors=False）, 适合测试/管道
       log_file: 可选的日志文件路径
     """
     # 显式配置优先：置位后 _LazyLogger 不会再用默认值覆盖掉这里的设置

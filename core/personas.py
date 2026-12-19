@@ -2,7 +2,7 @@
 
 约定：
   · 目录由调用方传入 —— 本模块不持有全局路径，也不知道 HTTP 是什么
-  · `_` 开头的文件是模板/说明一类非 NPC 文件，不算角色
+  · `_` 开头的文件是模板/说明一类非 NPC 文件，不算角色（枚举跳过，读写入口也拒绝）
   · 读取失败统一抛 `PersonaError`（消息已含路径，可直接给用户看）：
     游戏面转 400、控制台按 `missing` 转 404
 
@@ -14,7 +14,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List
 
-from core.paths import require_npc_id
+from core.paths import valid_npc_id
 
 
 class PersonaError(Exception):
@@ -28,9 +28,21 @@ class PersonaError(Exception):
         self.missing = missing
 
 
+def valid_persona_id(npc_id: str) -> bool:
+    """角色卡 id：合法 npc_id 且不以 `_` 开头（`_` 是模板/说明/备份的保留前缀）。"""
+    return valid_npc_id(npc_id) and not npc_id.startswith("_")
+
+
+def require_persona_id(npc_id: str) -> str:
+    """合法角色卡 id → 原样返回；非法（穿越企图 / `_` 开头）→ ValueError。"""
+    if not valid_persona_id(npc_id):
+        raise ValueError(f"非法的 NPC id: {npc_id!r}")
+    return npc_id
+
+
 def persona_path(persona_dir: Path, npc_id: str) -> Path:
-    """一张角色卡的路径（不做存在性检查）；npc_id 非法 → ValueError。"""
-    return persona_dir / f"{require_npc_id(npc_id)}.json"
+    """一张角色卡的路径（不做存在性检查）；npc_id 非法或 `_` 开头 → ValueError。"""
+    return persona_dir / f"{require_persona_id(npc_id)}.json"
 
 
 def persona_files(persona_dir: Path) -> List[Path]:
@@ -129,8 +141,13 @@ def build_system_prompt(persona: Dict[str, Any]) -> str:
 
 
 def rule_reply(persona: Dict[str, Any], message: str) -> str:
-    """LLM 不可用时的规则回复（按角色卡 rules.replies 的关键词命中，兜底用 rules.fallback）。"""
-    rules = persona.get("rules") or {}
+    """LLM 不可用时的规则回复（按角色卡 rules.replies 的关键词命中，兜底用 rules.fallback）。
+
+    角色卡字段类型写错（如 `rules` 写成字符串/数组）不崩：当没写处理，回默认「……」。
+    """
+    rules = persona.get("rules")
+    if not isinstance(rules, dict):
+        rules = {}
     replies = rules.get("replies") or {}
     if isinstance(replies, dict):
         for keyword, reply in replies.items():

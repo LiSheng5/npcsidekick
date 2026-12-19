@@ -196,3 +196,35 @@ def test_params_summary_truncated_to_60_chars():
     assert turn._params_summary({}) == ""
     assert turn._pending_label("cook", {"dish": "面"}) == "cook(dish=面)"
     assert turn._pending_label("cook", {}) == "cook"
+
+
+# ── pending 行序：新→旧（预算截断时从较旧的砍起）──────────
+
+def test_pending_lines_newest_first_and_budget_keeps_newest():
+    """_pending_lines 按 created_at 降序输出；预算只够一行时保留最新那条、砍掉较旧的。"""
+    import context
+    from core.tokens import estimate_tokens
+
+    infos = [
+        {"action": "cook", "params": {"dish": "旧菜"}, "state": "running",
+         "created_at": 100.0},
+        {"action": "cook", "params": {"dish": "新菜"}, "state": "running",
+         "created_at": 200.0},
+        {"action": "clean", "params": {}, "state": "unknown", "created_at": 150.0},
+        {"action": "clean", "params": {}, "state": "unknown", "created_at": 250.0},
+    ]
+
+    running, unknown = turn._pending_lines(infos, now=300.0)
+
+    assert running[0].startswith("cook(dish=新菜)") and running[1].startswith("cook(dish=旧菜)")
+    assert unknown[0].startswith("clean —") and "已 50 秒" in unknown[0]   # 250 秒那条（新）
+    assert "已 150 秒" in unknown[1]
+
+    # 预算只够一行 + 截断标记：保留的是最新那条（行序首位），较旧那条从尾部被砍
+    one_line = "进行中：\n- " + running[0] + "\n…（已截断）"
+    got = context.assemble({"id": "x"}, None, [], "在吗",
+                           state_budget=estimate_tokens(one_line),
+                           recent_running=running)
+    user = got.messages[-1]["content"]
+    assert running[0] in user and running[1] not in user
+    assert "…（已截断）" in user
