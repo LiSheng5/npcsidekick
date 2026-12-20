@@ -47,9 +47,9 @@
 
 ## 4. 已发生的移除记录
 
-- **动作参数的老字符串写法**：已在草案期（提交 `67f9afa`，T5 之后）移除；`POST /api/capabilities` 的 `params` 值必须是对象，
-  字符串 / 数字 / 数组等直接 400。这是冻结前的一次明确拍板，记录在此以免与 §1 的「冻结前不删」混淆。
-  该写法此前已被文档标注为旧写法；`spec/schemas/capabilities.request.json` 与 `tests/` 已按对象写法对齐。
+- **动作参数的老字符串写法**：已由维护者明确移除（提交 `67f9afa`，T5 之后）；`POST /api/capabilities` 的 `params` 值必须是对象，
+  字符串 / 数字 / 数组等直接 400。这是冻结前的有意决定，不属于待定事项；记录在此以免与 §1 的「冻结前不删旧写法」混淆。
+  `spec/schemas/capabilities.request.json` 与 `tests/` 已按对象写法对齐。
 
 ## 5. 给 mod / 工具作者的建议
 
