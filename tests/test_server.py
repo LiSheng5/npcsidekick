@@ -13,6 +13,7 @@ import pytest
 import chatlog
 import memory
 from conftest import CAPS, BoomProvider, kinds, text_of
+from core import protocol
 
 # ── /api/capabilities（mod 报到：声明动作 + 心跳）─────────
 
@@ -22,7 +23,15 @@ def test_capabilities_ok(tmp_store, write_persona, make_app_client):
     res = client.post("/api/capabilities", json=CAPS)
 
     assert res.status_code == 200
-    assert res.json() == {"ok": True, "mod": "mygame", "actions": ["cook", "goto", "chat"]}
+    data = res.json()
+    # 原三字段仍在
+    assert data["ok"] is True
+    assert data["mod"] == "mygame"
+    assert data["actions"] == ["cook", "goto", "chat"]
+    # 新增字段存在（D3：协议版本 / legacy / warnings）
+    assert data["protocol_version"] == protocol.PROTOCOL_VERSION
+    assert data["legacy"] is True                     # 不带版本 → 老 mod
+    assert isinstance(data["warnings"], list)
     assert client.get("/api/state").json()["mods"]["mygame"]["actions"] == 3
 
 @pytest.mark.parametrize("bad", [

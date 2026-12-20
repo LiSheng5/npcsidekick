@@ -46,6 +46,7 @@ from core.client import LLMClient
 from core.config import context_window, summary_keep_recent, summary_ratio
 from core.config_flags import env_float
 from core import model_catalog
+from core import protocol
 from core import usage_ledger
 from core.llm_runtime import (
     apply_llm_settings,
@@ -326,10 +327,44 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
                         status_code=400,
                         detail=f"actions[{i}].params.{key} {problem}")
             clean.append({"name": name.strip(), "desc": desc.strip(), "params": params or {}})
+
+        # 协议版本协商：protocol_version 可选。缺省 → legacy（老 mod 老行为）；
+        # 给出但解析不出 / 主版本不兼容 → 告警 + 响应 warnings，仍放行（不拒绝，本阶段只警告）。
+        warnings: List[Dict[str, str]] = []
+        raw_version = body.get("protocol_version")
+        if raw_version is None:
+            legacy = True
+        else:
+            mod_major = protocol.parse_major(raw_version)
+            if mod_major is None:
+                legacy = True
+                warnings.append({
+                    "code": "protocol_version_unparseable",
+                    "message": (f"protocol_version 解析不出主版本号；本次按 legacy 放行，"
+                                f"当前大脑协议版本为 {protocol.PROTOCOL_VERSION}"),
+                })
+                log.warning("protocol_version_unparseable", mod=mod,
+                            received=str(raw_version)[:80])
+            elif mod_major != protocol.PROTOCOL_MAJOR:
+                legacy = True
+                warnings.append({
+                    "code": "protocol_version_incompatible",
+                    "message": (f"mod 声明的协议主版本 {mod_major} 与大脑的 "
+                                f"{protocol.PROTOCOL_MAJOR} 不兼容；本次仍按 legacy 放行"),
+                })
+                log.warning("protocol_version_incompatible", mod=mod,
+                            mod_major=mod_major, brain_major=protocol.PROTOCOL_MAJOR,
+                            received=str(raw_version)[:80])
+            else:
+                legacy = False
+
         ctx.registry.declare(mod, clean, execute_url=execute_url)
         log.info("capabilities_declared", mod=mod, actions=len(clean),
                  execute_url=bool(str(execute_url or "").strip()))
-        return {"ok": True, "mod": mod, "actions": [a["name"] for a in clean]}
+        return {"ok": True, "mod": mod, "actions": [a["name"] for a in clean],
+                "protocol_version": protocol.PROTOCOL_VERSION,
+                "legacy": legacy,
+                "warnings": warnings}
 
     @app.post("/api/talk")
     async def talk(request: Request):
@@ -371,7 +406,8 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
                              summary_scheduler=ctx.summary_scheduler, channel=channel),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no",
-                     "X-Mod-Heartbeat-Timeout": str(timeout)},
+                     "X-Mod-Heartbeat-Timeout": str(timeout),
+                     "X-Protocol-Version": protocol.PROTOCOL_VERSION},
         )
 
     @app.post("/api/action_result")
