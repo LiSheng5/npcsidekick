@@ -1,0 +1,11 @@
+{
+  "events": [
+    {
+      "kind": "to_npc",
+      "npc_id": "cang",
+      "type": "hug",
+      "summary": "玩家给了你一个拥抱",
+      "severity": true
+    }
+  ]
+}

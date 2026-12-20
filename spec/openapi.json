@@ -1,0 +1,217 @@
+{
+  "components": {
+    "schemas": {
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "title": "失控NPC v4",
+    "version": "4.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/action_result": {
+      "post": {
+        "description": "长动作回报（协议 §4）：**只销账，不写记忆卡**（完整约定见 README）。\n\n回报只是把 pending 里那条销掉，让它离开近况层的「进行中 / 待确认」。\n1. 带 `call_id` 且命中登记 → 销账，`matched=true`\n2. 带 `call_id` 但没命中（重复回报 / 未知 / 已被 TTL 清掉）→ 仍返回 200，`matched=false`\n3. 不带 `call_id`（旧 mod）→ 按 `(npc_id, action)` 取最早的登记（FIFO）",
+        "operationId": "action_result_api_action_result_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Action Result"
+      }
+    },
+    "/api/capabilities": {
+      "post": {
+        "operationId": "capabilities_api_capabilities_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Capabilities"
+      }
+    },
+    "/api/events": {
+      "get": {
+        "description": "调试查询：`kind` 必填（to_npc / by_player，避免混合两种行结构）；\n`npc_id` 可选（to_npc 过滤目标 NPC；by_player 过滤该 NPC 可见的行为）；\n`game` / `save_id` 可选（不给则不做该维度过滤）；\n`limit` 默认 50、上限 200；按 `last_ts` 倒序返回原始行。",
+        "operationId": "get_events_api_events_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Events"
+      },
+      "post": {
+        "description": "mod 写入玩家行为事件（Sims 4 用 `\"mod\": \"sims4\"`；数据格式见 README）。\n\n整批原子：任何一条非法 → 400（detail 指明 `events[i].字段`），整批不落库；\n数据库异常 → 整批回滚并回明确 5xx，不得假成功。`mod` 可选，带上即刷新心跳。",
+        "operationId": "post_events_api_events_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Post Events"
+      }
+    },
+    "/api/npcs": {
+      "get": {
+        "description": "同步 def：内部有文件 IO（记忆卡 / 聊天记录），FastAPI 自动放线程池。",
+        "operationId": "npcs_api_npcs_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Npcs"
+      }
+    },
+    "/api/state": {
+      "get": {
+        "description": "同步 def：内部有文件 IO（llm_config / usage 账本），FastAPI 自动放线程池。",
+        "operationId": "state_api_state_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "State"
+      }
+    },
+    "/api/talk": {
+      "post": {
+        "operationId": "talk_api_talk_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Talk"
+      }
+    },
+    "/api/tts": {
+      "post": {
+        "description": "给任意文本配音（含本地对话表 / 头顶气泡）。未装 edge-tts → 503。\n\nvoice 缺省时按 npc_id 的角色卡取音色，再缺省用全局默认。",
+        "operationId": "tts_endpoint_api_tts_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Tts Endpoint"
+      }
+    },
+    "/api/usage/reset": {
+      "post": {
+        "description": "清空花费统计（只删 usage_ledger.jsonl，不动聊天记录与记忆）。\n\n控制台「重置统计」按钮用。账本本来就不存在也算成功 —— 幂等。",
+        "operationId": "usage_reset_api_usage_reset_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Usage Reset"
+      }
+    }
+  },
+  "x-contract-source": "spec/schemas/*.json",
+  "x-note": "端点清单 / 版本快照（由 scripts/export_openapi.py 生成，不手改）；请求与响应的契约以手写 spec/schemas/*.json 为准"
+}

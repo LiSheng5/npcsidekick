@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "执行响应（mod 的 execute_url 返回）",
+  "description": "mod 对执行请求的回应。大脑读取 ok / status / note；连不上、超时、非对象回应分别按 failed / unknown / failed 收，绝不假装做成。",
+  "type": "object",
+  "required": ["ok"],
+  "properties": {
+    "ok": {
+      "type": "boolean",
+      "description": "是否做成；status=failed 时大脑把 ok 压成 false（ok 与 status 打架取保守侧）"
+    },
+    "status": {
+      "enum": ["done", "running", "failed"],
+      "description": "done=已做完（缺省）；running=还在做（登记待定，后续 /api/action_result 销账）；failed=没做成。其它取值是协议误用 → 告警后按 failed 处理，绝不静默当 done"
+    },
+    "note": {
+      "type": "string",
+      "description": "给模型看的一句说明（可空）"
+    }
+  }
+}

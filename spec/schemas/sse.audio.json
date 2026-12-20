@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SSE 帧 · audio（语音）",
+  "description": "仅 voice=true 且服务端装了 edge-tts、合成成功时出现，位于 done 之前；缺依赖或超时则不出帧。audio 为 base64 编码的音频。",
+  "type": "object",
+  "required": ["type", "audio", "voice"],
+  "properties": {
+    "type": {"const": "audio"},
+    "audio": {"type": "string", "minLength": 1},
+    "voice": {"type": "string"}
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,31 @@
+{
+  "mod": "sims4",
+  "save_id": "default",
+  "events": [
+    {
+      "kind": "to_npc",
+      "npc_id": "cang",
+      "type": "hug",
+      "label": "拥抱",
+      "summary": "玩家给了你一个拥抱",
+      "severity": 3,
+      "game_time": "16:25 day:0 week:1",
+      "detail": {
+        "duration_s": 3
+      },
+      "merge_key": "hug:player"
+    },
+    {
+      "kind": "by_player",
+      "type": "cook_meal",
+      "label": "做饭",
+      "summary": "玩家煮了一锅面",
+      "severity": 2,
+      "visibility": "public",
+      "location": "厨房",
+      "witnesses": [
+        "cang"
+      ]
+    }
+  ]
+}

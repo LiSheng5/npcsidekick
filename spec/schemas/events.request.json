@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "POST /api/events 请求体",
+  "description": "玩家行为库写入（整批原子：任何一条非法 → 400，整批不落库）。含 to_npc（玩家对这个 NPC 发起）与 by_player（一般行为）两种条目。服务端附加约束（JSON Schema 表达不了，见 spec/README.md）：detail 以 ensure_ascii=False 序列化成 UTF-8 后不超过 4096 字节；witnesses 服务端按首次出现去重（保序）。",
+  "type": "object",
+  "required": ["events"],
+  "properties": {
+    "mod": {
+      "type": ["string", "null"],
+      "description": "mod 标识（可选，带上即刷新心跳）；缺省或空白 → game 取 default"
+    },
+    "save_id": {"$ref": "#/$defs/saveId"},
+    "events": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 50,
+      "items": {"$ref": "#/$defs/event"}
+    }
+  },
+  "$defs": {
+    "npcId": {
+      "type": "string",
+      "pattern": "^[\\w.-]{1,64}$",
+      "not": {"enum": [".", ".."]},
+      "description": "合法 NPC id。服务端用 Python 的 Unicode \\w（中文放行）；JSON Schema 规范文本要求 ECMA-262 正则（\\w 仅 ASCII），以 Python 校验器口径为准，见 spec/README.md"
+    },
+    "saveId": {
+      "type": ["string", "null"],
+      "pattern": "^[\\w.-]{1,64}$",
+      "not": {"enum": [".", ".."]},
+      "description": "存档归属标识；缺省 default；字符集与 npc_id 同一口径"
+    },
+    "event": {
+      "type": "object",
+      "required": ["kind", "type", "summary"],
+      "properties": {
+        "kind": {"enum": ["to_npc", "by_player"]},
+        "type": {
+          "type": "string",
+          "pattern": "^[\\w.-]{1,40}$",
+          "description": "事件类型（1–40 位字母 / 数字 / 下划线 / 点 / 连字符；Unicode \\w 口径同 npc_id，中文放行）"
+        },
+        "summary": {"type": "string", "pattern": "\\S", "maxLength": 200},
+        "severity": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "maximum": 9,
+          "description": "0–9，缺省 3；布尔值不是整数（服务端拒收 bool）"
+        },
+        "label": {
+          "type": ["string", "null"],
+          "maxLength": 8,
+          "description": "中文短名 ≤8 字符；缺省 / 空白按缺省（展示时回落 type）"
+        },
+        "visibility": {
+          "enum": ["witnessed", "public", null],
+          "description": "缺省 witnessed；public 对所有 NPC 可见"
+        },
+        "game_time": {"type": ["string", "null"], "maxLength": 64},
+        "merge_key": {"type": ["string", "null"], "maxLength": 128},
+        "location": {"type": ["string", "null"], "maxLength": 128},
+        "detail": {
+          "type": ["object", "null"],
+          "description": "自由 JSON 对象；服务端附加约束：UTF-8 序列化后 ≤4096 字节（不得包含无法 JSON 序列化的游戏对象）"
+        }
+      },
+      "allOf": [
+        {
+          "oneOf": [
+            {
+              "required": ["npc_id"],
+              "properties": {
+                "kind": {"const": "to_npc"},
+                "npc_id": {"$ref": "#/$defs/npcId"}
+              }
+            },
+            {
+              "properties": {
+                "kind": {"const": "by_player"},
+                "witnesses": {
+                  "type": ["array", "null"],
+                  "items": {"$ref": "#/$defs/npcId"},
+                  "description": "目击者 NPC id 列表；服务端去重（保序）"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "记忆种子分享包（memory_seed）—— 格式规范，未实现导入导出",
+  "description": "只写规范、不实现的分享格式：{schema_version, kind: \"memory_seed\", entries: [...]}。只允许 origin=seed 的条目对外分享 —— 因此每条 entries 必须显式带 origin=seed，player / imported 条目不得进入分享包。",
+  "type": "object",
+  "required": ["schema_version", "kind", "entries"],
+  "properties": {
+    "schema_version": {"type": "integer", "minimum": 1},
+    "kind": {"const": "memory_seed"},
+    "entries": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/seedEntry"}
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "seedEntry": {
+      "type": "object",
+      "required": ["id", "content", "importance", "category", "created_at", "origin"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "content": {"type": "string", "pattern": "\\S"},
+        "importance": {"type": "integer", "minimum": 0, "maximum": 9},
+        "category": {"type": "string", "minLength": 1},
+        "created_at": {"type": "number"},
+        "origin": {"const": "seed"}
+      }
+    }
+  }
+}

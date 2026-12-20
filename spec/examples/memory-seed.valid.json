@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "kind": "memory_seed",
+  "entries": [
+    {
+      "id": "a1b2c3d4e5f64a7b8c9d0e1f2a3b4c5d",
+      "content": "玩家爱吃面",
+      "importance": 7,
+      "category": "preference",
+      "created_at": 1800000000.0,
+      "origin": "seed"
+    }
+  ]
+}

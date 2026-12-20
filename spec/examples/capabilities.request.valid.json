@@ -1,0 +1,31 @@
+{
+  "mod": "sims4",
+  "execute_url": "http://127.0.0.1:8766/execute",
+  "protocol_version": "1.0-draft",
+  "actions": [
+    {
+      "name": "cook",
+      "description": "用厨房做饭",
+      "params": {
+        "dish": {
+          "type": "string",
+          "description": "菜名"
+        }
+      }
+    },
+    {
+      "name": "give",
+      "desc": "给东西",
+      "params": {
+        "amount": {
+          "type": "integer",
+          "desc": "数量",
+          "minimum": 1,
+          "maximum": 99,
+          "optional": true
+        },
+        "note": "备注（老写法 = 必填 string）"
+      }
+    }
+  ]
+}

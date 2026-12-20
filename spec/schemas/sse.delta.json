@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SSE 帧 · delta（台词增量）",
+  "description": "POST /api/talk 的 SSE 台词通道：只有角色说的话（逐字增量），前端按顺序拼接。",
+  "type": "object",
+  "required": ["type", "text"],
+  "properties": {
+    "type": {"const": "delta"},
+    "text": {"type": "string"}
+  },
+  "additionalProperties": false
+}

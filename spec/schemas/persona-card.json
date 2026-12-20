@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "角色卡（personas/{id}.json）",
+  "description": "一张卡 = 一个 NPC = personas/{id}.json。除 id 外全部可选；未知字段原样保留、不进系统提示词（读取容忍）。元字段（schema_version / author / license / rating / tags / requires）可选、原样保存、不进提示词、不改运行时 id 规则；author/id 命名空间只用于未来注册表的包标识，安装到本地时另有本地 id。npc_id 口径：^[\\w.-]{1,64}$（Python Unicode \\w，中文放行），不以 _ 开头（_ 是模板/说明文件的保留前缀），且不能是 . 或 ..。",
+  "type": "object",
+  "required": ["id"],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^(?!_)[\\w.-]{1,64}$",
+      "not": {"enum": [".", ".."]},
+      "description": "唯一必填：与文件名一致（不含 .json）"
+    },
+    "name": {"type": "string", "description": "显示名；只用于控制台与关系网展示，不进系统提示词"},
+    "profile": {
+      "description": "自由人设（字符串或字符串数组）。写了它，identity / personality / speech_style / voice_samples / taboos 全部忽略",
+      "anyOf": [
+        {"type": "string"},
+        {"type": "array", "items": {"type": "string"}}
+      ]
+    },
+    "identity": {"type": "string"},
+    "personality": {"type": "string"},
+    "speech_style": {"type": "string"},
+    "voice_samples": {"type": "array", "items": {"type": "string"}},
+    "taboos": {"type": "array", "items": {"type": "string"}},
+    "rules": {
+      "type": "object",
+      "properties": {
+        "replies": {"type": "object", "additionalProperties": {"type": "string"}},
+        "fallback": {"type": "string"}
+      }
+    },
+    "entity_synonyms": {
+      "type": "object",
+      "additionalProperties": {
+        "anyOf": [
+          {"type": "string"},
+          {"type": "array", "items": {"type": "string"}}
+        ]
+      }
+    },
+    "voice": {"type": "string"},
+    "relations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "who": {"type": "string"},
+          "target": {"type": "string"},
+          "how": {"type": "string"},
+          "type": {"type": "string"},
+          "weight": {"type": "number"},
+          "score": {"type": "number"}
+        }
+      }
+    },
+    "schema_version": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "元字段：角色卡结构版本"
+    },
+    "author": {
+      "type": "string",
+      "description": "元字段：作者（可写包标识 author/id，命名空间只用于未来注册表）"
+    },
+    "license": {
+      "type": "string",
+      "description": "元字段：许可协议（如 CC-BY-4.0）"
+    },
+    "rating": {
+      "type": "string",
+      "description": "元字段：分级 / 适龄提示"
+    },
+    "tags": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "元字段：标签"
+    },
+    "requires": {
+      "type": "object",
+      "properties": {
+        "mod": {"type": "string"},
+        "protocol": {"type": "string"}
+      },
+      "description": "元字段：依赖声明，如 {\"mod\": \"sims4\", \"protocol\": \">=1.0\"}"
+    }
+  }
+}

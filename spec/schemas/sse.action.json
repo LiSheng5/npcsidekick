@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SSE 帧 · action（已执行动作记录）",
+  "description": "流末尾的结构化记录帧，mod 不需要照它做任何事（仅记录 / 展示）。\nname = 工具名（多 mod 时 mod__action）；action = 发给 mod 的原始动作名；status ∈ done / running / unknown / failed（deduped 不出帧）。",
+  "type": "object",
+  "required": ["type", "action"],
+  "properties": {
+    "type": {"const": "action"},
+    "action": {
+      "type": "object",
+      "required": ["name", "action", "params", "ok", "status", "call_id", "mod"],
+      "properties": {
+        "name": {"type": "string", "description": "工具名（多 mod 时为 mod__action）"},
+        "action": {"type": "string", "description": "发给 mod 的原始动作名"},
+        "params": {"type": "object", "description": "本次调用的参数（校验转型后）"},
+        "ok": {"type": "boolean"},
+        "status": {
+          "enum": ["done", "running", "unknown", "failed"],
+          "description": "done=做完；running=mod 说还在做；unknown=超时没等到回应；failed=没做成"
+        },
+        "call_id": {"type": "string", "description": "本次调用的关联 id；回报 action_result 时带回"},
+        "mod": {"type": ["string", "null"], "description": "实际执行的 mod"}
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "POST /api/capabilities 请求体",
+  "description": "mod 报到：声明能力清单（白名单唯一闸门）、执行接口与协议版本。校验口径与 server.py 的 capabilities 端点对齐（精选用例矩阵见 tests/test_spec_schemas.py）。未知的顶层 / 动作级 / 参数级字段服务端放行或忽略（动作级未知字段会被丢弃，见已知差异 K5，本步不改）。",
+  "type": "object",
+  "required": ["mod", "actions"],
+  "properties": {
+    "mod": {
+      "type": "string",
+      "pattern": "\\S",
+      "description": "mod 标识（非空字符串；首尾空白会被去掉）"
+    },
+    "execute_url": {
+      "description": "动作执行接口：可选；空串 / 空白 = 没给；给了必须是 http(s) URL（SSRF 面收紧）",
+      "anyOf": [
+        {"type": "null"},
+        {"type": "string", "pattern": "^\\s*$"},
+        {"type": "string", "pattern": "^\\s*https?://[^/\\s]+"}
+      ]
+    },
+    "protocol_version": {
+      "description": "协议版本（可选）。缺省 → legacy；主版本不兼容或解析不出 → 仍放行（legacy）+ 响应 warnings，不拒绝。接受任意 JSON 值（服务端只做解析与告警）。"
+    },
+    "actions": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/action"}
+    }
+  },
+  "$defs": {
+    "text": {"type": "string", "pattern": "\\S"},
+    "action": {
+      "type": "object",
+      "required": ["name"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "动作原始名（非空；保留字 remember / recall / check_player_log 会被忽略）"
+        },
+        "params": {
+          "type": ["object", "null"],
+          "additionalProperties": {"$ref": "#/$defs/paramSpec"}
+        }
+      },
+      "anyOf": [
+        {"required": ["description"], "properties": {"description": {"$ref": "#/$defs/text"}}},
+        {"required": ["desc"], "properties": {"desc": {"$ref": "#/$defs/text"}}}
+      ],
+      "description": "动作声明：name 必填；动作级描述 desc / description 至少给一个非空字符串（同时给时 description 优先；未知动作级字段服务端丢弃）。"
+    },
+    "paramSpec": {
+      "description": "参数声明值：字符串 = 老写法（必填 string，说明文字）；对象 = JSON Schema 子集 {type, description|desc, enum, minimum, maximum, optional}；未知键放行",
+      "anyOf": [
+        {"type": "string"},
+        {"$ref": "#/$defs/paramObject"}
+      ]
+    },
+    "paramObject": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": ["string", "null"],
+          "pattern": "^\\s*(?i:string|integer|number|boolean)\\s*$",
+          "description": "string / integer / number / boolean（大小写不敏感）"
+        },
+        "desc": {"type": ["string", "null"]},
+        "description": {"type": ["string", "null"]},
+        "enum": {"type": ["array", "null"]},
+        "minimum": {"type": ["number", "null"]},
+        "maximum": {"type": ["number", "null"]},
+        "optional": {"type": ["boolean", "null"]}
+      }
+    }
+  }
+}

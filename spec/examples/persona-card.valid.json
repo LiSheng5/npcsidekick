@@ -1,0 +1,46 @@
+{
+  "id": "cang",
+  "name": "苍",
+  "identity": "部落的老猎手",
+  "personality": "寡言直接",
+  "speech_style": "短句，不废话",
+  "voice_samples": [
+    "嗯。",
+    "别追跑得快的。"
+  ],
+  "taboos": [
+    "不撒谎"
+  ],
+  "rules": {
+    "replies": {
+      "狩猎": "别追跑得快的。"
+    },
+    "fallback": "嗯，火塘边坐着说。"
+  },
+  "entity_synonyms": {
+    "面": [
+      "面",
+      "面条"
+    ]
+  },
+  "voice": "",
+  "relations": [
+    {
+      "who": "玩家",
+      "how": "信任",
+      "weight": 0.8
+    }
+  ],
+  "schema_version": 1,
+  "author": "老周",
+  "license": "CC-BY-4.0",
+  "rating": "全年龄",
+  "tags": [
+    "奇幻",
+    "村落"
+  ],
+  "requires": {
+    "mod": "sims4",
+    "protocol": ">=1.0"
+  }
+}

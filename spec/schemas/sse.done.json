@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SSE 帧 · done（流结束）",
+  "description": "POST /api/talk 的最后一条 SSE 帧，恒为最后一条（action / audio 都在它之前）。",
+  "type": "object",
+  "required": ["type"],
+  "properties": {
+    "type": {"const": "done"}
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "执行请求（大脑 → mod 的 execute_url）",
+  "description": "大脑同步调用 mod 的 execute_url 时的 payload（turn.invoke_action）。action 始终是 mod 声明的原始动作名；call_id 随请求带过去，mod 在 /api/action_result 回报时原样带回。",
+  "type": "object",
+  "required": ["npc_id", "action", "params", "mod", "call_id"],
+  "properties": {
+    "npc_id": {"$ref": "#/$defs/npcId"},
+    "action": {"type": "string", "minLength": 1},
+    "params": {
+      "type": "object",
+      "description": "已按声明校验并转型过的参数（未声明的多余参数已丢弃）"
+    },
+    "mod": {
+      "type": ["string", "null"],
+      "description": "该动作所属 mod；解析不到时为 null"
+    },
+    "call_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "本次调用的关联 id（uuid4().hex）；回报 /api/action_result 时原样带回"
+    }
+  },
+  "$defs": {
+    "npcId": {
+      "type": "string",
+      "pattern": "^[\\w.-]{1,64}$",
+      "not": {"enum": [".", ".."]},
+      "description": "合法 NPC id。服务端用 Python 的 Unicode \\w（中文放行）；JSON Schema 规范文本要求 ECMA-262 正则（\\w 仅 ASCII），以 Python 校验器口径为准，见 spec/README.md"
+    }
+  }
+}

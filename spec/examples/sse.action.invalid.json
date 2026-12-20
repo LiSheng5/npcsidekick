@@ -1,0 +1,14 @@
+{
+  "type": "action",
+  "action": {
+    "name": "cook",
+    "action": "cook",
+    "params": {
+      "dish": "番茄面"
+    },
+    "ok": true,
+    "status": "deduped",
+    "call_id": "3f2b1c9a4d5e4f60a1b2c3d4e5f60718",
+    "mod": "sims4"
+  }
+}
