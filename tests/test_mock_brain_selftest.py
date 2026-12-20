@@ -1,0 +1,379 @@
+"""T5 —— scripts/mock_brain.py 与 scripts/mod_selftest.py。
+
+验收：mock 大脑四端点契约（含 SSE 四类帧 / 音频开关 / 执行触发一次）、
+自测工具对 mock 大脑与**真实大脑**（进程内 uvicorn + 临时数据目录）都能跑通，
+并能检出非法 status 与执行接口超时。
+"""
+from __future__ import annotations
+
+import json
+import os
+import socket
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+import httpx
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = ROOT / "scripts"
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+
+import mock_brain                                 # noqa: E402
+import mod_selftest                               # noqa: E402
+from core import protocol                          # noqa: E402
+
+NEW_ACTIONS = [{"name": "cook", "description": "做饭",
+                "params": {"dish": {"type": "string", "description": "菜名"}}}]
+
+
+def _frames(text: str) -> List[Dict[str, Any]]:
+    out = []
+    for line in text.splitlines():
+        if line.startswith("data: "):
+            out.append(json.loads(line[len("data: "):]))
+    return out
+
+
+@pytest.fixture
+def brain():
+    """启动一个 mock 大脑（线程）→ (server, base_url)。"""
+    started: List[Any] = []
+
+    def _start(**kwargs):
+        srv = mock_brain.make_server("127.0.0.1", 0, **kwargs)
+        th = threading.Thread(target=srv.serve_forever, daemon=True)
+        th.start()
+        started.append((srv, th))
+        return srv, f"http://127.0.0.1:{srv.server_address[1]}"
+
+    yield _start
+    for srv, th in started:
+        srv.shutdown()
+        srv.server_close()
+        th.join(timeout=5)
+
+
+# ── mock 大脑：真实可用的最小协议对端 ────────────────────────
+
+def test_mock_capabilities_protocol_fields(brain):
+    _, base = brain()
+    with httpx.Client(base_url=base, timeout=5) as client:
+        res = client.post("/api/capabilities", json={
+            "mod": "mygame", "execute_url": "http://127.0.0.1:8766/execute",
+            "protocol_version": protocol.PROTOCOL_VERSION, "actions": NEW_ACTIONS})
+
+    assert res.status_code == 200
+    data = res.json()
+    assert data["ok"] is True and data["mod"] == "mygame"
+    assert data["actions"] == ["cook"]
+    assert data["protocol_version"] == protocol.PROTOCOL_VERSION
+    assert data["legacy"] is False and data["warnings"] == []
+
+
+def test_mock_capabilities_legacy_and_warnings(brain):
+    _, base = brain()
+    old_actions = [{"name": "cook", "desc": "做饭", "params": {"dish": "菜名"}}]
+    with httpx.Client(base_url=base, timeout=5) as client:
+        legacy = client.post("/api/capabilities", json={"mod": "old", "actions": old_actions})
+        assert legacy.status_code == 200
+        data = legacy.json()
+        assert data["legacy"] is True
+        assert [w["code"] for w in data["warnings"]] == ["legacy_param_syntax"]
+
+        incompatible = client.post("/api/capabilities", json={
+            "mod": "future", "protocol_version": "2.0", "actions": NEW_ACTIONS})
+        assert incompatible.status_code == 200
+        other = incompatible.json()
+        assert other["legacy"] is True
+        assert [w["code"] for w in other["warnings"]] == ["protocol_version_incompatible"]
+
+        assert client.post("/api/capabilities", json={"mod": "x", "actions": []}).status_code == 400
+        assert client.post("/api/capabilities", json={"actions": NEW_ACTIONS}).status_code == 400
+
+
+def test_mock_talk_sse_frames_without_audio(brain):
+    _, base = brain()
+    with httpx.Client(base_url=base, timeout=5) as client:
+        client.post("/api/capabilities", json={"mod": "mygame", "actions": NEW_ACTIONS})
+        # 任意 npc_id 都放行（不查角色卡；真实大脑缺卡会回 400）
+        res = client.post("/api/talk", json={"npc_id": "nobody_at_all", "message": "在吗"})
+
+    assert res.status_code == 200
+    assert res.headers["content-type"].startswith("text/event-stream")
+    assert res.headers["x-protocol-version"] == protocol.PROTOCOL_VERSION
+    assert float(res.headers["x-mod-heartbeat-timeout"]) > 0
+
+    frames = _frames(res.text)
+    types = [f["type"] for f in frames]
+    assert types[-1] == "done"
+    assert types.count("delta") >= 1
+    assert "audio" not in types                               # 默认不出占位 audio
+    assert "".join(f["text"] for f in frames if f["type"] == "delta") == mock_brain.DEFAULT_REPLY
+
+    action = next(f["action"] for f in frames if f["type"] == "action")
+    assert set(action) == {"name", "action", "params", "ok", "status", "call_id", "mod"}
+    assert action["name"] == "cook" and action["action"] == "cook"
+    assert action["status"] == "done" and action["mod"] == "mygame"
+    assert action["ok"] is True and action["call_id"]
+
+
+def test_mock_talk_audio_flag_emits_placeholder_frame(brain):
+    _, base = brain(audio=True)
+    with httpx.Client(base_url=base, timeout=5) as client:
+        client.post("/api/capabilities", json={"mod": "mygame", "actions": NEW_ACTIONS})
+        res = client.post("/api/talk", json={"npc_id": "cang", "message": "在吗"})
+
+    frames = _frames(res.text)
+    types = [f["type"] for f in frames]
+    assert types == ["delta", "delta", "action", "audio", "done"]
+    audio = next(f for f in frames if f["type"] == "audio")
+    assert audio == {"type": "audio", "audio": mock_brain.AUDIO_PLACEHOLDER,
+                     "voice": "mock-voice"}
+
+
+def test_mock_talk_validation(brain):
+    _, base = brain()
+    with httpx.Client(base_url=base, timeout=5) as client:
+        assert client.post("/api/talk", json={"npc_id": "cang"}).status_code == 400
+        assert client.post("/api/talk", json={"message": "hi"}).status_code == 400
+        assert client.post("/api/talk", content=b"{bad",
+                           headers={"Content-Type": "application/json"}).status_code == 400
+
+
+def test_mock_action_result_and_events(brain):
+    _, base = brain()
+    with httpx.Client(base_url=base, timeout=5) as client:
+        res = client.post("/api/action_result", json={
+            "npc_id": "cang", "action": "cook", "ok": True, "call_id": "abc"})
+        assert res.status_code == 200
+        assert res.json() == {"ok": True, "npc_id": "cang", "entry": None, "matched": False}
+        assert client.post("/api/action_result", json={
+            "npc_id": "cang", "action": "cook", "ok": "yes"}).status_code == 400
+
+        valid = client.post("/api/events", json={"mod": "mygame", "events": [
+            {"kind": "to_npc", "npc_id": "cang", "type": "hug", "summary": "玩家拥抱了你"},
+            {"kind": "by_player", "type": "visit", "summary": "有人来过",
+             "witnesses": ["cang"]},
+        ]})
+        assert valid.status_code == 200
+        assert valid.json() == {"ok": True, "accepted": 2, "merged": 0}
+
+        # 复用 events.validate_events：非法批次同样 400 整批拒绝
+        invalid = client.post("/api/events", json={"events": [
+            {"kind": "to_npc", "npc_id": "cang", "type": "hug", "summary": "x",
+             "severity": True}]})
+        assert invalid.status_code == 400
+        assert client.get("/api/state").status_code == 200
+
+
+def test_mock_call_execute_triggers_mod_once(brain):
+    """报到时给了 execute_url + --call-execute → 只对 mod 发起一次执行调用。"""
+    received: List[Dict[str, Any]] = []
+    got_call = threading.Event()
+
+    class ModHandler(BaseHTTPRequestHandler):
+        def do_POST(self):                                   # noqa: N802
+            length = int(self.headers.get("Content-Length") or 0)
+            received.append(json.loads(self.rfile.read(length).decode("utf-8")))
+            got_call.set()
+            body = json.dumps({"ok": True, "status": "done", "note": "ok"}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    mod_srv = ThreadingHTTPServer(("127.0.0.1", 0), ModHandler)
+    mod_srv.daemon_threads = True
+    mod_th = threading.Thread(target=mod_srv.serve_forever, daemon=True)
+    mod_th.start()
+    mod_url = f"http://127.0.0.1:{mod_srv.server_address[1]}/execute"
+    try:
+        _, base = brain(call_execute=True, execute_timeout=2.0)
+        with httpx.Client(base_url=base, timeout=5) as client:
+            caps = {"mod": "mygame", "execute_url": mod_url, "actions": NEW_ACTIONS}
+            assert client.post("/api/capabilities", json=caps).status_code == 200
+            assert got_call.wait(3.0), "mock 大脑没有对 execute_url 发起调用"
+            time.sleep(0.2)
+            # 再次报到不重复触发（只一次）
+            assert client.post("/api/capabilities", json=caps).status_code == 200
+            time.sleep(0.2)
+
+        assert len(received) == 1
+        payload = received[0]
+        assert set(payload) == {"npc_id", "action", "params", "mod", "call_id"}
+        assert payload["action"] == "cook" and payload["mod"] == "mygame"
+        assert payload["params"] == {} and payload["call_id"]
+    finally:
+        mod_srv.shutdown()
+        mod_srv.server_close()
+        mod_th.join(timeout=5)
+
+
+# ── mod_selftest：对 mock 大脑跑通 ───────────────────────────
+
+def _run_selftest_cli(*args: str, timeout: float = 30.0) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, str(SCRIPTS / "mod_selftest.py"), *args],
+        cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8",
+        errors="replace", timeout=timeout,
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+    )
+
+
+def test_selftest_passes_against_mock_brain(brain):
+    _, base = brain()
+    res = _run_selftest_cli("--brain", base)
+    out = res.stdout + res.stderr
+
+    assert res.returncode == 0, out
+    assert "汇总：通过 6 / 失败 0" in out
+    assert "[失败]" not in out
+    assert "docs/spec/protocol.md §2.1" in out        # (d) 每条都带规范条目
+    assert "docs/spec/protocol.md §3.1" in out
+    assert "docs/spec/protocol.md §4.1" in out
+
+
+# ── mod_selftest：对真实大脑跑通 ─────────────────────────────
+
+class _ServedApp:
+    """进程内 uvicorn（仅 test 用）：真实 server.create_app + 临时数据目录。"""
+
+    def __init__(self, app: Any):
+        import uvicorn
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        self.port = sock.getsockname()[1]
+        sock.close()
+        self.server = uvicorn.Server(uvicorn.Config(
+            app, host="127.0.0.1", port=self.port, log_level="warning", access_log=False))
+        self.thread = threading.Thread(target=self.server.run, daemon=True)
+
+    @property
+    def base_url(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+    def __enter__(self) -> "_ServedApp":
+        self.thread.start()
+        deadline = time.time() + 15
+        while time.time() < deadline:
+            if getattr(self.server, "started", False):
+                return self
+            if not self.thread.is_alive():
+                break
+            time.sleep(0.05)
+        raise RuntimeError("uvicorn 没能启动")
+
+    def __exit__(self, *exc: Any) -> None:
+        self.server.should_exit = True
+        self.thread.join(timeout=10)
+
+
+class _StubLLM:
+    model = "stub"
+
+
+def test_selftest_passes_against_real_brain(tmp_path):
+    import server
+    from core.paths import Paths
+
+    app = server.create_app(llm_client=_StubLLM(), paths=Paths(root=tmp_path))
+    with _ServedApp(app) as served:
+        res = _run_selftest_cli("--brain", served.base_url, "--mod", "selftest_ci")
+
+    out = res.stdout + res.stderr
+    assert res.returncode == 0, out
+    assert "汇总：通过 6 / 失败 0" in out
+    # 真实大脑确实登记了这个自测 mod（副作用可观察）
+    assert app.state.registry.online("selftest_ci")
+
+
+# ── mod_selftest：能检出非法 status / 超时 ────────────────────
+
+def _stub_exec_site(reply: Dict[str, Any], delay: float = 0.0):
+    """可配置的假 mod 执行端（线程）→ (url, shutdown_fn)。"""
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):                                   # noqa: N802
+            length = int(self.headers.get("Content-Length") or 0)
+            if length:
+                self.rfile.read(length)
+            if delay:
+                time.sleep(delay)
+            body = json.dumps(reply, ensure_ascii=False).encode("utf-8")
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            except OSError:                                  # 客户端已超时断开
+                pass
+
+        def log_message(self, *args):
+            pass
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    srv.daemon_threads = True
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+
+    def _shutdown() -> None:
+        srv.shutdown()
+        srv.server_close()
+        th.join(timeout=5)
+
+    return f"http://127.0.0.1:{srv.server_address[1]}/execute", _shutdown
+
+
+def test_selftest_detects_invalid_execute_status(brain):
+    _, base = brain()
+    url, stop = _stub_exec_site({"ok": True, "status": "finished", "note": "?"})
+    try:
+        results = mod_selftest.run_checks(base, execute_url=url, timeout=3.0)
+    finally:
+        stop()
+
+    by_id = {r["id"]: r for r in results}
+    assert by_id["b1"]["status"] == "pass"                    # 200 + JSON 对象没问题
+    assert by_id["b2"]["status"] == "fail"
+    assert "finished" in by_id["b2"]["detail"]
+    assert by_id["a1"]["status"] == "pass" and by_id["c1"]["status"] == "pass"
+    report = mod_selftest.render_report(results, brain=base)
+    assert "[失败] b2" in report and "规范：docs/spec/protocol.md §3.1" in report
+
+
+def test_selftest_detects_execute_timeout(brain):
+    _, base = brain()
+    url, stop = _stub_exec_site({"ok": True, "status": "done"}, delay=1.0)
+    try:
+        results = mod_selftest.run_checks(base, execute_url=url, timeout=0.25)
+    finally:
+        stop()
+
+    by_id = {r["id"]: r for r in results}
+    assert by_id["b1"]["status"] == "fail"
+    assert "超时" in by_id["b1"]["detail"] and "unknown" in by_id["b1"]["detail"]
+    assert by_id["b2"]["status"] == "fail"
+
+
+# ── --help 写明与真实大脑的差异 ──────────────────────────────
+
+def test_mock_brain_help_documents_differences():
+    res = subprocess.run([sys.executable, str(SCRIPTS / "mock_brain.py"), "--help"],
+                         cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8",
+                         errors="replace", timeout=30,
+                         env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+    out = res.stdout + res.stderr
+    assert res.returncode == 0
+    assert "npc_id" in out and "400" in out                    # 任意 npc_id 放行的差异
+    assert "--audio" in out and "--call-execute" in out
