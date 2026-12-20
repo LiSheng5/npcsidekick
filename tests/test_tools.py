@@ -85,6 +85,66 @@ def test_param_spec_error_shape():
     assert tools.param_spec_error({"optional": "yes"}) is not None
 
 
+def test_param_spec_error_new_keys():
+    """T2 新键：description / minimum / maximum 校验；未知键继续放行。"""
+    assert tools.param_spec_error({"type": "string", "description": "菜名"}) is None
+    assert tools.param_spec_error({"description": 5}) is not None
+    assert tools.param_spec_error({"desc": "x", "description": 5}) is not None
+    assert tools.param_spec_error({"type": "integer", "minimum": 0, "maximum": 10.5}) is None
+    assert tools.param_spec_error({"minimum": "1"}) is not None
+    assert tools.param_spec_error({"maximum": True}) is not None               # bool 不是数值
+    assert tools.param_spec_error({"minimum": float("nan")}) is not None
+    assert tools.param_spec_error({"maximum": float("inf")}) is not None
+    assert tools.param_spec_error({"unknown_key": [1, 2]}) is None            # 未知键照旧放行
+
+
+def test_action_desc_normalizes_desc_and_description():
+    """动作级 desc / description 的单一来源：description 优先，空白不算给出。"""
+    assert tools.action_desc({"desc": "甲"}) == "甲"
+    assert tools.action_desc({"description": "乙"}) == "乙"
+    assert tools.action_desc({"desc": "甲", "description": "乙"}) == "乙"
+    assert tools.action_desc({"desc": "甲", "description": "  "}) == "甲"
+    assert tools.action_desc({}) == ""
+    assert tools.action_desc("不是对象") == ""
+
+
+def test_action_tool_schema_description_alias():
+    fn = tools.action_tool_schema({"name": "give", "description": "给钱"}).to_openai_function()
+    assert fn["function"]["description"] == "给钱"
+
+    # 两者都给：description 优先
+    fn2 = tools.action_tool_schema(
+        {"name": "give", "desc": "旧描述", "description": "新描述"}).to_openai_function()
+    assert fn2["function"]["description"] == "新描述"
+
+
+def test_param_new_keys_take_effect_with_fixed_key_order():
+    """description / minimum / maximum 进 schema；键序 type→description→enum→minimum→maximum。"""
+    fn = tools.action_tool_schema({
+        "name": "give", "desc": "给钱",
+        "params": {
+            "level": {"type": "integer", "description": "档位", "enum": [1, 2],
+                      "minimum": 1, "maximum": 2},
+            "amount": {"type": "integer", "desc": "金额（旧别名）", "minimum": 10},
+            "ratio": {"type": "number", "desc": "比例", "optional": True},
+        }}).to_openai_function()["function"]
+    props = fn["parameters"]["properties"]
+    assert props["level"] == {"type": "integer", "description": "档位", "enum": [1, 2],
+                              "minimum": 1, "maximum": 2}
+    assert list(props["level"].keys()) == ["type", "description", "enum", "minimum", "maximum"]
+    assert props["amount"] == {"type": "integer", "description": "金额（旧别名）", "minimum": 10}
+    assert props["ratio"] == {"type": "number", "description": "比例"}        # 未声明的键不出现
+    assert fn["parameters"]["required"] == ["level", "amount"]               # optional 不进
+
+
+def test_param_desc_and_description_both_given_description_wins():
+    fn = tools.action_tool_schema({
+        "name": "give", "desc": "给钱",
+        "params": {"note": {"type": "string", "desc": "旧", "description": "新"}},
+    }).to_openai_function()["function"]
+    assert fn["parameters"]["properties"]["note"] == {"type": "string", "description": "新"}
+
+
 def test_build_tool_definitions_sorted():
     """remember / recall 恒在前，动作按名排序（前缀稳定）。"""
     names = [d["function"]["name"] for d in tools.build_tool_definitions(ACTIONS)]

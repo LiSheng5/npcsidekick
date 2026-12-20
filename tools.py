@@ -89,11 +89,13 @@ def action_execute_url(action: Optional[Dict[str, Any]],
 # check_player_log 不是静默工具：占用工具轮数，调完照常要多跑一轮拿台词。
 _SILENT_TOOLS = frozenset({TOOL_REMEMBER})
 
-# 动作参数的声明形态（mod 报到的 params 值，两种写法都认）：
-#   · 老写法：字符串 = 说明文字，等价于必填 string
-#   · 新写法：对象 {type, enum, desc, optional}，type ∈ string / integer / number / boolean
-#     —— optional 真 = 不进 required；enum 写进 schema（不加 additionalProperties，
-#     个别网关不认）
+# 动作参数的声明形态（mod 报到的 params 值，几种写法都认）：
+#   · 老写法：字符串 = 说明文字，等价于必填 string（仍接受，但每 mod 首次出现时告警一次）
+#   · 对象写法：{type, desc|description, enum, minimum, maximum, optional}
+#     type ∈ string / integer / number / boolean；desc 是 description 的别名
+#     （两者同时给时 description 优先）；optional 真 = 不进 required
+#   归一为 JSON Schema 子集：type → description → enum → minimum → maximum
+#   （不加 additionalProperties，个别网关不认）
 _PARAM_TYPES = frozenset({"string", "integer", "number", "boolean"})
 
 # 下面三个工具描述是喂给模型的规则（不是普通注释）：改措辞属于行为变更，
@@ -170,8 +172,35 @@ def is_player_log_tool(name: str) -> bool:
     return name == TOOL_CHECK_LOG
 
 
+def _desc_text(record: Dict[str, Any]) -> str:
+    """`description` / `desc` 归一：description 优先，回落到 desc；非字符串或空白 → 空串。"""
+    for key in ("description", "desc"):
+        value = record.get(key)
+        if isinstance(value, str) and value.strip():
+            return value
+    return ""
+
+
+def action_desc(action: Any) -> str:
+    """动作级描述的单一来源：`description` 优先，回落到 `desc`；都没有 → 空串（Q1）。
+
+    报到校验（server）与工具定义（action_tool_schema）都走这里，不各写一份判断。
+    """
+    if not isinstance(action, dict):
+        return ""
+    return _desc_text(action)
+
+
 def param_spec_error(value: Any) -> Optional[str]:
-    """params 值的形态校验（报到端点用）→ 非法原因文本；None = 合法。"""
+    """params 值的形态校验（报到端点用）→ 非法原因文本；None = 合法。
+
+    校验的键（未知键继续放行，不引入新的 400）：
+      · type：string / integer / number / boolean
+      · enum：数组
+      · description / desc：字符串（互为别名）
+      · minimum / maximum：数值（拒收 bool 与非有限数）
+      · optional：布尔值
+    """
     if isinstance(value, str):
         return None
     if not isinstance(value, dict):
@@ -182,26 +211,45 @@ def param_spec_error(value: Any) -> Optional[str]:
         return "type 必须是 string / integer / number / boolean"
     if value.get("enum") is not None and not isinstance(value.get("enum"), list):
         return "enum 必须是数组"
-    if value.get("desc") is not None and not isinstance(value.get("desc"), str):
-        return "desc 必须是字符串"
+    for key in ("desc", "description"):
+        if value.get(key) is not None and not isinstance(value.get(key), str):
+            return f"{key} 必须是字符串"
+    for key in ("minimum", "maximum"):
+        bound = value.get(key)
+        if bound is not None and (isinstance(bound, bool)
+                                  or not isinstance(bound, (int, float))
+                                  or not math.isfinite(bound)):
+            return f"{key} 必须是数值"
     if value.get("optional") is not None and not isinstance(value.get("optional"), bool):
         return "optional 必须是布尔值"
     return None
 
 
 def _parse_param_spec(value: Any) -> Tuple[Dict[str, Any], bool]:
-    """params 值 → (schema 属性, 是否必填)。两种写法都认（老写法字符串 = 必填 string）。"""
+    """params 值 → (schema 属性, 是否必填)。两种写法都认（老写法字符串 = 必填 string）。
+
+    对象写法归一为 JSON Schema 子集，键序固定：
+      type → description → enum → minimum → maximum
+    新键只在声明时出现（保住老声明的逐字节输出）；description 与 desc 同时给时
+    description 优先；optional 真 = 不进 required。
+    minimum / maximum 只进工具定义（供模型参照），不在 validate_action_args 里强制。
+    """
     if isinstance(value, dict):
         ptype = str(value.get("type") or "string").strip().lower()
         if ptype not in _PARAM_TYPES:
             ptype = "string"
         prop: Dict[str, Any] = {"type": ptype}
-        desc = value.get("desc")
-        if isinstance(desc, str) and desc.strip():
+        desc = _desc_text(value)
+        if desc:
             prop["description"] = desc
         enum = value.get("enum")
         if isinstance(enum, list) and enum:
             prop["enum"] = list(enum)
+        for key in ("minimum", "maximum"):
+            bound = value.get(key)
+            if (isinstance(bound, (int, float)) and not isinstance(bound, bool)
+                    and math.isfinite(bound)):
+                prop[key] = bound
         return prop, not bool(value.get("optional"))
     return {"type": "string", "description": str(value)}, True
 
@@ -209,9 +257,10 @@ def _parse_param_spec(value: Any) -> Tuple[Dict[str, Any], bool]:
 def action_tool_schema(action: Dict[str, Any]) -> ToolSchema:
     """把 mod 声明的动作变成工具定义（只认 /api/capabilities 报上来的动作）。
 
-    params 的值两种形态都认：字符串（老写法 = 必填 string + 说明）/
-    对象 `{type, enum, desc, optional}`（optional 的不进 required，enum 与 type
-    写进 schema；不加 additionalProperties，个别网关不认）。
+    描述走 action_desc（desc / description 归一）。params 的值两种形态都认：
+    字符串（老写法 = 必填 string + 说明）/ 对象 `{type, desc|description, enum,
+    minimum, maximum, optional}`（optional 的不进 required，其余键按 JSON Schema
+    子集写进 schema；不加 additionalProperties，个别网关不认）。
     """
     params = action.get("params") or {}
     if not isinstance(params, dict):
@@ -225,7 +274,7 @@ def action_tool_schema(action: Dict[str, Any]) -> ToolSchema:
             required.append(str(key))
     return ToolSchema(
         name=str(action.get("name", "")),
-        description=str(action.get("desc", "")),
+        description=action_desc(action),
         parameters={"properties": properties, "required": required},
         category="action",
     )

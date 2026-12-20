@@ -1,0 +1,92 @@
+{
+  "_comment": "工具定义逐字节快照（改动前基线：master@ec57292 生成）。禁止手改；除非是有意的行为变更并同步说明。",
+  "cases": [
+    {
+      "name": "old_string_params",
+      "include_player_log": true,
+      "capabilities": [
+        {
+          "name": "cook",
+          "desc": "用厨房做饭",
+          "params": {
+            "dish": "菜名(字符串)"
+          }
+        },
+        {
+          "name": "goto",
+          "desc": "走到某地",
+          "params": {
+            "place": "地点名(字符串)"
+          }
+        },
+        {
+          "name": "chat",
+          "desc": "主动找某人说话",
+          "params": {
+            "target": "对象名",
+            "topic": "话题"
+          }
+        }
+      ],
+      "openai_json": "[{\"type\": \"function\", \"function\": {\"name\": \"remember\", \"description\": \"把值得记住的事写进记忆卡。只在确实值得记时才调用（玩家说的重要信息、承诺、长期偏好、发生过的关键事件）；寒暄和废话不要记。只记玩家明说的话和确实发生过的事，不要记你自己的猜测、推断或对玩家的评价。怀疑同一件事已经记过时，先 recall 确认，再用 `replaces` 填它方括号里的编号来更新，不要重复记。\", \"parameters\": {\"type\": \"object\", \"properties\": {\"content\": {\"type\": \"string\", \"description\": \"要记住的事，一句话写清关键事实\"}, \"importance\": {\"type\": \"integer\", \"description\": \"重要性 0-9，由你此刻判断（8 以上 = 玩家的正事/长期要求）\"}, \"category\": {\"type\": \"string\", \"description\": \"分类，例如 preference / event / promise\"}, \"replaces\": {\"type\": \"string\", \"description\": \"要更新的旧记忆编号（方括号里的 6 位字符）；没有就不填\"}}, \"required\": [\"content\"]}}}, {\"type\": \"function\", \"function\": {\"name\": \"recall\", \"description\": \"回忆与此前对话、事件有关的记忆。需要确认细节或想不起来时调用，返回按相关度排序的原始记忆条目。\", \"parameters\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\", \"description\": \"要回忆的关键词或问题\"}}, \"required\": [\"query\"]}}}, {\"type\": \"function\", \"function\": {\"name\": \"check_player_log\", \"description\": \"查你亲眼看到或公开的玩家行为记录。只在话题涉及「玩家做过什么」、或想判断玩家为人时才查；日常寒暄别查。你只能想起自己亲眼看到的事和公开发生的事，看不到的不会出现在结果里。查记录这件事不要对玩家说出来。\", \"parameters\": {\"type\": \"object\", \"properties\": {\"keyword\": {\"type\": \"string\", \"description\": \"关键词（匹配行为类型/短名/描述的子串）；没有就不填\"}, \"minutes\": {\"type\": \"integer\", \"description\": \"只看最近多少分钟内的记录；不填看全部\"}, \"limit\": {\"type\": \"integer\", \"description\": \"最多返回几条（默认 8，最多 20）\"}}, \"required\": []}}}, {\"type\": \"function\", \"function\": {\"name\": \"chat\", \"description\": \"主动找某人说话\", \"parameters\": {\"type\": \"object\", \"properties\": {\"target\": {\"type\": \"string\", \"description\": \"对象名\"}, \"topic\": {\"type\": \"string\", \"description\": \"话题\"}}, \"required\": [\"target\", \"topic\"]}}}, {\"type\": \"function\", \"function\": {\"name\": \"cook\", \"description\": \"用厨房做饭\", \"parameters\": {\"type\": \"object\", \"properties\": {\"dish\": {\"type\": \"string\", \"description\": \"菜名(字符串)\"}}, \"required\": [\"dish\"]}}}, {\"type\": \"function\", \"function\": {\"name\": \"goto\", \"description\": \"走到某地\", \"parameters\": {\"type\": \"object\", \"properties\": {\"place\": {\"type\": \"string\", \"description\": \"地点名(字符串)\"}}, \"required\": [\"place\"]}}}]",
+      "anthropic_json": "[{\"name\": \"remember\", \"description\": \"把值得记住的事写进记忆卡。只在确实值得记时才调用（玩家说的重要信息、承诺、长期偏好、发生过的关键事件）；寒暄和废话不要记。只记玩家明说的话和确实发生过的事，不要记你自己的猜测、推断或对玩家的评价。怀疑同一件事已经记过时，先 recall 确认，再用 `replaces` 填它方括号里的编号来更新，不要重复记。\", \"input_schema\": {\"type\": \"object\", \"properties\": {\"content\": {\"type\": \"string\", \"description\": \"要记住的事，一句话写清关键事实\"}, \"importance\": {\"type\": \"integer\", \"description\": \"重要性 0-9，由你此刻判断（8 以上 = 玩家的正事/长期要求）\"}, \"category\": {\"type\": \"string\", \"description\": \"分类，例如 preference / event / promise\"}, \"replaces\": {\"type\": \"string\", \"description\": \"要更新的旧记忆编号（方括号里的 6 位字符）；没有就不填\"}}, \"required\": [\"content\"]}}, {\"name\": \"recall\", \"description\": \"回忆与此前对话、事件有关的记忆。需要确认细节或想不起来时调用，返回按相关度排序的原始记忆条目。\", \"input_schema\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\", \"description\": \"要回忆的关键词或问题\"}}, \"required\": [\"query\"]}}, {\"name\": \"check_player_log\", \"description\": \"查你亲眼看到或公开的玩家行为记录。只在话题涉及「玩家做过什么」、或想判断玩家为人时才查；日常寒暄别查。你只能想起自己亲眼看到的事和公开发生的事，看不到的不会出现在结果里。查记录这件事不要对玩家说出来。\", \"input_schema\": {\"type\": \"object\", \"properties\": {\"keyword\": {\"type\": \"string\", \"description\": \"关键词（匹配行为类型/短名/描述的子串）；没有就不填\"}, \"minutes\": {\"type\": \"integer\", \"description\": \"只看最近多少分钟内的记录；不填看全部\"}, \"limit\": {\"type\": \"integer\", \"description\": \"最多返回几条（默认 8，最多 20）\"}}, \"required\": []}}, {\"name\": \"chat\", \"description\": \"主动找某人说话\", \"input_schema\": {\"type\": \"object\", \"properties\": {\"target\": {\"type\": \"string\", \"description\": \"对象名\"}, \"topic\": {\"type\": \"string\", \"description\": \"话题\"}}, \"required\": [\"target\", \"topic\"]}}, {\"name\": \"cook\", \"description\": \"用厨房做饭\", \"input_schema\": {\"type\": \"object\", \"properties\": {\"dish\": {\"type\": \"string\", \"description\": \"菜名(字符串)\"}}, \"required\": [\"dish\"]}}, {\"name\": \"goto\", \"description\": \"走到某地\", \"input_schema\": {\"type\": \"object\", \"properties\": {\"place\": {\"type\": \"string\", \"description\": \"地点名(字符串)\"}}, \"required\": [\"place\"]}}]"
+    },
+    {
+      "name": "old_object_params",
+      "include_player_log": false,
+      "capabilities": [
+        {
+          "name": "give",
+          "desc": "给钱",
+          "params": {
+            "amount": {
+              "type": "integer",
+              "desc": "金额"
+            },
+            "ratio": {
+              "type": "number",
+              "desc": "比例",
+              "optional": true
+            },
+            "flag": {
+              "type": "boolean"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "coin",
+                "gem"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "desc": "缘由",
+              "optional": true
+            },
+            "note": "备注（老字符串写法）",
+            "empty": {}
+          }
+        }
+      ],
+      "openai_json": "[{\"type\": \"function\", \"function\": {\"name\": \"remember\", \"description\": \"把值得记住的事写进记忆卡。只在确实值得记时才调用（玩家说的重要信息、承诺、长期偏好、发生过的关键事件）；寒暄和废话不要记。只记玩家明说的话和确实发生过的事，不要记你自己的猜测、推断或对玩家的评价。怀疑同一件事已经记过时，先 recall 确认，再用 `replaces` 填它方括号里的编号来更新，不要重复记。\", \"parameters\": {\"type\": \"object\", \"properties\": {\"content\": {\"type\": \"string\", \"description\": \"要记住的事，一句话写清关键事实\"}, \"importance\": {\"type\": \"integer\", \"description\": \"重要性 0-9，由你此刻判断（8 以上 = 玩家的正事/长期要求）\"}, \"category\": {\"type\": \"string\", \"description\": \"分类，例如 preference / event / promise\"}, \"replaces\": {\"type\": \"string\", \"description\": \"要更新的旧记忆编号（方括号里的 6 位字符）；没有就不填\"}}, \"required\": [\"content\"]}}}, {\"type\": \"function\", \"function\": {\"name\": \"recall\", \"description\": \"回忆与此前对话、事件有关的记忆。需要确认细节或想不起来时调用，返回按相关度排序的原始记忆条目。\", \"parameters\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\", \"description\": \"要回忆的关键词或问题\"}}, \"required\": [\"query\"]}}}, {\"type\": \"function\", \"function\": {\"name\": \"give\", \"description\": \"给钱\", \"parameters\": {\"type\": \"object\", \"properties\": {\"amount\": {\"type\": \"integer\", \"description\": \"金额\"}, \"ratio\": {\"type\": \"number\", \"description\": \"比例\"}, \"flag\": {\"type\": \"boolean\"}, \"kind\": {\"type\": \"string\", \"enum\": [\"coin\", \"gem\"]}, \"reason\": {\"type\": \"string\", \"description\": \"缘由\"}, \"note\": {\"type\": \"string\", \"description\": \"备注（老字符串写法）\"}, \"empty\": {\"type\": \"string\"}}, \"required\": [\"amount\", \"flag\", \"kind\", \"note\", \"empty\"]}}}]",
+      "anthropic_json": "[{\"name\": \"remember\", \"description\": \"把值得记住的事写进记忆卡。只在确实值得记时才调用（玩家说的重要信息、承诺、长期偏好、发生过的关键事件）；寒暄和废话不要记。只记玩家明说的话和确实发生过的事，不要记你自己的猜测、推断或对玩家的评价。怀疑同一件事已经记过时，先 recall 确认，再用 `replaces` 填它方括号里的编号来更新，不要重复记。\", \"input_schema\": {\"type\": \"object\", \"properties\": {\"content\": {\"type\": \"string\", \"description\": \"要记住的事，一句话写清关键事实\"}, \"importance\": {\"type\": \"integer\", \"description\": \"重要性 0-9，由你此刻判断（8 以上 = 玩家的正事/长期要求）\"}, \"category\": {\"type\": \"string\", \"description\": \"分类，例如 preference / event / promise\"}, \"replaces\": {\"type\": \"string\", \"description\": \"要更新的旧记忆编号（方括号里的 6 位字符）；没有就不填\"}}, \"required\": [\"content\"]}}, {\"name\": \"recall\", \"description\": \"回忆与此前对话、事件有关的记忆。需要确认细节或想不起来时调用，返回按相关度排序的原始记忆条目。\", \"input_schema\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\", \"description\": \"要回忆的关键词或问题\"}}, \"required\": [\"query\"]}}, {\"name\": \"give\", \"description\": \"给钱\", \"input_schema\": {\"type\": \"object\", \"properties\": {\"amount\": {\"type\": \"integer\", \"description\": \"金额\"}, \"ratio\": {\"type\": \"number\", \"description\": \"比例\"}, \"flag\": {\"type\": \"boolean\"}, \"kind\": {\"type\": \"string\", \"enum\": [\"coin\", \"gem\"]}, \"reason\": {\"type\": \"string\", \"description\": \"缘由\"}, \"note\": {\"type\": \"string\", \"description\": \"备注（老字符串写法）\"}, \"empty\": {\"type\": \"string\"}}, \"required\": [\"amount\", \"flag\", \"kind\", \"note\", \"empty\"]}}]"
+    },
+    {
+      "name": "old_no_params",
+      "include_player_log": false,
+      "capabilities": [
+        {
+          "name": "wait",
+          "desc": "等一会"
+        },
+        {
+          "name": "拥抱",
+          "desc": "抱一下",
+          "params": {}
+        }
+      ],
+      "openai_json": "[{\"type\": \"function\", \"function\": {\"name\": \"remember\", \"description\": \"把值得记住的事写进记忆卡。只在确实值得记时才调用（玩家说的重要信息、承诺、长期偏好、发生过的关键事件）；寒暄和废话不要记。只记玩家明说的话和确实发生过的事，不要记你自己的猜测、推断或对玩家的评价。怀疑同一件事已经记过时，先 recall 确认，再用 `replaces` 填它方括号里的编号来更新，不要重复记。\", \"parameters\": {\"type\": \"object\", \"properties\": {\"content\": {\"type\": \"string\", \"description\": \"要记住的事，一句话写清关键事实\"}, \"importance\": {\"type\": \"integer\", \"description\": \"重要性 0-9，由你此刻判断（8 以上 = 玩家的正事/长期要求）\"}, \"category\": {\"type\": \"string\", \"description\": \"分类，例如 preference / event / promise\"}, \"replaces\": {\"type\": \"string\", \"description\": \"要更新的旧记忆编号（方括号里的 6 位字符）；没有就不填\"}}, \"required\": [\"content\"]}}}, {\"type\": \"function\", \"function\": {\"name\": \"recall\", \"description\": \"回忆与此前对话、事件有关的记忆。需要确认细节或想不起来时调用，返回按相关度排序的原始记忆条目。\", \"parameters\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\", \"description\": \"要回忆的关键词或问题\"}}, \"required\": [\"query\"]}}}, {\"type\": \"function\", \"function\": {\"name\": \"wait\", \"description\": \"等一会\", \"parameters\": {\"type\": \"object\", \"properties\": {}, \"required\": []}}}, {\"type\": \"function\", \"function\": {\"name\": \"拥抱\", \"description\": \"抱一下\", \"parameters\": {\"type\": \"object\", \"properties\": {}, \"required\": []}}}]",
+      "anthropic_json": "[{\"name\": \"remember\", \"description\": \"把值得记住的事写进记忆卡。只在确实值得记时才调用（玩家说的重要信息、承诺、长期偏好、发生过的关键事件）；寒暄和废话不要记。只记玩家明说的话和确实发生过的事，不要记你自己的猜测、推断或对玩家的评价。怀疑同一件事已经记过时，先 recall 确认，再用 `replaces` 填它方括号里的编号来更新，不要重复记。\", \"input_schema\": {\"type\": \"object\", \"properties\": {\"content\": {\"type\": \"string\", \"description\": \"要记住的事，一句话写清关键事实\"}, \"importance\": {\"type\": \"integer\", \"description\": \"重要性 0-9，由你此刻判断（8 以上 = 玩家的正事/长期要求）\"}, \"category\": {\"type\": \"string\", \"description\": \"分类，例如 preference / event / promise\"}, \"replaces\": {\"type\": \"string\", \"description\": \"要更新的旧记忆编号（方括号里的 6 位字符）；没有就不填\"}}, \"required\": [\"content\"]}}, {\"name\": \"recall\", \"description\": \"回忆与此前对话、事件有关的记忆。需要确认细节或想不起来时调用，返回按相关度排序的原始记忆条目。\", \"input_schema\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\", \"description\": \"要回忆的关键词或问题\"}}, \"required\": [\"query\"]}}, {\"name\": \"wait\", \"description\": \"等一会\", \"input_schema\": {\"type\": \"object\", \"properties\": {}, \"required\": []}}, {\"name\": \"tool_44b04a8c5eb05256\", \"description\": \"抱一下\", \"input_schema\": {\"type\": \"object\", \"properties\": {}, \"required\": []}}]"
+    }
+  ]
+}

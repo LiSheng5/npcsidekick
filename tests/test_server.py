@@ -34,6 +34,99 @@ def test_capabilities_ok(tmp_store, write_persona, make_app_client):
     assert isinstance(data["warnings"], list)
     assert client.get("/api/state").json()["mods"]["mygame"]["actions"] == 3
 
+
+# ── /api/capabilities：T2 动作描述别名 / 新参数键 / 老写法告警 ──
+
+def test_capabilities_action_description_alias(tmp_store, write_persona, make_app_client):
+    """动作级 desc / description 二选一（description 优先）；归一后写入注册表（desc 字段）。"""
+    client = make_app_client()
+    res = client.post("/api/capabilities", json={
+        "mod": "mygame",
+        "actions": [
+            {"name": "cook", "description": "做饭", "params": {}},
+            {"name": "give", "desc": "旧描述", "description": "新描述", "params": {}},
+        ]})
+
+    assert res.status_code == 200
+    data = res.json()
+    assert data["actions"] == ["cook", "give"]
+    assert data["warnings"] == []                 # 标准写法不告警
+    registered = client.get("/api/capabilities").json()["mods"]["mygame"]["actions"]
+    assert [a["desc"] for a in registered] == ["做饭", "新描述"]
+
+
+def test_capabilities_accepts_new_param_keys(tmp_store, write_persona, make_app_client):
+    """description / minimum / maximum 被接受且不触发告警（未知键继续放行）。"""
+    client = make_app_client()
+    res = client.post("/api/capabilities", json={
+        "mod": "mygame", "actions": [{"name": "give", "desc": "给钱", "params": {
+            "amount": {"type": "integer", "description": "金额", "minimum": 1,
+                       "maximum": 99, "x-custom": True}}}]})
+
+    assert res.status_code == 200
+    assert res.json()["warnings"] == []
+
+
+def test_capabilities_rejects_bad_new_param_keys(tmp_store, write_persona, make_app_client):
+    """新键形态非法 → 400（与老键同样的响亮失败）。"""
+    client = make_app_client()
+    for spec in ({"type": "integer", "minimum": "1"},
+                 {"type": "integer", "maximum": True},
+                 {"type": "string", "description": 5}):
+        res = client.post("/api/capabilities", json={
+            "mod": "mygame", "actions": [{"name": "give", "desc": "给钱",
+                                          "params": {"amount": spec}}]})
+        assert res.status_code == 400, spec
+
+
+def test_capabilities_legacy_string_params_warn_in_response(write_persona, make_app_client):
+    """老字符串参数仍接受（不拒绝、不删），响应 warnings 提示将在 v1 冻结时移除。"""
+    client = make_app_client()
+
+    res = client.post("/api/capabilities", json=CAPS)
+
+    assert res.status_code == 200
+    data = res.json()
+    assert data["actions"] == ["cook", "goto", "chat"]        # 行为不变
+    assert [w["code"] for w in data["warnings"]] == ["legacy_param_syntax"]
+    assert "将在 v1 冻结时移除" in data["warnings"][0]["message"]
+    assert all(set(w) == {"code", "message"} for w in data["warnings"])
+
+
+def test_capabilities_legacy_warning_logged_once_per_mod(write_persona, make_app_client,
+                                                         caplog):
+    """同一个 mod 重复报到只记一次告警日志；响应 warnings 只要还在用老写法就持续提示。"""
+    import logging
+
+    caplog.set_level(logging.WARNING)
+    client = make_app_client()
+
+    first = client.post("/api/capabilities", json=CAPS).json()
+    second = client.post("/api/capabilities", json=CAPS).json()
+
+    def _legacy_records():
+        return [r for r in caplog.records if "legacy_param_syntax" in r.getMessage()]
+
+    assert len(_legacy_records()) == 1
+    for data in (first, second):
+        assert [w["code"] for w in data["warnings"]] == ["legacy_param_syntax"]
+
+    # 另一个 mod 独立告警（按 mod 隔离，不因 mygame 已告警而吞掉）
+    other = client.post("/api/capabilities", json=dict(CAPS, mod="other")).json()
+    assert [w["code"] for w in other["warnings"]] == ["legacy_param_syntax"]
+    assert len(_legacy_records()) == 2
+
+
+def test_capabilities_warnings_merge_protocol_and_legacy(write_persona, make_app_client):
+    """版本告警与老写法告警进同一个 warnings 数组（不覆盖）。"""
+    client = make_app_client()
+
+    data = client.post("/api/capabilities", json=dict(CAPS, protocol_version="2.0")).json()
+
+    assert [w["code"] for w in data["warnings"]] == [
+        "protocol_version_incompatible", "legacy_param_syntax"]
+
+
 @pytest.mark.parametrize("bad", [
     {},
     {"mod": "mygame"},
@@ -42,6 +135,9 @@ def test_capabilities_ok(tmp_store, write_persona, make_app_client):
     {"mod": "mygame", "actions": "不是数组"},
     {"mod": "mygame", "actions": [{"desc": "缺名字"}]},
     {"mod": "mygame", "actions": [{"name": "cook"}]},
+    {"mod": "mygame", "actions": [{"name": "cook", "desc": "  "}]},
+    {"mod": "mygame", "actions": [{"name": "cook", "desc": 5}]},
+    {"mod": "mygame", "actions": [{"name": "cook", "description": 5}]},
     {"mod": "mygame", "actions": [{"name": "cook", "desc": "x", "params": "不是对象"}]},
 ])
 def test_capabilities_invalid_400(tmp_store, write_persona, make_app_client, bad):
