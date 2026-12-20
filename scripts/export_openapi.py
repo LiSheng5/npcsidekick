@@ -30,7 +30,7 @@ if str(ROOT) not in sys.path:
 import server                                    # noqa: E402
 from core.paths import Paths                     # noqa: E402
 
-# 导出范围（唯一清单，别靠猜）：mod 面 / 游戏面端点，含非契约的调试端点（说明见 README）。
+# 导出范围（唯一清单，别靠猜）：mod 面 / 游戏面端点，含非契约的调试端点（说明见 docs/spec/protocol.md）。
 # 控制台端点（console_api：/api/personas、/api/llm、/api/npcs/{id}/memory、/api/relationships…）
 # 是本地调试面，不在本清单里 → 导出时过滤掉。
 MOD_FACE_ENDPOINTS: Tuple[Tuple[str, str], ...] = (

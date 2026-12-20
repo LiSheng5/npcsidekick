@@ -13,9 +13,9 @@
 
 执行模型：**动作 = LLM 直接调用的工具**。
   记忆工具由本进程执行；动作工具由本服务**同步调用**该动作所属 mod 的 `execute_url`（协议 §3），
-  结果作为工具消息回上下文继续推理（**不写记忆卡**，完整约定见 README「执行结果与『不确定』契约」）；
+  结果作为工具消息回上下文继续推理（**不写记忆卡**，完整约定见 docs/spec/protocol.md §3.3）；
   长动作 / 结果不确定（running / 超时 unknown）除外，按 call_id 走 `/api/action_result`
-  回报销账（详见 README「执行结果与『不确定』契约」）。
+  回报销账（详见 docs/spec/protocol.md §3.4）。
   多 mod：每回合合并全部在线且给了 execute_url 的 mod 的动作（单 mod 裸名，多 mod `mod__action`），
   调用按条目自带的路由信息发回各自 mod。
 
@@ -414,7 +414,7 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
 
     @app.post("/api/action_result")
     async def action_result(request: Request):
-        """长动作回报（协议 §4）：**只销账，不写记忆卡**（完整约定见 README）。
+        """长动作回报（协议 §3.4）：**只销账，不写记忆卡**（完整约定见 docs/spec/protocol.md）。
 
         回报只是把 pending 里那条销掉，让它离开近况层的「进行中 / 待确认」。
         1. 带 `call_id` 且命中登记 → 销账，`matched=true`
@@ -467,7 +467,7 @@ def _routes_events(app: FastAPI, ctx: _GameCtx) -> None:
 
     @app.post("/api/events")
     async def post_events(request: Request):
-        """mod 写入玩家行为事件（Sims 4 用 `"mod": "sims4"`；数据格式见 README）。
+        """mod 写入玩家行为事件（Sims 4 用 `"mod": "sims4"`；数据格式见 docs/spec/protocol.md §4）。
 
         整批原子：任何一条非法 → 400（detail 指明 `events[i].字段`），整批不落库；
         数据库异常 → 整批回滚并回明确 5xx，不得假成功。`mod` 可选，带上即刷新心跳。

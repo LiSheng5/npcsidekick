@@ -35,7 +35,7 @@ def test_console_assets_served(tmp_store, persona_dir, make_app_client):
 
 def test_persona_field_help_doc_stays_in_sync():
     """角色卡字段说明单一来源（console_api.PERSONA_FIELD_HELP）与用户文档字段表必须同步。"""
-    doc = (Path(__file__).resolve().parents[1] / "personas" / "_角色卡说明.md").read_text("utf-8")
+    doc = (Path(__file__).resolve().parents[1] / "docs" / "creator-guide.md").read_text("utf-8")
     section = doc.split("## 字段一览", 1)[1].split("\n## ", 1)[0]
     doc_fields = {}
     for line in section.splitlines():

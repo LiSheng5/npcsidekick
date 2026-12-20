@@ -2,7 +2,7 @@
 'use strict'
 // ── 页面：模型 / 路由 ────────────────────────────────────
 
-// 档位与后端 _EFFORT_VALUES 同口径（minimal/xhigh 按端点方言归一，映射见 README）
+// 档位与后端 _EFFORT_VALUES 同口径（minimal/xhigh 按端点方言归一，映射见 docs/reference/config.md）
 const EFFORT_OPTIONS = [
   ['', '自动（不指定，服务端默认）'],
   ['off', '关闭（显式关掉思考）'],

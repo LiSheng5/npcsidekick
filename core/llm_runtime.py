@@ -28,7 +28,7 @@ from core.vendor import vendor_choices
 
 # 思考模式档位：未设置 → 不指定，用服务端默认；
 # off/disabled/none → 显式关闭；minimal/low/medium/high/xhigh/max → 开启
-# （minimal/xhigh 等高档位按端点方言归一，映射表见 openai_provider._thinking_params 与 README）
+# （minimal/xhigh 等高档位按端点方言归一，映射表见 openai_provider._thinking_params 与 docs/reference/config.md）
 _ENV_REASONING_EFFORT = "NPC_REASONING_EFFORT"
 
 

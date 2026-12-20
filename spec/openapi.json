@@ -64,7 +64,7 @@
   "paths": {
     "/api/action_result": {
       "post": {
-        "description": "长动作回报（协议 §4）：**只销账，不写记忆卡**（完整约定见 README）。\n\n回报只是把 pending 里那条销掉，让它离开近况层的「进行中 / 待确认」。\n1. 带 `call_id` 且命中登记 → 销账，`matched=true`\n2. 带 `call_id` 但没命中（重复回报 / 未知 / 已被 TTL 清掉）→ 仍返回 200，`matched=false`\n3. 不带 `call_id`（旧 mod）→ 按 `(npc_id, action)` 取最早的登记（FIFO）",
+        "description": "长动作回报（协议 §3.4）：**只销账，不写记忆卡**（完整约定见 docs/spec/protocol.md）。\n\n回报只是把 pending 里那条销掉，让它离开近况层的「进行中 / 待确认」。\n1. 带 `call_id` 且命中登记 → 销账，`matched=true`\n2. 带 `call_id` 但没命中（重复回报 / 未知 / 已被 TTL 清掉）→ 仍返回 200，`matched=false`\n3. 不带 `call_id`（旧 mod）→ 按 `(npc_id, action)` 取最早的登记（FIFO）",
         "operationId": "action_result_api_action_result_post",
         "responses": {
           "200": {
@@ -112,7 +112,7 @@
         "summary": "Get Events"
       },
       "post": {
-        "description": "mod 写入玩家行为事件（Sims 4 用 `\"mod\": \"sims4\"`；数据格式见 README）。\n\n整批原子：任何一条非法 → 400（detail 指明 `events[i].字段`），整批不落库；\n数据库异常 → 整批回滚并回明确 5xx，不得假成功。`mod` 可选，带上即刷新心跳。",
+        "description": "mod 写入玩家行为事件（Sims 4 用 `\"mod\": \"sims4\"`；数据格式见 docs/spec/protocol.md §4）。\n\n整批原子：任何一条非法 → 400（detail 指明 `events[i].字段`），整批不落库；\n数据库异常 → 整批回滚并回明确 5xx，不得假成功。`mod` 可选，带上即刷新心跳。",
         "operationId": "post_events_api_events_post",
         "responses": {
           "200": {

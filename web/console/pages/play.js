@@ -232,7 +232,7 @@ async function renderPlay(view) {
  *
  * 后端只给 running / unknown 登记待定动作（pending），也只有这两种需要走
  * 协议 §4 的 /api/action_result 销账；done / failed 结果已定，回报接口不会命中。
- * 动作结果不写记忆卡（只作为工具消息回到本轮上下文，完整约定见 README）。
+ * 动作结果不写记忆卡（只作为工具消息回到本轮上下文，完整约定见 docs/spec/protocol.md §3.3）。
  */
 function actionReportCard(npcId, act) {
   const status = act.status || (act.ok ? 'done' : 'failed')
