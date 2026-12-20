@@ -232,7 +232,7 @@ def _parse_param_spec(value: Any) -> Tuple[Dict[str, Any], bool]:
       type → description → enum → minimum → maximum
     新键只在声明时出现（保住老声明的逐字节输出）；description 与 desc 同时给时
     description 优先；optional 真 = 不进 required。
-    minimum / maximum 只进工具定义（供模型参照），不在 validate_action_args 里强制。
+    minimum / maximum 进工具定义，并在 validate_action_args 里对 integer / number 强制。
     """
     if isinstance(value, dict):
         ptype = str(value.get("type") or "string").strip().lower()
@@ -339,7 +339,8 @@ def build_tool_definitions(capabilities: Optional[List[dict]] = None,
 
 # ── 执行前的参数校验──────────────────────────────────
 # 开关 NPC_VALIDATE_ACTION_ARGS（现读可热切）：
-#   · 缺必填、类型不符、不在枚举内 → 不下发给 mod，回灌错误让模型重发
+#   · 缺必填、类型不符、不在枚举内、越出声明边界（minimum / maximum）→ 不下发给 mod，
+#     回灌错误让模型重发
 #   · integer / number / boolean 接受可无损转换的字符串并转型
 #   · string 接受数字（3 → "3"、2.5 → "2.5"）；bool 与其他类型仍拒绝
 #   · 未声明的多余参数丢弃并记警告，不拒绝
@@ -376,7 +377,7 @@ def validate_action_args(action: Dict[str, Any],
 
 
 def _coerce_arg(value: Any, prop: Dict[str, Any], key: str) -> Tuple[Any, Optional[str]]:
-    """单个参数按声明的 type / enum 校验并转型 → (值, 错误)。"""
+    """单个参数按声明的 type / enum / minimum / maximum 校验并转型 → (值, 错误)。"""
     ptype = prop.get("type", "string")
     out: Any
     if ptype == "string":
@@ -404,6 +405,17 @@ def _coerce_arg(value: Any, prop: Dict[str, Any], key: str) -> Tuple[Any, Option
         out = _as_boolean(value)
         if out is None:
             return None, f"参数 {key} 必须是布尔值"
+    if ptype in ("integer", "number"):
+        # 数值边界只在转型之后比较（"5" 先转 5 再判边界）；string / boolean 上的
+        # minimum / maximum 无意义，忽略（不新增报到 400）。
+        minimum = prop.get("minimum")
+        if (isinstance(minimum, (int, float)) and not isinstance(minimum, bool)
+                and out < minimum):
+            return None, f"参数 {key} 不能小于 {minimum}"
+        maximum = prop.get("maximum")
+        if (isinstance(maximum, (int, float)) and not isinstance(maximum, bool)
+                and out > maximum):
+            return None, f"参数 {key} 不能大于 {maximum}"
     enum = prop.get("enum")
     if isinstance(enum, list) and enum and out not in enum:
         return None, f"参数 {key} 不在允许的取值内"

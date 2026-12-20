@@ -216,6 +216,65 @@ def test_validate_action_args_enum():
     assert err and "kind" in err and "允许的取值" in err
 
 
+def test_validate_action_args_minimum_maximum_bounds():
+    """minimum / maximum：转型后比较；越界回错误（不静默放行）；边界值本身合法。"""
+    decl = {"name": "give", "desc": "给钱", "params": {
+        "amount": {"type": "integer", "description": "金额", "minimum": 1, "maximum": 10},
+        "ratio": {"type": "number", "minimum": 0.5, "maximum": 2.5, "optional": True},
+        "score": {"type": "integer", "minimum": -5, "maximum": 5, "optional": True},
+    }}
+
+    # 边界值合法；字符串可无损转型后再判边界
+    cases = [
+        ({"amount": 1}, {"amount": 1}),
+        ({"amount": 10}, {"amount": 10}),
+        ({"amount": "5"}, {"amount": 5}),
+        ({"amount": 2, "ratio": 0.5}, {"amount": 2, "ratio": 0.5}),
+        ({"amount": 2, "ratio": "2.5"}, {"amount": 2, "ratio": 2.5}),
+        ({"amount": 2, "score": -5}, {"amount": 2, "score": -5}),
+    ]
+    for args, expected in cases:
+        cleaned, err = tools.validate_action_args(decl, args)
+        assert err is None, args
+        assert cleaned == expected
+
+    # 越界：报错带参数名与边界值
+    _, err = tools.validate_action_args(decl, {"amount": 0})
+    assert err and "amount" in err and "不能小于 1" in err
+    _, err = tools.validate_action_args(decl, {"amount": 11})
+    assert err and "amount" in err and "不能大于 10" in err
+    _, err = tools.validate_action_args(decl, {"amount": 3, "ratio": 0.49})
+    assert err and "ratio" in err and "不能小于 0.5" in err
+    _, err = tools.validate_action_args(decl, {"amount": 3, "ratio": 2.6})
+    assert err and "ratio" in err and "不能大于 2.5" in err
+    _, err = tools.validate_action_args(decl, {"amount": 3, "score": -6})
+    assert err and "score" in err and "不能小于 -5" in err
+
+
+def test_validate_action_args_bounds_with_enum_and_non_numeric():
+    """边界与类型/枚举共同生效；非数值类型上的 minimum / maximum 被忽略。"""
+    decl = {"name": "f", "desc": "", "params": {
+        "level": {"type": "integer", "enum": [1, 2, 3], "minimum": 2, "maximum": 3},
+    }}
+    cleaned, err = tools.validate_action_args(decl, {"level": 2})
+    assert err is None and cleaned == {"level": 2}
+    _, err = tools.validate_action_args(decl, {"level": 1})        # 越下界
+    assert err and "不能小于 2" in err
+    _, err = tools.validate_action_args(decl, {"level": 4})        # 越上界
+    assert err and "不能大于 3" in err
+    _, err = tools.validate_action_args(decl, {"level": "x"})      # 类型先拦
+    assert err and "必须是整数" in err
+
+    # 非数值类型：声明了边界也不比较、不报错
+    loose = {"name": "f", "desc": "", "params": {
+        "note": {"type": "string", "minimum": 1, "maximum": 2},
+        "flag": {"type": "boolean", "minimum": 0, "maximum": 1},
+    }}
+    cleaned, err = tools.validate_action_args(loose, {"note": "随便多长", "flag": True})
+    assert err is None
+    assert cleaned == {"note": "随便多长", "flag": True}
+
+
 def test_validate_action_args_optional_ok_and_extra_dropped():
     cleaned, err = tools.validate_action_args(DECL, {"amount": 3, "note": "x", "没声明的": 1})
     assert err is None

@@ -631,6 +631,33 @@ def test_invalid_action_args_blocked_before_mod(tmp_store, write_persona, make_a
     assert trace["tools"][0]["status"] == "invalid_args" and trace["tools"][0]["ok"] is False
     assert memory.load_card("cang", store_dir=tmp_store) == []      # 动作结果不写卡
 
+
+def test_out_of_range_action_arg_blocked_before_mod(tmp_store, write_persona, make_app_client,
+                                                    make_provider, monkeypatch):
+    """minimum / maximum：越界参数不下发给 mod，回灌错误；模型重发合法值才执行。"""
+    monkeypatch.setenv("NPC_VALIDATE_ACTION_ARGS", "1")
+    write_persona("cang")
+    provider = make_provider(turns=[
+        {"text": "", "tool_calls": [{"name": "give", "arguments": {"amount": 99}}]},   # 越界
+        {"text": "", "tool_calls": [{"name": "give", "arguments": {"amount": 5}}]},
+        {"text": "给过了。"},
+    ])
+    executor = FakeExecutor()
+    client = make_app_client(provider=provider, executor=executor)
+    client.post("/api/capabilities", json={
+        "mod": "mygame", "execute_url": "http://127.0.0.1:8766/execute",
+        "actions": [{"name": "give", "desc": "给钱", "params": {
+            "amount": {"type": "integer", "description": "金额",
+                       "minimum": 1, "maximum": 10}}}]})
+
+    client.post("/api/talk", json={"npc_id": "cang", "message": "给钱", "mod": "mygame"})
+
+    assert len(executor.calls) == 1                        # 越界那次没到 mod
+    assert executor.calls[0]["payload"]["params"] == {"amount": 5}
+    tool_texts = [m["content"] for m in provider.stream_calls[1]["messages"]
+                  if m["role"] == "tool"]
+    assert any("参数不合法" in t and "不能大于 10" in t for t in tool_texts)
+
 def test_validate_off_keeps_old_passthrough(tmp_store, write_persona, make_app_client,
                                             make_provider, monkeypatch):
     """开关关（默认）：老行为不变 —— 缺必填也照发给 mod（老 mod 不受影响）。"""
