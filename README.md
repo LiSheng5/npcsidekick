@@ -46,7 +46,7 @@ pytest          # 运行测试
 - [卡片规范（角色卡 / 记忆卡 / 包标识）](docs/spec/cards.md) —— 字段契约、`npc_id` 口径、元字段、`origin`、种子分享包
 - [词表与命名约定](docs/spec/vocab.md) —— 事件 `type`、`severity` 0–9、`game_time`、动作命名建议
 - [机器可读规范（schema / 示例 / 端点快照）](spec/README.md) —— `spec/schemas/*.json`、`spec/examples/`、`spec/openapi.json`
-- [兼容策略](docs/compat-policy.md) —— 何时可以删旧写法、弃用周期、当前兼容状态
+- [兼容策略](docs/compat-policy.md) —— 旧写法何时可移除、当前兼容状态、已发生的移除记录
 
 ### 指南
 

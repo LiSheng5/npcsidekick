@@ -42,5 +42,8 @@
 
 ### Documentation
 
+- **兼容策略取消固定保留期**：不再承诺「至少保留一个 MINOR」；明确旧写法留到维护者主动移除、移除即记入
+  [docs/compat-policy.md](docs/compat-policy.md) §4，同时把兼容状态表按「mod 旧写法（可随 mod 重写随时清理）」与
+  「用户本地数据（保留兼容读取）」分组。
 - README 缩短为一屏半（它是什么 / 快速开始 / 文档索引）；全部原内部锚点链接已修复；
   不一致处按「代码是真相」更新并在 [docs/design-notes.md](docs/design-notes.md#6-已知差异) 记录 K1–K6。
