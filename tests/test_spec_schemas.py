@@ -79,8 +79,6 @@ CAPS_POSITIVE: List[Tuple[str, Dict[str, Any]]] = [
         {"name": "cook", "desc": 5, "description": "好"}]}),
     ("desc_wins_when_description_bad", {"mod": "m", "actions": [
         {"name": "cook", "desc": "好", "description": 5}]}),
-    ("legacy_string_param", {"mod": "m", "actions": [
-        {"name": "cook", "desc": "做饭", "params": {"dish": "菜名"}}]}),
     ("params_null", {"mod": "m", "actions": [
         {"name": "cook", "desc": "做饭", "params": None}]}),
     ("param_object_full", {"mod": "m", "actions": [
@@ -129,6 +127,8 @@ CAPS_NEGATIVE: List[Tuple[str, Dict[str, Any]]] = [
     ("action_desc_null", {"mod": "m", "actions": [{"name": "cook", "desc": None}]}),
     ("params_not_object", {"mod": "m", "actions": [
         {"name": "cook", "desc": "做饭", "params": "x"}]}),
+    ("param_spec_string_legacy", {"mod": "m", "actions": [
+        {"name": "cook", "desc": "做饭", "params": {"dish": "菜名"}}]}),
     ("param_spec_number", {"mod": "m", "actions": [
         {"name": "cook", "desc": "做饭", "params": {"dish": 123}}]}),
     ("param_spec_null", {"mod": "m", "actions": [

@@ -24,7 +24,10 @@
           "maximum": 99,
           "optional": true
         },
-        "note": "备注（老写法 = 必填 string）"
+        "note": {
+          "type": "string",
+          "description": "备注"
+        }
       }
     }
   ]

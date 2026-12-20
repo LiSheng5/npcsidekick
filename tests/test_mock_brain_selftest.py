@@ -79,13 +79,12 @@ def test_mock_capabilities_protocol_fields(brain):
 
 def test_mock_capabilities_legacy_and_warnings(brain):
     _, base = brain()
-    old_actions = [{"name": "cook", "desc": "做饭", "params": {"dish": "菜名"}}]
     with httpx.Client(base_url=base, timeout=5) as client:
-        legacy = client.post("/api/capabilities", json={"mod": "old", "actions": old_actions})
+        legacy = client.post("/api/capabilities", json={
+            "mod": "old", "actions": [{"name": "cook", "desc": "做饭", "params": {}}]})
         assert legacy.status_code == 200
         data = legacy.json()
-        assert data["legacy"] is True
-        assert [w["code"] for w in data["warnings"]] == ["legacy_param_syntax"]
+        assert data["legacy"] is True and data["warnings"] == []
 
         incompatible = client.post("/api/capabilities", json={
             "mod": "future", "protocol_version": "2.0", "actions": NEW_ACTIONS})
@@ -93,6 +92,12 @@ def test_mock_capabilities_legacy_and_warnings(brain):
         other = incompatible.json()
         assert other["legacy"] is True
         assert [w["code"] for w in other["warnings"]] == ["protocol_version_incompatible"]
+
+        # 老字符串参数写法已移除：与真实大脑一致直接 400
+        old_string = client.post("/api/capabilities", json={
+            "mod": "old", "actions": [{"name": "cook", "desc": "做饭",
+                                       "params": {"dish": "菜名"}}]})
+        assert old_string.status_code == 400
 
         assert client.post("/api/capabilities", json={"mod": "x", "actions": []}).status_code == 400
         assert client.post("/api/capabilities", json={"actions": NEW_ACTIONS}).status_code == 400

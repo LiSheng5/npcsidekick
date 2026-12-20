@@ -1,7 +1,7 @@
 """协议版本与能力协商（T1）—— PROTOCOL_VERSION / parse_major / capabilities / talk 响应头。
 
-这些用例刻意用「新式对象参数」声明动作，避免老字符串参数在 T2 之后引入的
-弃用告警混进 warnings（这里只断言协议版本相关的告警）。
+这些用例用对象参数声明动作（字符串参数写法已移除，报到校验不会改动 warnings，
+这里只断言协议版本相关的告警）。
 """
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from core import protocol
 from conftest import kinds
 
 
-# 新式对象参数声明（不触发 T2 的老写法告警）
+# 对象参数声明（字符串参数写法已移除）
 NEW_ACTIONS = [{"name": "cook", "desc": "做饭",
                 "params": {"dish": {"type": "string", "description": "菜名"}}}]
 

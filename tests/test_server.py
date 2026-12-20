@@ -35,7 +35,7 @@ def test_capabilities_ok(tmp_store, write_persona, make_app_client):
     assert client.get("/api/state").json()["mods"]["mygame"]["actions"] == 3
 
 
-# ── /api/capabilities：T2 动作描述别名 / 新参数键 / 老写法告警 ──
+# ── /api/capabilities：T2 动作描述别名 / 参数键 / 老写法移除 ──
 
 def test_capabilities_action_description_alias(tmp_store, write_persona, make_app_client):
     """动作级 desc / description 二选一（description 优先）；归一后写入注册表（desc 字段）。"""
@@ -79,52 +79,28 @@ def test_capabilities_rejects_bad_new_param_keys(tmp_store, write_persona, make_
         assert res.status_code == 400, spec
 
 
-def test_capabilities_legacy_string_params_warn_in_response(write_persona, make_app_client):
-    """老字符串参数仍接受（不拒绝、不删），响应 warnings 提示将在 v1 冻结时移除。"""
+def test_capabilities_rejects_legacy_string_params(write_persona, make_app_client):
+    """老字符串参数写法已移除：params 值必须是对象，传字符串直接 400 并提示改法。"""
     client = make_app_client()
+    bad = {"mod": "mygame", "actions": [
+        {"name": "cook", "desc": "做饭", "params": {"dish": "菜名"}}]}
 
-    res = client.post("/api/capabilities", json=CAPS)
+    res = client.post("/api/capabilities", json=bad)
 
-    assert res.status_code == 200
-    data = res.json()
-    assert data["actions"] == ["cook", "goto", "chat"]        # 行为不变
-    assert [w["code"] for w in data["warnings"]] == ["legacy_param_syntax"]
-    assert "将在 v1 冻结时移除" in data["warnings"][0]["message"]
-    assert all(set(w) == {"code", "message"} for w in data["warnings"])
-
-
-def test_capabilities_legacy_warning_logged_once_per_mod(write_persona, make_app_client,
-                                                         caplog):
-    """同一个 mod 重复报到只记一次告警日志；响应 warnings 只要还在用老写法就持续提示。"""
-    import logging
-
-    caplog.set_level(logging.WARNING)
-    client = make_app_client()
-
-    first = client.post("/api/capabilities", json=CAPS).json()
-    second = client.post("/api/capabilities", json=CAPS).json()
-
-    def _legacy_records():
-        return [r for r in caplog.records if "legacy_param_syntax" in r.getMessage()]
-
-    assert len(_legacy_records()) == 1
-    for data in (first, second):
-        assert [w["code"] for w in data["warnings"]] == ["legacy_param_syntax"]
-
-    # 另一个 mod 独立告警（按 mod 隔离，不因 mygame 已告警而吞掉）
-    other = client.post("/api/capabilities", json=dict(CAPS, mod="other")).json()
-    assert [w["code"] for w in other["warnings"]] == ["legacy_param_syntax"]
-    assert len(_legacy_records()) == 2
+    assert res.status_code == 400
+    assert "actions[0].params.dish" in res.json()["detail"]
+    assert "对象" in res.json()["detail"]
+    assert "mygame" not in client.get("/api/state").json()["mods"]   # 没登记进注册表
+    assert client.post("/api/capabilities", json=CAPS).status_code == 200
 
 
-def test_capabilities_warnings_merge_protocol_and_legacy(write_persona, make_app_client):
-    """版本告警与老写法告警进同一个 warnings 数组（不覆盖）。"""
+def test_capabilities_protocol_warning_alone(write_persona, make_app_client):
+    """标准对象参数报到不再有参数告警；只有协议版本告警进 warnings。"""
     client = make_app_client()
 
     data = client.post("/api/capabilities", json=dict(CAPS, protocol_version="2.0")).json()
 
-    assert [w["code"] for w in data["warnings"]] == [
-        "protocol_version_incompatible", "legacy_param_syntax"]
+    assert [w["code"] for w in data["warnings"]] == ["protocol_version_incompatible"]
 
 
 @pytest.mark.parametrize("bad", [

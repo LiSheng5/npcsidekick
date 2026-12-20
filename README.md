@@ -268,21 +268,22 @@ NPC 陪伴场景的 system（角色卡 + 规矩）与工具定义逐回合完全
   "mod": "sims4",
   "execute_url": "http://127.0.0.1:8766/execute",
   "actions": [
-    {"name": "cook", "desc": "做一道菜", "params": {"dish": "菜名"}},
+    {"name": "cook", "desc": "做一道菜", "params": {
+      "dish": {"type": "string", "description": "菜名"}
+    }},
     {"name": "give_money", "desc": "给钱", "params": {
-      "amount": {"type": "integer", "desc": "金额"},
-      "reason": {"type": "string", "desc": "缘由", "optional": true}
+      "amount": {"type": "integer", "description": "金额"},
+      "reason": {"type": "string", "description": "缘由", "optional": true}
     }}
   ]
 }
 ```
 
-`mod`、`actions[].name`、`actions[].desc` 必填；`execute_url` 可选（**没给 = 该 mod 没有可执行动作**，不贡献动作工具）。成功返回 `{ok, mod, actions:[动作名]}`。`actions[].name` 按 mod 自己的原始动作名声明（不用带命名空间）：单 mod 回合工具名就是它，多 mod 回合由大脑自动加 `mod__` 前缀（见「架构一览」）。
+`mod`、`actions[].name`、`actions[].desc` 必填；`execute_url` 可选（**没给 = 该 mod 没有可执行动作**，不贡献动作工具）。成功返回 `{ok, mod, actions:[动作名], protocol_version, legacy, warnings}`。`actions[].name` 按 mod 自己的原始动作名声明（不用带命名空间）：单 mod 回合工具名就是它，多 mod 回合由大脑自动加 `mod__` 前缀（见「架构一览」）。
 
-`actions[].params` 的值两种写法都认（形态非法报到即 400）：
+`actions[].params` 的每个值必须是**对象**（形态非法、或写成字符串 → 报到即 400）：
 
-- **老写法**：字符串 = 参数说明，等价于必填 `string`；
-- **新写法**：对象 `{type, enum, desc, optional}` —— `type` 取 `string / integer / number / boolean`，`enum` 可选（取值白名单），`optional: true` 的不进 `required`。
+- 对象 `{type, description, enum, minimum, maximum, optional}` —— `type` 取 `string / integer / number / boolean`，`enum` 可选（取值白名单），`minimum` / `maximum` 可选（数值边界），`optional: true` 的不进 `required`；`description` 也可写成旧别名 `desc`（同时给时 `description` 优先）。
 
 参数执行前校验由 `NPC_VALIDATE_ACTION_ARGS` 控制（默认关，行为见[关键开关行为](#关键开关行为)）。
 

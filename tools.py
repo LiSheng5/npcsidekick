@@ -89,8 +89,7 @@ def action_execute_url(action: Optional[Dict[str, Any]],
 # check_player_log 不是静默工具：占用工具轮数，调完照常要多跑一轮拿台词。
 _SILENT_TOOLS = frozenset({TOOL_REMEMBER})
 
-# 动作参数的声明形态（mod 报到的 params 值，几种写法都认）：
-#   · 老写法：字符串 = 说明文字，等价于必填 string（仍接受，但每 mod 首次出现时告警一次）
+# 动作参数的声明形态（mod 报到的 params 值必须是对象）：
 #   · 对象写法：{type, desc|description, enum, minimum, maximum, optional}
 #     type ∈ string / integer / number / boolean；desc 是 description 的别名
 #     （两者同时给时 description 优先）；optional 真 = 不进 required
@@ -201,10 +200,8 @@ def param_spec_error(value: Any) -> Optional[str]:
       · minimum / maximum：数值（拒收 bool 与非有限数）
       · optional：布尔值
     """
-    if isinstance(value, str):
-        return None
     if not isinstance(value, dict):
-        return "必须是字符串或对象"
+        return ('必须是对象（例如 {"type": "string", "description": "说明"}）')
     ptype = value.get("type")
     if ptype is not None and (not isinstance(ptype, str)
                               or ptype.strip().lower() not in _PARAM_TYPES):
@@ -226,41 +223,41 @@ def param_spec_error(value: Any) -> Optional[str]:
 
 
 def _parse_param_spec(value: Any) -> Tuple[Dict[str, Any], bool]:
-    """params 值 → (schema 属性, 是否必填)。两种写法都认（老写法字符串 = 必填 string）。
+    """params 值 → (schema 属性, 是否必填)。只认对象写法（非对象按空对象兜底）。
 
     对象写法归一为 JSON Schema 子集，键序固定：
       type → description → enum → minimum → maximum
-    新键只在声明时出现（保住老声明的逐字节输出）；description 与 desc 同时给时
-    description 优先；optional 真 = 不进 required。
+    未声明的键不出现；description 与 desc 同时给时 description 优先；
+    optional 真 = 不进 required。
     minimum / maximum 进工具定义，并在 validate_action_args 里对 integer / number 强制。
     """
-    if isinstance(value, dict):
-        ptype = str(value.get("type") or "string").strip().lower()
-        if ptype not in _PARAM_TYPES:
-            ptype = "string"
-        prop: Dict[str, Any] = {"type": ptype}
-        desc = _desc_text(value)
-        if desc:
-            prop["description"] = desc
-        enum = value.get("enum")
-        if isinstance(enum, list) and enum:
-            prop["enum"] = list(enum)
-        for key in ("minimum", "maximum"):
-            bound = value.get(key)
-            if (isinstance(bound, (int, float)) and not isinstance(bound, bool)
-                    and math.isfinite(bound)):
-                prop[key] = bound
-        return prop, not bool(value.get("optional"))
-    return {"type": "string", "description": str(value)}, True
+    if not isinstance(value, dict):
+        value = {}
+    ptype = str(value.get("type") or "string").strip().lower()
+    if ptype not in _PARAM_TYPES:
+        ptype = "string"
+    prop: Dict[str, Any] = {"type": ptype}
+    desc = _desc_text(value)
+    if desc:
+        prop["description"] = desc
+    enum = value.get("enum")
+    if isinstance(enum, list) and enum:
+        prop["enum"] = list(enum)
+    for key in ("minimum", "maximum"):
+        bound = value.get(key)
+        if (isinstance(bound, (int, float)) and not isinstance(bound, bool)
+                and math.isfinite(bound)):
+            prop[key] = bound
+    return prop, not bool(value.get("optional"))
 
 
 def action_tool_schema(action: Dict[str, Any]) -> ToolSchema:
     """把 mod 声明的动作变成工具定义（只认 /api/capabilities 报上来的动作）。
 
-    描述走 action_desc（desc / description 归一）。params 的值两种形态都认：
-    字符串（老写法 = 必填 string + 说明）/ 对象 `{type, desc|description, enum,
-    minimum, maximum, optional}`（optional 的不进 required，其余键按 JSON Schema
-    子集写进 schema；不加 additionalProperties，个别网关不认）。
+    描述走 action_desc（desc / description 归一）。params 的值统一是对象
+    `{type, desc|description, enum, minimum, maximum, optional}`（optional 的不进
+    required，其余键按 JSON Schema 子集写进 schema；不加 additionalProperties，
+    个别网关不认）。
     """
     params = action.get("params") or {}
     if not isinstance(params, dict):

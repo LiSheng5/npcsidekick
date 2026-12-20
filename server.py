@@ -121,20 +121,9 @@ class Registry:
     def __init__(self, timeout: Optional[float] = None):
         self._mods: Dict[str, Dict[str, Any]] = {}
         self._timeout_override = timeout
-        # 进程内「每 mod 每类告警只记一次日志」的去重集合。必须独立于 _mods：
-        # declare() 每次覆盖条目，塞进条目里会被下一次报到抹掉（Q2）。
-        self._warned: set = set()
 
     def timeout(self) -> float:
         return heartbeat_timeout() if self._timeout_override is None else self._timeout_override
-
-    def warn_once(self, mod: str, code: str) -> bool:
-        """该 mod 的这类告警是否首次出现：首次 → True 并记下；之后 → False。"""
-        key = (mod, code)
-        if key in self._warned:
-            return False
-        self._warned.add(key)
-        return True
 
     def declare(self, mod: str, actions: List[dict],
                 execute_url: Optional[str] = None) -> None:
@@ -317,7 +306,6 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
         if not isinstance(actions, list) or not actions:
             raise HTTPException(status_code=400, detail="字段 actions 必填且必须是非空数组")
         clean = []
-        legacy_param_actions: List[str] = []
         for i, action in enumerate(actions):
             if not isinstance(action, dict):
                 raise HTTPException(status_code=400, detail=f"actions[{i}] 必须是对象")
@@ -333,15 +321,13 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
             if params is not None and not isinstance(params, dict):
                 raise HTTPException(status_code=400, detail=f"actions[{i}].params 必须是对象")
             for key, spec in (params or {}).items():
-                # params 值两种形态：字符串（老写法）/ 对象 {type, enum, desc|description,
-                # minimum, maximum, optional}；形态非法当场 400，别等 LLM 看到一份坏 schema
+                # params 值只认对象 {type, enum, desc|description, minimum, maximum,
+                # optional}；形态非法当场 400，别等 LLM 看到一份坏 schema
                 problem = tools.param_spec_error(spec)
                 if problem:
                     raise HTTPException(
                         status_code=400,
                         detail=f"actions[{i}].params.{key} {problem}")
-            if any(isinstance(spec, str) for spec in (params or {}).values()):
-                legacy_param_actions.append(name.strip())
             clean.append({"name": name.strip(), "desc": desc.strip(), "params": params or {}})
 
         # 协议版本协商：protocol_version 可选。缺省 → legacy（老 mod 老行为）；
@@ -373,19 +359,6 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
                             received=str(raw_version)[:80])
             else:
                 legacy = False
-
-        # 老字符串参数写法：仍接受、不拒绝；声明里还在用就每次在 warnings 里提示
-        # 「将在 v1 冻结时移除」，但同一 mod 的告警日志进程内只记一次（Q2）。
-        if legacy_param_actions:
-            warnings.append({
-                "code": "legacy_param_syntax",
-                "message": ("动作 " + "、".join(legacy_param_actions)
-                            + " 的参数声明仍是老字符串写法；将在 v1 冻结时移除，"
-                              "请改用对象写法（{\"type\": \"string\", \"description\": \"说明\"}）"),
-            })
-            if ctx.registry.warn_once(mod, "legacy_param_syntax"):
-                log.warning("legacy_param_syntax", mod=mod,
-                            actions=legacy_param_actions)
 
         ctx.registry.declare(mod, clean, execute_url=execute_url)
         log.info("capabilities_declared", mod=mod, actions=len(clean),

@@ -50,11 +50,8 @@
       "description": "动作声明：name 必填；动作级描述 desc / description 至少给一个非空字符串（同时给时 description 优先；未知动作级字段服务端丢弃）。"
     },
     "paramSpec": {
-      "description": "参数声明值：字符串 = 老写法（必填 string，说明文字）；对象 = JSON Schema 子集 {type, description|desc, enum, minimum, maximum, optional}；未知键放行",
-      "anyOf": [
-        {"type": "string"},
-        {"$ref": "#/$defs/paramObject"}
-      ]
+      "description": "参数声明值（必须是对象）：JSON Schema 子集 {type, description|desc, enum, minimum, maximum, optional}；老字符串写法已移除（报 400），未知键放行",
+      "$ref": "#/$defs/paramObject"
     },
     "paramObject": {
       "type": "object",

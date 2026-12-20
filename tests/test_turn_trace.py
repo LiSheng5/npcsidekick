@@ -138,7 +138,8 @@ def test_turn_trace_tools_tokens_follow_changed_params(tmp_store, write_persona,
     client = make_app_client(provider=make_provider(turns=[{"text": "嗯。"}, {"text": "嗯。"}]),
                              executor=FakeExecutor())
 
-    brief = {"name": "cook", "desc": "做饭", "params": {"dish": "菜名"}}
+    brief = {"name": "cook", "desc": "做饭",
+             "params": {"dish": {"type": "string", "description": "菜名"}}}
     verbose = {"name": "cook", "desc": "用厨房里的锅做一道菜，做完端到桌上",
                "params": {"dish": {"type": "string",
                                    "desc": "菜名（写全，例如西红柿炒蛋、牛肉面）"},

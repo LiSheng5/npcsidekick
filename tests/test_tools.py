@@ -36,7 +36,7 @@ def test_action_tool_schema_from_declaration():
     assert schema.name == "cook" and schema.description == "用厨房做饭"
     fn = schema.to_openai_function()["function"]
     assert fn["parameters"]["properties"]["dish"] == {
-        "type": "string", "description": "菜名(字符串)"}
+        "type": "string", "description": "菜名"}
     assert fn["parameters"]["required"] == ["dish"]
 
 
@@ -48,7 +48,7 @@ def test_action_without_params():
 # ── 对象形态 params（type / enum / desc / optional）─────
 
 def test_action_tool_schema_object_params():
-    """对象写法生效：type / enum 进 schema，optional 的不进 required；老写法保持不变。"""
+    """对象写法生效：type / enum 进 schema，optional 的不进 required。"""
     schema = tools.action_tool_schema({
         "name": "give", "desc": "给钱",
         "params": {
@@ -65,18 +65,18 @@ def test_action_tool_schema_object_params():
     assert "additionalProperties" not in fn["parameters"]           # 不加，个别网关不认
 
 
-def test_action_tool_schema_old_string_params_unchanged():
-    fn = tools.action_tool_schema(ACTIONS[0]).to_openai_function()["function"]
-    assert fn["parameters"]["properties"]["dish"] == {
-        "type": "string", "description": "菜名(字符串)"}
-    assert fn["parameters"]["required"] == ["dish"]                # 老写法 = 必填 string
+def test_action_tool_schema_string_params_not_legacy():
+    """老字符串写法已移除：字符串声明不再被当成必填 string 接受（报到端点会 400）。"""
+    assert tools.param_spec_error("菜名") is not None
+    assert "对象" in tools.param_spec_error("菜名")
+    assert tools.param_spec_error(None) is not None
 
 
 def test_param_spec_error_shape():
-    """报到端点的形态校验：字符串/合法对象放行，其余400。"""
-    assert tools.param_spec_error("菜名") is None
+    """报到端点的形态校验：只认对象，字符串/其它类型 → 400 原因。"""
     assert tools.param_spec_error({"type": "integer", "desc": "x", "optional": True}) is None
     assert tools.param_spec_error({"type": "STRING", "enum": ["a"]}) is None
+    assert tools.param_spec_error("菜名") is not None
     assert tools.param_spec_error(123) is not None
     assert tools.param_spec_error(None) is not None
     assert tools.param_spec_error({"type": "money"}) is not None
@@ -156,7 +156,7 @@ def test_build_tool_definitions_sorted():
 DECL = {"name": "give", "desc": "给钱", "params": {
     "amount": {"type": "integer", "desc": "金额"},
     "kind": {"type": "string", "enum": ["coin", "gem"], "optional": True},
-    "note": "备注（老写法 = 必填 string）",
+    "note": {"type": "string", "description": "备注"},
 }}
 
 

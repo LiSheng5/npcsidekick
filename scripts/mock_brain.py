@@ -134,7 +134,6 @@ def _validate_capabilities(body: Dict[str, Any]
     if not isinstance(actions, list) or not actions:
         return None, "字段 actions 必填且必须是非空数组"
     clean: List[Dict[str, Any]] = []
-    legacy_param_actions: List[str] = []
     for i, action in enumerate(actions):
         if not isinstance(action, dict):
             return None, f"actions[{i}] 必须是对象"
@@ -152,17 +151,8 @@ def _validate_capabilities(body: Dict[str, Any]
             problem = tools.param_spec_error(spec)
             if problem:
                 return None, f"actions[{i}].params.{key} {problem}"
-        if any(isinstance(spec, str) for spec in params.values()):
-            legacy_param_actions.append(name.strip())
         clean.append({"name": name.strip(), "desc": desc.strip(), "params": params})
     legacy, warnings = _protocol_warnings(body.get("protocol_version"))
-    if legacy_param_actions:
-        warnings.append({
-            "code": "legacy_param_syntax",
-            "message": ("动作 " + "、".join(legacy_param_actions)
-                        + " 的参数声明仍是老字符串写法；将在 v1 冻结时移除，"
-                          "请改用对象写法（{\"type\": \"string\", \"description\": \"说明\"}）"),
-        })
     return {
         "ok": True, "mod": mod, "actions": [a["name"] for a in clean],
         "protocol_version": protocol.PROTOCOL_VERSION, "legacy": legacy,

@@ -22,7 +22,8 @@ CAPS_A = {
     "mod": MOD_A,
     "execute_url": "http://127.0.0.1:9001/execute",
     "actions": [
-        {"name": "cook", "desc": "做饭", "params": {"dish": "菜名"}},
+        {"name": "cook", "desc": "做饭",
+         "params": {"dish": {"type": "string", "description": "菜名"}}},
         {"name": "open_door", "desc": "开门", "params": {}},
     ],
 }
@@ -30,7 +31,8 @@ CAPS_B = {
     "mod": MOD_B,
     "execute_url": "http://127.0.0.1:9002/execute",
     "actions": [
-        {"name": "cook", "desc": "生火做饭（天气 mod 版）", "params": {"dish": "菜名"}},
+        {"name": "cook", "desc": "生火做饭（天气 mod 版）",
+         "params": {"dish": {"type": "string", "description": "菜名"}}},
         {"name": "rain", "desc": "下雨", "params": {}},
     ],
 }
