@@ -9,6 +9,9 @@
 条目: {id, content, importance, category, created_at}
   · id 用 uuid
   · 兼容读旧版记忆卡（content / importance / created_at 字段相同）
+  · 可选 origin（只读标记）：seed / player / imported —— 缺省不写该键；
+    只有 remember 工具写入的新条目标 origin="player"，控制台手工新增留空。
+    读卡保留一切未知字段（只丢已废弃的 pinned），origin 不经 update_entry 修改。
 """
 from __future__ import annotations
 
@@ -32,6 +35,10 @@ _SHORT_ID_LEN = 6
 
 DEFAULT_IMPORTANCE = 5
 DEFAULT_CATEGORY = "general"
+
+# 来源标记（只读可选字段 origin）：种子分享 / 玩家互动记住 / 外部导入。
+# 只约束写入入口；读卡照旧保留一切未知字段（手改的卡不因取值未知而读不了）。
+ORIGINS = ("seed", "player", "imported")
 
 # "参数未显式传入"哨兵（与显式传默认值区分开，remember_entry 用）
 _UNSET: Any = object()
@@ -225,17 +232,27 @@ def save_card(npc_id: str, entries: List[Dict[str, Any]],
 
 def add_entry(npc_id: str, content: str, importance: int = DEFAULT_IMPORTANCE,
               category: str = DEFAULT_CATEGORY,
-              store_dir: Optional[Path] = None) -> Dict[str, Any]:
-    """记一条记忆（remember 工具 / 人工调用）。importance 0-9。"""
+              store_dir: Optional[Path] = None,
+              origin: Optional[str] = None) -> Dict[str, Any]:
+    """记一条记忆（remember 工具 / 人工调用）。importance 0-9。
+
+    origin 缺省（None）→ 不写该键（旧卡字节兼容）；给了必须是 ORIGINS 之一
+    （seed / player / imported）。remember 工具写入时由调用方传 "player"。
+    """
     if not isinstance(content, str) or not content.strip():
         raise ValueError("记忆内容不能为空")
-    entry = _normalize_entry({
+    if origin is not None and origin not in ORIGINS:
+        raise ValueError(f"非法的 origin: {origin!r}（只能是 {' / '.join(ORIGINS)}）")
+    payload: Dict[str, Any] = {
         "id": uuid.uuid4().hex,
         "content": content,
         "importance": importance,
         "category": category,
         "created_at": time.time(),
-    }, 0)
+    }
+    if origin is not None:
+        payload["origin"] = origin
+    entry = _normalize_entry(payload, 0)
     entries = load_card(npc_id, store_dir=store_dir)
     entries.append(entry)
     save_card(npc_id, entries, store_dir=store_dir)
@@ -263,7 +280,8 @@ def resolve_id(npc_id: str, prefix: str,
 def remember_entry(npc_id: str, content: str,
                    importance: Any = _UNSET, category: Any = _UNSET,
                    replaces: Optional[str] = None,
-                   store_dir: Optional[Path] = None) -> Tuple[Dict[str, Any], bool]:
+                   store_dir: Optional[Path] = None,
+                   origin: Optional[str] = None) -> Tuple[Dict[str, Any], bool]:
     """remember 工具写卡：replaces 命中旧条目就原地更新，否则新增。返回 (条目, 是否更新)。
 
     - replaces 能解析到条目（resolve_id 唯一命中）→ 原地更新 content；
@@ -273,6 +291,7 @@ def remember_entry(npc_id: str, content: str,
       返回 (entry, False)。
     - replaces 给了但解析不到（没匹配 / 多个匹配 / 指向 action 条目）→ 当新记忆记下，
       返回 (entry, False)，不报错。
+    - origin 只用于新增的条目（缺省不写该键）；更新旧条目不动 origin（只读）。
     """
     if not isinstance(content, str) or not content.strip():
         raise ValueError("记忆内容不能为空")
@@ -289,7 +308,7 @@ def remember_entry(npc_id: str, content: str,
     return add_entry(npc_id, content,
                      importance=DEFAULT_IMPORTANCE if importance is _UNSET else importance,
                      category=DEFAULT_CATEGORY if category is _UNSET else category,
-                     store_dir=store_dir), False
+                     store_dir=store_dir, origin=origin), False
 
 
 # ── 检索（相关度门槛 + 相关度为主、重要度为辅）─────────────

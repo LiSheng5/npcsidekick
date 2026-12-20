@@ -547,7 +547,8 @@ def run_tool(name: str, args: Dict[str, Any], npc_id: str,
         raw_rep = args.get("replaces")
         replaces = raw_rep.strip() if isinstance(raw_rep, str) and raw_rep.strip() else None
         entry, updated = memory.remember_entry(npc_id, content, replaces=replaces,
-                                               store_dir=store_dir, **extra)
+                                               store_dir=store_dir, origin="player",
+                                               **extra)
         if updated:
             data = "已更新旧记忆"
         elif replaces:

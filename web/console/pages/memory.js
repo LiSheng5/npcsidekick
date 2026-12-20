@@ -63,6 +63,11 @@ function memoryRow(box, npcId, entry) {
   const meta = h('div', { class: 'mem-meta' },
     h('span', { class: impClass(entry.importance), text: `imp ${entry.importance}` }),
     h('span', { class: 'chip', text: entry.category }),
+    // origin 只读：有就展示来源（seed / player / imported），编辑框里不提供修改
+    entry.origin ? h('span', {
+      class: 'chip', text: `来源 ${entry.origin}`,
+      title: '只读来源标记（seed / player / imported），不能在这里修改',
+    }) : null,
     h('span', { text: `${entry.age_hours}h 前` }),
     h('span', { text: fmtClock(entry.created_at) }))
 

@@ -41,6 +41,42 @@ function fieldHelp() {
 const keptNote = () => (store.state && store.state.delete_kept_note)
   || '（数据在 store/ 保留，删卡不连带删记忆）'
 
+// 角色卡可选元字段（只读展示用；写仍走上面的 JSON 编辑器，本面板不参与校验与保存）
+const PERSONA_META_KEYS = ['schema_version', 'author', 'license', 'rating', 'tags', 'requires']
+
+function personaMetaValue(value) {
+  return typeof value === 'string' ? value : JSON.stringify(value)
+}
+
+/** 只读元数据面板：update(persona) 把当前 JSON 对象的元字段渲染成表格。 */
+function personaMetaPanel() {
+  const body = h('div', { class: 'fld-table-wrap' })
+  const root = h('details', { class: 'fld-help persona-meta' },
+    h('summary', { text: '元数据（只读）' }),
+    body)
+  const update = (persona) => {
+    const rows = PERSONA_META_KEYS
+      .filter((k) => persona && Object.prototype.hasOwnProperty.call(persona, k)
+        && persona[k] !== undefined)
+      .map((k) => [k, personaMetaValue(persona[k])])
+    if (!rows.length) {
+      body.replaceChildren(h('p', {
+        class: 'hint',
+        text: '这张卡没有元字段（可选：schema_version / author / license / rating / tags / requires）'
+          + ' —— 本面板只读，写在上面的 JSON 里。',
+      }))
+      return
+    }
+    body.replaceChildren(h('table', { class: 'fld-table' },
+      h('thead', {}, h('tr', {},
+        h('th', { text: '元字段' }), h('th', { text: '值' }))),
+      h('tbody', {}, rows.map(([key, value]) => h('tr', {},
+        h('td', {}, h('code', { text: key })),
+        h('td', { text: value }))))))
+  }
+  return { root, update }
+}
+
 async function renderPersonas(view) {
   view.replaceChildren(pageHead('角色卡', 'personas/{id}.json —— 一张卡一个 NPC；改完保存即生效（示例：personas/_模板.json）'))
   const box = h('div', { class: 'mem-list' }, stateBlock('', '加载中…'))
@@ -159,9 +195,17 @@ async function openPersona(box, npcId, tpl) {
     catch (err) { bannerFlash(box, `JSON 语法错误：${err.message}`, 'error'); return }
     area.value = JSON.stringify(parsed, null, 2)
     syncDirty()
+    meta.update(parsed)
   }
 
-  area.addEventListener('input', syncDirty)
+  // 只读元数据面板：跟着当前 JSON 文本刷新（解析失败时保留上一次的展示），
+  // 不影响 textarea 的编辑与保存。
+  const meta = personaMetaPanel()
+  meta.update(persona)
+  area.addEventListener('input', () => {
+    syncDirty()
+    try { meta.update(JSON.parse(area.value)) } catch (err) { /* 输入中途的语法错误不刷新面板 */ }
+  })
   area.addEventListener('keydown', (ev) => {
     if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && ev.key.toLowerCase() === 's') {
       ev.preventDefault()      // 压掉浏览器自带的「保存网页」
@@ -187,5 +231,6 @@ async function openPersona(box, npcId, tpl) {
       })),
     area,
     h('p', { class: 'hint', text: '除 id 外字段全是可选的：写个 profile 自由文本就能跑，用不上的键直接删掉。Ctrl+S 可直接保存；完整示例在 personas/_模板.json（复制 → 改名成你的 id → 改成你的内容）。' }),
+    meta.root,
     fieldHelp()))
 }
