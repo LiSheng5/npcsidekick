@@ -58,13 +58,14 @@
 |---|---|---|
 | `schema_version` | integer ≥ 1 | 卡片结构版本（如 `1`） |
 | `author` | string | 作者；可写未来包标识 `author/id`（见 §4） |
-| `license` | string | 许可协议（如 `CC-BY-4.0`、`MIT`） |
+| `license` | string | 许可协议；角色卡统一使用 `CC-BY-4.0` |
 | `rating` | string | 内容分级 / 适龄提示（如 `全年龄`） |
 | `tags` | string[] | 标签 |
 | `requires` | object | 依赖声明，如 `{"mod": "sims4", "protocol": ">=1.0"}` |
 
 约定：
 
+- **许可**：角色卡（含其内容）统一以 **CC-BY-4.0** 发布，`license` 统一写 `"CC-BY-4.0"`；仓库代码本身仍为 MIT。
 - **读取容忍、原样保存**：读取时不做类型校验；控制台保存（整份覆盖写）与手改 JSON 都保留这些字段
   以及一切未知字段；它们不会被读取逻辑清洗掉。
 - **不进提示词**：`core.personas.build_system_prompt` 只读 `profile`（或 `identity` / `personality` /

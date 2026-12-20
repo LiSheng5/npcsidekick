@@ -42,6 +42,8 @@
 
 ### Documentation
 
+- **角色卡许可明确为 CC-BY-4.0**：`docs/creator-guide.md` 与 `docs/spec/cards.md` 写明角色卡统一以 CC-BY-4.0 发布
+  （`license` 写 `"CC-BY-4.0"`）；仓库代码仍为 MIT。
 - **兼容策略取消固定保留期**：不再承诺「至少保留一个 MINOR」；明确旧写法留到维护者主动移除、移除即记入
   [docs/compat-policy.md](docs/compat-policy.md) §4，同时把兼容状态表按「mod 旧写法（可随 mod 重写随时清理）」与
   「用户本地数据（保留兼容读取）」分组。

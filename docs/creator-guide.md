@@ -95,10 +95,12 @@
 |---|---|---|
 | `schema_version` | `1` | 卡片结构版本 |
 | `author` | `"你的名字"` | 作者；可写未来包标识 `author/id`（见下） |
-| `license` | `"CC-BY-4.0"` | 许可协议 |
+| `license` | `"CC-BY-4.0"` | 角色卡统一使用 CC-BY-4.0（仓库代码本身是 MIT） |
 | `rating` | `"全年龄"` | 内容分级 / 适龄提示 |
 | `tags` | `["奇幻", "村落"]` | 标签 |
 | `requires` | `{"mod": "sims4", "protocol": ">=1.0"}` | 依赖声明 |
+
+角色卡内容统一以 **CC-BY-4.0** 发布，`license` 元字段写 `"CC-BY-4.0"`；服务端代码与仓库自身仍按 [MIT](../LICENSE) 许可。
 
 > `author/id` 命名空间（如 `laozhou/gothic_bella`）只预留给未来注册表的**包标识**；本地装到 `personas/`
 > 时仍是一个本地 `npc_id` 文件名（不能含 `/`，不接受运行时改写）。
