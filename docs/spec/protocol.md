@@ -64,7 +64,7 @@
 | 主版本 == 大脑主版本（如 `1.7`、`1.0-draft`） | 200：协商成功，正常登记能力清单 |
 
 - 报到校验失败时必须返回 **400 JSON**（`{"detail": "..."}`），且 MUST NOT 登记该 mod 的能力清单与心跳。
-- 响应里的 `warnings` 字段保留（当前恒为空数组 `[]`，留给后续扩展）；不再有 `legacy` 字段。
+- 响应里的 `warnings` 为告警数组（无告警时为空数组 `[]`；元素形如 `{"code": "...", "path": "...", "message": "..."}`，见 §2.1 与 §6.1）；不再有 `legacy` 字段。
 - 本草案阶段已经收紧为「不兼容即拒绝」；未来主版本策略变化属于破坏性变更，按 §1.3 与 §1.4 处理。
 
 ### 1.3 什么算破坏性变更
@@ -155,7 +155,7 @@
 ```
 
 - `ok` MUST 为 `true`；`mod` MUST 为去空白后的 mod 标识；`actions` MUST 是按请求顺序列出的动作名数组（保留字也照列）。
-- `protocol_version` MUST 为大脑当前协议版本；`warnings` 为告警数组（无告警时为空数组 `[]`；元素形状 `{"code": "...", "path": "...", "message": "..."}`，常见 `code`：`unknown_key` / `bound_ignored`）；响应不再包含 `legacy`。
+- `protocol_version` MUST 为大脑当前协议版本；`warnings` 为告警数组（无告警时为空数组 `[]`；元素形状 `{"code": "...", "path": "...", "message": "..."}`，常见 `code`：`unknown_key` / `bound_ignored`，完整列表见 §6.1）；响应不再包含 `legacy`。
 - 响应 MAY 在后续版本新增字段；mod SHOULD 忽略不认识的响应字段。
 
 **报到副作用**：服务端登记该 mod 的能力清单、`execute_url` 与心跳时间（每次报到覆盖旧登记）。同一 mod 内重名的动作，进工具定义时取**先声明**的那一条。
@@ -218,7 +218,7 @@
 | 字段 | 说明 |
 |---|---|
 | `ok` | 布尔，是否做成（必填；schema 校验层面缺省要求此字段，但大脑实现按 `bool(...)` 读取，缺失按 `false` 处理） |
-| `status` | 只认 `done` / `running` / `failed`（缺省 `done`，大小写/空白不敏感）。`failed` 时大脑强制 `ok = false`；其它未知取值是协议误用：告警后按 `failed` 处理，**绝不静默报完成** |
+| `status` | 只认 `done` / `running` / `failed`（缺省 `done`，大脑对大小写/空白宽容）。mod SHOULD 写规范小写；`mod_selftest` 对非规范小写（如 `"DONE"` / `" done "`）判 warning（`execute.response.json` 的 enum 保持小写）。`failed` 时大脑强制 `ok = false`；其它未知取值是协议误用：告警后按 `failed` 处理，**绝不静默报完成** |
 | `note` | 给模型看的一句说明（字符串，可空） |
 
 大脑侧判定：
@@ -228,7 +228,7 @@
 | 成功回应且 `status` 缺省 / `done` | `done`（`ok` 取回应布尔值） | 否 | 是 |
 | 回应 `status: "failed"`，或 HTTP 非 2xx / 连不上 / 非法 JSON / 非对象 | `failed` | 否 | 是（`ok=false`） |
 | 回应 `status: "running"` | `running` | 是（`state=running`） | 是 |
-| 等待超过 `NPC_EXECUTE_TIMEOUT` | `unknown` | 是（`state=unknown`） | 是（`ok=false`） |
+| 等待超过执行超时（`min(timeout_seconds, NPC_EXECUTE_TIMEOUT)`） | `unknown` | 是（`state=unknown`） | 是（`ok=false`） |
 | 同 NPC 同 mod 同名同参的动作仍在途（`running`/`unknown`） | `deduped` | 否（未下发） | **否** |
 
 ### 3.2 对话端点 `POST /api/talk`
@@ -243,13 +243,14 @@
 |---|---|---|
 | `npc_id` | 是 | 合法 NPC id 且对应角色卡存在（`personas/{npc_id}.json`）；非法 / 缺卡 → 400 JSON |
 | `message` | 是 | 玩家这句话（非空白字符串） |
-| `observation` | 否 | 任意 JSON。字符串按原文进【当前情况】资料块；其它 JSON 按 `ensure_ascii=False` 序列化进块 |
-| `mod` | 否 | 不写 = 不带；写了必须是字符串（`null` / 其它类型 → 400），空白串视为未带。带非空白值即刷新该 mod 心跳，并决定事件按 `game = mod` 过滤（同时包含 `game='default'` 的旧数据），**不限定动作范围** |
-| `save_id` | 否 | 不写缺省 `default`；写了必须是合法字符串（字符集/长度口径同 NPC id，且不能是 `.` / `..`）；`null` / 非字符串 / 非法值 → 400 |
-| `channel` | 否 | 不写缺省 `main`；写了只能是 `main` 或 `play`（控制台试对话独立窗口，聊天记录与摘要独立存放）；`null` / 其它取值 → 400 |
-| `voice` | 否 | 不写缺省 `false`；写了必须是布尔值（`true` 才尝试合成语音，需装 `edge-tts`）；`null` / 数字 / 字符串 → 400 |
+| `observation` | 否 | 任意 JSON；写 `null` 视为未提供（等同不写）。字符串按原文进【当前情况】资料块；其它 JSON 按 `ensure_ascii=False` 序列化进块 |
+| `mod` | 否 | 不写或 `null` = 不带；非 `null` 必须是字符串，空白串视为未带。带非空白值即刷新该 mod 心跳，并决定事件按 `game = mod` 过滤（同时包含 `game='default'` 的旧数据），**不限定动作范围** |
+| `save_id` | 否 | 不写或 `null` 缺省 `default`；非 `null` 必须是合法字符串（字符集/长度口径同 NPC id，且不能是 `.` / `..`），非法值 → 400 |
+| `channel` | 否 | 不写或 `null` 缺省 `main`；非 `null` 只能是 `main` 或 `play`（控制台试对话独立窗口，聊天记录与摘要独立存放），其它取值 → 400 |
+| `voice` | 否 | 不写或 `null` 缺省 `false`；非 `null` 必须是布尔值（`true` 才尝试合成语音，需装 `edge-tts`），数字 / 字符串 → 400 |
 
-- 可选字段是**默认语义**（并非为旧写法保留）：不写就用上表缺省值；但「写了就必须写对」—— `null` 与错类型一律 400，`voice` 不再按真值强转（`"false"` / `1` 都拒绝）。
+- 可选字段是**默认语义**：不写或写 `null` 都按上表缺省值处理（`null` 视为未提供）；非 `null` 的错误类型仍 400（`voice` 不再按真值强转：`"false"` / `1` 都拒绝）。
+- 顶层未知键：忽略并记结构化日志（`request_warning`；`x-` 开头静默）；`/api/talk` 是 SSE，没有 JSON 响应体可带 `warnings`，所以告警只写日志、不在流里返回。
 
 **响应**：
 
@@ -281,7 +282,7 @@
 **`call_id` 规则（规范性）**：
 
 - 每个动作调用的 `call_id` 由大脑生成，格式为 `uuid4().hex`（32 位小写十六进制）；它 MUST 同时出现在发给 mod 的 `execute_url` 请求体（除非被 `deduped`，此时未下发）与 SSE `action` 帧对应记录里。
-- mod 回报 `POST /api/action_result` 时 MUST 原样带回 `call_id`；大脑 MUST 按 `call_id` 精确销账，不得按动作名误销其它调用。
+- mod 回报 `POST /api/action_result` 时 MUST 原样带回 `call_id`；大脑 MUST 按 `call_id` **忽略首尾空白后精确匹配**销账（`call_id` 先 `strip()`，再与登记条目精确比对），不得按动作名误销其它调用。
 - `call_id` 不复用 LLM 的 `tool_call_id`（那个由模型侧生成，不保证唯一）。
 - 不再提供「不带 `call_id` 时按 `(npc_id, action)` 取最早登记（FIFO）」的兜底路径。
 
@@ -297,11 +298,11 @@
 {"npc_id": "cang", "action": "cook", "ok": true, "call_id": "9f2c5d1e4b8a4f0f9c0d1e2f3a4b5c6d", "mod": "sims4"}
 ```
 
-- `npc_id`、`action` 必填非空（`npc_id` 须合法）；`ok` 必填布尔；`call_id` **必填**非空字符串（缺省 / `null` / 空白串 / 非字符串 → 400）；`mod` 可选字符串，带非空白值即刷新心跳；`note` 不再是协议字段（传了也不参与任何处理，服务端忽略未知字段）。
+- `npc_id`、`action` 必填非空（`npc_id` 须合法）；`ok` 必填布尔；`call_id` **必填**非空字符串（缺省 / `null` / 空白串 / 非字符串 → 400），首尾空白会被归一（`strip()` 后销账）；`mod` 可选字符串，带非空白值即刷新心跳；`note` 不再是协议字段（传了也不参与任何处理，服务端忽略未知字段）。
 - 匹配规则：
-  1. `call_id` 命中登记 → 销账，`matched=true`；
+  1. `call_id`（忽略首尾空白后）命中登记 → 销账，`matched=true`；若 `npc_id` / `action` 与登记条目不一致，**仍按 `call_id` 销账**（不丢真实执行结果），但响应 `warnings` 告警 `action_result_mismatch` 并写日志；
   2. `call_id` 没命中（重复回报 / 未知 / 已被 TTL 清掉）→ **仍返回 200**，`matched=false`。
-- 成功响应恒为 `{"ok": true, "npc_id": "...", "call_id": "...", "matched": true|false}`；不再返回 `entry` 字段。
+- 成功响应恒为 `{"ok": true, "npc_id": "...", "call_id": "...", "matched": true|false, "warnings": [...]}`；不再返回 `entry` 字段。`warnings` 元素形状见 §6.1。
 - 请求字段非法 → 400 JSON。
 
 ### 3.5 SSE 帧
@@ -366,8 +367,8 @@
 | 字段 | 说明 |
 |---|---|
 | `events` | 必填，1–50 条的数组 |
-| `mod` | 可选；非空白字符串决定事件的 `game`（缺省 `default`），带非空白值即刷新心跳；非字符串（非 null）→ 400 |
-| `save_id` | 可选；缺省 `default`；非法（类型/长度/字符口径同 NPC id，且不能是 `.` / `..`）→ 400 |
+| `mod` | 可选；非空白字符串决定事件的 `game`（缺省 `default`），带非空白值即刷新心跳；不写或 `null` = `default`；非 `null` 非字符串 → 400 |
+| `save_id` | 可选；不写或 `null` 缺省 `default`；非 `null` 非法（类型/长度/字符口径同 NPC id，且不能是 `.` / `..`）→ 400 |
 
 `events[]` 条目字段：
 
@@ -387,11 +388,12 @@
 | `npc_id` | `to_npc` 时必填 | 合法 NPC id；`to_npc` 写入 `target_npc = npc_id` |
 | `witnesses` | 否 | 仅 `by_player` 有意义：合法 NPC id 数组（缺省 `[]`）；服务端按首次出现**去重**（保序）；非数组 / 元素非法 → 400。`by_player` 写入 `target_npc = NULL` |
 
-- 顶层未知键：忽略 + 告警 `unknown_key`（`x-` 开头的键静默忽略）；事件级未知字段：服务端忽略（不入库）；不要依赖它们。
+- 可选字段写 `null` 视为未提供（按缺省处理）：`phase` / `severity` / `label` / `visibility` / `game_time` / `merge_key` / `location` / `detail` / `witnesses` 以及顶层 `mod` / `save_id`；必填字段（`events` / `kind` / `type` / `summary` / `to_npc` 的 `npc_id`）为 `null` 仍 400。
+- 顶层未知键：忽略 + 告警 `unknown_key`（`x-` 开头的键静默忽略）；事件级未知字段：服务端忽略（不入库，也不告警）；不要依赖它们。
 - `actor` 目前恒写入 `player`（预留字段）。
 - **当前接口不承诺幂等**：结果不确定时（超时、断连）mod MUST NOT 自动重发；同一事件靠 `merge_key` + 合并窗口去重计数，不靠请求重试。
 - 只有实际捕获到白名单交互后才允许发送，MUST NOT 定时伪造事件。
-- 成功返回 `{"ok": true, "accepted": <输入条数>, "merged": <发生合并的条数>, "warnings": [...]}`（无告警时 `warnings` 为空数组；元素形状见 §6）。
+- 成功返回 `{"ok": true, "accepted": <输入条数>, "merged": <发生合并的条数>, "warnings": [...]}`（无告警时 `warnings` 为空数组；元素形状见 §6.1）。
 
 ### 4.2 查询、合并、可见性与清理
 
@@ -461,10 +463,24 @@
 ## 6. 机器可读规范与校验口径
 
 - `spec/openapi.json`：由 `python scripts/export_openapi.py` 从 FastAPI 导出，只作为**端点清单 / 版本快照**，不手改。由于端点全部是手工校验、没有 Pydantic 请求模型，FastAPI 导出的 `openapi.json` 不含任何 `requestBody`；请求/响应契约以手写 schema 为准。
-- `spec/schemas/*.json`：`capabilities.request`、`execute.request`、`execute.response`、`events.request`、`sse.delta`、`sse.action`、`sse.audio`、`sse.done`、`persona-card`、`memory-entry`、`memory-seed`。
+- `spec/schemas/*.json`：`capabilities.request`、`capabilities.response`、`execute.request`、`execute.response`、`events.request`、`events.response`、`action_result.response`、`sse.delta`、`sse.action`、`sse.audio`、`sse.done`、`persona-card`、`memory-entry`、`memory-seed`。
 - `spec/examples/`：每个 schema 至少一个 `*.valid.json` 与一个 `*.invalid.json`。
 - 校验口径（`tests/test_spec_schemas.py`）：在**精选用例矩阵**上要求 schema 判定与服务端 HTTP 判定一致，**不宣称语义等价**。以下规则 JSON Schema 表达不了或有方言差异，已在 `spec/README.md` 写明：
   - `detail` 的 4096 字节上限是服务端附加约束；
   - `type` / `npc_id` / `save_id` 的 `\w` 在服务端为 Python Unicode 口径（中文放行），JSON Schema 规范文本的 ECMA-262 `\w` 只认 ASCII；以项目使用的 Python `jsonschema` 校验器结果为准；
-  - `severity` 拒收布尔、`witnesses` 去重、`label` 宽容处理由服务端行为（及测试断言）保证；
+  - `severity` 拒收布尔、`witnesses` 去重、`label` 超过 8 字符截断并告警（非字符串 / 空白按缺省）由服务端行为（及测试断言）保证；
+  - 运行时宽容：未知键忽略 + `warnings` 告警（`x-` 静默）、可选字段 `null` 视为未提供由 schema 与服务端同步放行（schema 不用 `additionalProperties: false`，仍以 `not required desc` 拒绝 `desc` 别名）；`pattern` 可编译与 ReDoS 静态检查、`minLength > maxLength` 忽略 + 告警是服务端附加约束（schema 只约束类型与长度上限）；
   - `protocol_version` 的主版本兼容：schema 用 `pattern` 限定当前只接受主版本 `1`；解析细节（如首尾空白）由服务端处理，精选用例矩阵已对齐。
+
+### 6.1 告警 code 一览
+
+`warnings` 元素统一为 `{"code": "...", "path": "...", "message": "..."}`（`path` 是请求体里的位置，顶层键就是键名）。
+
+| `code` | 出现端点 | 触发条件 | `path` 示例 |
+|---|---|---|---|
+| `unknown_key` | `/api/capabilities`、`/api/events`（`/api/talk` 仅记结构化日志） | 出现未定义的键；以 `x-` 开头的私有键静默忽略、不告警 | `extra`、`actions[0].cooldown`、`actions[0].params.amount.unit` |
+| `bound_ignored` | `/api/capabilities` | 约束关键字写在不适用的类型上（如 `minimum` 写在 `string` / `boolean` 上），或 `minLength > maxLength` 时两者都忽略 | `actions[0].params.dish.minimum` |
+| `label_truncated` | `/api/events` | `label` 超过 8 字符，已截断到 8 字符 | `events[0].label` |
+| `action_result_mismatch` | `/api/action_result` | `npc_id` / `action` 与 `call_id` 对应的登记条目不一致（仍按 `call_id` 销账） | `npc_id`、`action` |
+
+- 开发期约定：`scripts/mod_selftest.py` 默认把响应里的非空 `warnings` 视为失败（`--allow-warnings` 可放行）；`mock_brain.py` 与真实大脑同口径返回 `warnings`。

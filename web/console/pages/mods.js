@@ -29,8 +29,20 @@ async function renderMods(view) {
                            protocol_version: info.protocol_version, actions }
             if (executeUrl.value.trim()) body.execute_url = executeUrl.value.trim()
             const r = await api('/api/capabilities', { method: 'POST', body })
+            const warnings = Array.isArray(r.warnings) ? r.warnings : []
+            const summary = `已登记 ${r.mod}：${r.actions.join(' / ')}`
             // 走全局 flash + route()：直接 bannerFlash(box) 会被下面整页重渲染冲掉
-            store.flash = { text: `已登记 ${r.mod}：${r.actions.join(' / ')}`, kind: 'ok' }
+            if (warnings.length) {
+              const detail = warnings
+                .map((w) => `${w.code}@${w.path}（${w.message}）`)
+                .join('；')
+              store.flash = {
+                text: `${summary}；${warnings.length} 条警告：${detail}`,
+                kind: 'warn',
+              }
+            } else {
+              store.flash = { text: summary, kind: 'ok' }
+            }
             await route()
           } catch (e) { bannerFlash(box, e.message, 'error') }
         },

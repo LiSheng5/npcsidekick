@@ -34,20 +34,36 @@ JSON Schema 规范文本要求 ECMA-262 正则，其 `\w` 只认 ASCII —— �
 
 ### 3. 需要额外约定的服务端行为
 
+- **运行时宽容、开发期严格**：大脑对 mod 的小偏差尽量放行并把偏差写进响应 `warnings`
+  （元素形如 `{code, path, message}`；schema：`capabilities.response` / `events.response` /
+  `action_result.response`）。`scripts/mod_selftest.py` 默认把非空 `warnings` 当失败（`--allow-warnings` 放行）。
+- **未知键忽略 + 告警**：`/api/capabilities` 顶层 / `actions[]` / 参数级与 `/api/events` 顶层的未知键
+  服务端忽略并在 `warnings` 告警 `unknown_key`；以 `x-` 开头的私有键静默忽略。schema **不用**
+  `additionalProperties: false`，同步放行未知键；`desc` 别名仍用 `not: {"required": ["desc"]}` 拒绝。
+- **可选字段 `null` 视为未提供**：`capabilities` 的 `execute_url` / `params` / `type` / `description` / `enum` /
+  `minimum` / `maximum` / `optional` / `default` / `examples` / `minLength` / `maxLength` / `pattern` /
+  `exclusiveMinimum` / `exclusiveMaximum`、`events` 各可选字段、`/api/talk` 各可选字段均按未提供处理；
+  schema 对应字段写 `["<type>", "null"]`。必填字段为 `null`（如 `protocol_version: null`）与非 `null` 的错误类型仍 400。
 - **`severity` 拒收 bool**：`events` 里 `severity: true` 服务端 400。schema 写
   `"type": ["integer", "null"]`；Python `jsonschema` 不把 bool 当整数，判定与服务端一致。
 - **`witnesses` 去重**：服务端按首次出现去重（保序），schema 只约束元素是合法 NPC id
   （允许重复）；测试单独断言去重结果。
-- **`label` 宽容**：服务端把非字符串 / 空白 `label` 当缺省（不报错），schema 只写规范形态
-  （字符串 ≤8 字符）；非规范形态不在精选用例矩阵里。
-- **严格白名单（未知键一律 400）**：`/api/capabilities` 的动作级只允许 `name` / `description` / `params`，
-  参数级只允许 `type` / `description` / `enum` / `minimum` / `maximum` / `optional`；schema 用
-  `additionalProperties: false` 同步拒绝未知字段与未知键（已知差异 K5 已随之关闭）。
-- **旧写法与宽容写法已移除**：动作级 / 参数级出现 `desc` 别名、参数值写成老字符串、`params` / `type` /
-  边界 / `optional` 写 `null`、`type` 大写或带空白、`execute_url` 写空串 / `null`，服务端一律 400；
-  schema 用 `additionalProperties: false`、`enum`、`required` 与类型约束同步拒绝，精选用例矩阵逐条对齐。
+- **`label` 截断与宽容**：`label` 超过 8 字符服务端截断到 8 字符并告警 `label_truncated`（不再 400）；
+  非字符串 / 空白 `label` 按缺省（不报错、不告警）。schema 只约束 `string | null`，不设 `maxLength`。
+- **`pattern` 与长度/区间约束**：`minLength` / `maxLength` / `pattern` 只对 `string` 生效，
+  `minimum` / `maximum` / `exclusiveMinimum` / `exclusiveMaximum` 只对 `integer` / `number` 生效；写在不适用的
+  类型上忽略并告警 `bound_ignored`（schema 只按类型声明，不阻止组合）。`pattern` 必须可编译且不得含反向引用或
+  嵌套量词（ReDoS 防护）、`minLength > maxLength` 时两者都忽略并告警，这些是**服务端附加约束**：
+  schema 只约束 `pattern` 是字符串且 ≤ 200 字符、`minLength`/`maxLength` 是非负整数，测试单独断言。
+- **`timeout_seconds`**：动作级可选正数（schema：`number`，`exclusiveMinimum: 0`，可为 `null`）；运行时取
+  `min(timeout_seconds, NPC_EXECUTE_TIMEOUT)`，不进 LLM 工具定义。
+- **旧写法已移除**：动作级 / 参数级出现 `desc` 别名、参数值写成老字符串、`type` 大写或带空白、
+  `execute_url` 写空串 / 空白串 / 非 `http(s)` URL，服务端一律 400；schema 用 `not required desc`、`enum`、
+  `required` 与类型约束同步拒绝，精选用例矩阵逐条对齐。
 - **`protocol_version` 必填且主版本须兼容**：schema 写 `required` 并用 `pattern` 限定当前只接受主版本 `1`；
   缺省 / `null` / 非字符串 / 解析不出 / 主版本不兼容均 400。
+- **`execute.response.json` 的 `status` enum 保持小写**（`done` / `running` / `failed`）：大脑对大小写 / 空白
+  宽容（按规范小写处理），但 `mod_selftest` 对非规范小写判 warning，建议 mod 直接写小写。
 
 ## 重新生成 openapi.json
 

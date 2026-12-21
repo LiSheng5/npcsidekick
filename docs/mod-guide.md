@@ -38,12 +38,14 @@ python scripts/mod_selftest.py --brain http://127.0.0.1:8765 \
   支持 `--audio`（输出占位 audio 帧）、`--call-execute`（报到时若给了 `execute_url`，对你的执行接口发起一次样例调用并把回应打到 stdout）、
   `--reply`（固定台词）、`--execute-timeout`。它的 `/api/talk` 对任意 `npc_id` 放行（真实大脑缺角色卡会回 400），
   台词固定、不会调用动作逻辑；这些差异在 `--help` 里写明。
-- `scripts/mod_selftest.py` 做四步检查并输出通过/失败清单与对应规范条目（`docs/spec/protocol.md §2.1 / §3.1 / §4.1`）：
-  - (a) 向大脑报到并校验响应（含 `protocol_version` / `warnings`）；
+- `scripts/mod_selftest.py` 做四步检查并输出通过 / 警告 / 失败清单与对应规范条目（`docs/spec/protocol.md §2.1 / §3.1 / §4.1`）：
+  - (a) 向大脑报到并校验响应（含 `protocol_version` / `warnings`；`warnings` 元素须为 `{code, path, message}`）；
   - (b) 向 `execute_url` 发一个样例执行请求（`{npc_id, action, params, mod, call_id}`），校验回应只含合法
-    `status`（`done` / `running` / `failed`），并检查超时行为；
+    `status`（`done` / `running` / `failed`），并检查超时行为；`ok:false` 判失败并输出 `note`；
+    `status` 不是规范小写（如 `"DONE"`、`" done "`）判**警告**（大脑容忍，但开发期应写规范小写）；
   - (c) 构造一批合法 events 与一批非法 events 调 `POST /api/events`；
-  - (d) 输出清单。
+  - (d) 输出清单（汇总区分通过 / 警告 / 失败）。
+  任何响应里的非空 `warnings` **默认视为失败**（开发期严格），加 `--allow-warnings` 可放行（`warnings` 形态仍校验）；
   不给 `--execute-url` 时它会起一个内置示例执行端（loopback 临时端口）验证流程；测自己的 mod 请传 `--execute-url`。
   对**真实大脑**跑时，会写入两条 `save_id=selftest`、`mod=自测名` 的示例事件。
 - 两个工具都只用标准库 + 现有依赖，`--help` 有完整参数说明。
@@ -109,7 +111,9 @@ python scripts/mod_selftest.py --brain http://127.0.0.1:8765 \
  "protocol_version": "1.0-draft", "warnings": []}
 ```
 
-- 响应不再含 `legacy` 字段；`warnings` 为告警数组（当前恒为空数组 `[]`，留给后续扩展）。
+- 响应不再含 `legacy` 字段；`warnings` 为告警数组（无告警时为空数组 `[]`；元素形如 `{code, path, message}`）。
+  常见 `code`：`unknown_key`、`bound_ignored`；完整列表见 [协议规范 §6.1](spec/protocol.md#61-告警-code-一览)。
+  开发期请把非空 `warnings` 当失败处理（`mod_selftest` 默认如此，`--allow-warnings` 可放行）。
 
 **心跳**：报到、`/api/talk`、`/api/action_result`、`/api/events` 带 `mod` 都会刷新心跳；超过 `NPC_MOD_HEARTBEAT_TIMEOUT`
 （默认 60 秒）没刷新即视为离线，离线 mod 的动作不会进 LLM 工具。`/api/talk` 响应头 `X-Mod-Heartbeat-Timeout`
@@ -123,12 +127,13 @@ python scripts/mod_selftest.py --brain http://127.0.0.1:8765 \
 {"npc_id": "cang", "message": "你能帮我做顿饭吗", "mod": "sims4"}
 ```
 
-可选字段（**不写用缺省，写了必须写对**）：`observation`（游戏观测，任意 JSON，进【当前情况】资料块）、
-`save_id`（存档隔离，缺省 `default`，写了必须是合法字符串）、`channel`（缺省 `main`，只能是 `main` / `play`，
-`play` 仅控制台试对话用）、`voice`（缺省 `false`，必须是布尔值，`true` 才尝试合成语音，需装 `edge-tts`）、
-`mod`（不写 / 空白表示不带，写了必须是字符串）。
-`null` 或错类型（例如 `voice: "true"`、`save_id: null`）一律 400。`mod` **不限定动作范围**
+可选字段（**不写或写 `null` 都用缺省；非 `null` 写错类型仍 400**）：`observation`（游戏观测，任意 JSON，
+进【当前情况】资料块）、`save_id`（存档隔离，缺省 `default`，非 `null` 必须是合法字符串）、`channel`（缺省 `main`，
+只能是 `main` / `play`，`play` 仅控制台试对话用）、`voice`（缺省 `false`，必须是布尔值，`true` 才尝试合成语音，
+需装 `edge-tts`）、`mod`（不写 / `null` / 空白表示不带，非 `null` 必须是字符串）。
+非 `null` 的错误类型（例如 `voice: "true"`、`voice: 1`）仍 400；`null` 视为未提供。`mod` **不限定动作范围**
 （动作工具始终合并所有在线且给了执行接口的 mod），只用于心跳与事件按游戏过滤。
+顶层未知键忽略并记结构化日志（`x-` 开头静默）；`/api/talk` 是 SSE，没有 JSON 响应体可带 `warnings`。
 
 成功返回 `text/event-stream`。每帧一行 `data: <JSON>` 加空行，**没有 `event:` 名**：
 
@@ -245,15 +250,24 @@ data: {"type": "done"}
 | `player_event_act_affordances` | `by_player` 白名单：玩家对物体/其他市民的行为 → 事件映射：`{"Object_Stove_Cook": {"type": "cook", "phase": "started", "label": "开始做饭", "summary": "玩家开始做饭", "severity": 1}}`（旧写法 `type: "cook_started"` 仍有效） | `{}` |
 | `player_event_witness_distance` | `by_player` 目击者距离阈值（米） | `10.0` |
 
-## 7. 严格校验与调试清单
+## 7. 校验口径与调试清单
 
-- **协议已全面收紧（无旧版 mod 兼容路径）**：`protocol_version` 必填且主版本须兼容；`execute_url` 只接受不写或合法 `http(s)` URL；
-  动作级只允许 `name` / `description` / `params`；参数级只允许 6 个标准键；不写 `null`、`type` 精确小写；
-  `/api/action_result` 必须带 `call_id`，响应为 `{ok, npc_id, call_id, matched}`（不再有 `note` / `entry`）。
-  角色卡 / 记忆卡等本地数据字段仍全部可选。
-- **常见 400**：缺或无法解析 / 不兼容的 `protocol_version`、缺 `description` 或用 `desc` 别名、动作级或参数级未知键、
-  `actions` 为空、`params` 值写成字符串或 `null`、`execute_url` 为空串 / `null` / 非 `http(s)`、`type` 大写或写了未知值、
-  `minimum`/`maximum` 写了布尔或非数字、`action_result` 缺 `call_id`、
-  `label` / `summary` 超长、`detail` 序列化后超过 4096 字节、`severity` 是布尔或越界、缺角色卡（真实大脑）。
+- **运行时宽容、开发期严格**：大脑对 mod 的小偏差尽量放行，并把偏差写进响应 `warnings`（`{code, path, message}`）；
+  `mod_selftest` 默认把非空 `warnings` 当失败（`--allow-warnings` 可放行），开发期照样抓得到。
+  - 未知键（`/api/capabilities` 顶层 / `actions[]` / 参数级、`/api/events` 顶层）：忽略 + 告警 `unknown_key`；
+    `x-` 开头的键是 mod 私有元数据，静默忽略、不告警；`/api/talk` 顶层未知键只记结构化日志。
+  - 可选字段写 `null`：视为未提供（`params`、`type`、`description`、`enum`、`minimum`、`maximum`、`optional`、
+    `default`、`examples`、`minLength`、`maxLength`、`pattern`、`exclusiveMinimum`、`exclusiveMaximum`、`execute_url`、
+    `timeout_seconds`、`events` 各可选字段、`/api/talk` 各可选字段）；必填字段为 `null` 与非 `null` 的错误类型仍 400。
+  - 约束写在不适用的类型上（如 `minimum` 写在 `string` 上、`minLength` 写在 `integer` 上）：忽略 + 告警 `bound_ignored`，
+    且不进工具定义；`minLength > maxLength` 时两者都忽略 + 告警。
+  - `events` 的 `label` 超过 8 字符：截断到 8 字符并告警 `label_truncated`（不再整批 400）。
+  - `/api/action_result` 的 `npc_id` / `action` 与登记条目不一致：仍按 `call_id` 销账，响应告警 `action_result_mismatch` 并写日志；
+    `call_id` 忽略首尾空白后精确匹配。
+- **仍然 400（响亮失败）**：缺或无法解析 / 不兼容的 `protocol_version`（`null` 仍 400）、缺 `description` 或用 `desc` 别名、
+  `actions` 为空、`params` 值写成字符串或 `null`、`execute_url` 为空串 / 空白串 / 非 `http(s)` URL、`type` 大写或写了未知值、
+  数值边界 / 长度 / 开区间关键字写了错误类型、`pattern` 不可编译或含反向引用 / 嵌套量词、`timeout_seconds` 非正数、
+  `action_result` 缺 `call_id`、`summary` 超长、`detail` 序列化后超过 4096 字节、`severity` 是布尔或越界、缺角色卡（真实大脑）。
+- `/api/capabilities` 的 `execute_url` 只校验格式，可达性由 `mod_selftest` 检查。
 - 遇到协议字段不确定时，先看 `spec/schemas/*.json` 和对应 `spec/examples/*.valid.json` / `*.invalid.json`，
   再跑 `python scripts/mod_selftest.py --help` 看参数；规范条文见 [协议规范](spec/protocol.md)。

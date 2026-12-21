@@ -5,10 +5,14 @@
       （含 protocol_version / warnings）
   (b) 动作执行：向 mod 的 execute_url 发一个样例执行请求（execute.request 形状：
       {npc_id, action, params, mod, call_id}），校验回应只含合法 status
-      （done / running / failed）并检查超时行为（超时 → 失败：真实大脑会判 unknown）
+      （done / running / failed）并检查超时行为（超时 → 失败：真实大脑会判 unknown）；
+      ok:false 判失败并输出 note；status 不是规范小写（如 "DONE" / " done "）判警告
   (c) 事件写入：构造一批合法 events 与一批非法 events 调 POST /api/events
       （合法 → 200 + accepted 一致；非法 → 400 整批拒绝）
-  (d) 输出通过 / 失败清单与对应规范条目（docs/spec/protocol.md 的小节号）
+  (d) 输出通过 / 警告 / 失败清单与对应规范条目（docs/spec/protocol.md 的小节号）
+
+宽容口径（运行时宽容、开发期严格）：任何响应里的非空 warnings 默认视为失败，
+加 --allow-warnings 可放行（warnings 形态本身仍会校验）。
 
 用法：
   python scripts/mod_selftest.py --brain http://127.0.0.1:8000
@@ -132,13 +136,52 @@ class _StubMod:
 
 # ── 检查项 ────────────────────────────────────────────────
 
-def _check(cid: str, title: str, spec: str, ok: bool, detail: str = "") -> Dict[str, Any]:
-    return {"id": cid, "title": title, "spec": spec, "status": "pass" if ok else "fail",
+def _check(cid: str, title: str, spec: str, ok: bool, detail: str = "",
+           status: Optional[str] = None) -> Dict[str, Any]:
+    state = status if status is not None else ("pass" if ok else "fail")
+    return {"id": cid, "title": title, "spec": spec, "status": state,
             "detail": detail}
 
 
+def _warnings_brief(warnings: List[Any]) -> str:
+    parts: List[str] = []
+    for w in warnings[:3]:
+        if isinstance(w, dict):
+            code = w.get("code", "?")
+            path = w.get("path", "?")
+            parts.append(f"{code}@{path}")
+        else:
+            parts.append(str(w))
+    more = f" 等 {len(warnings)} 条" if len(warnings) > 3 else ""
+    return "、".join(parts) + more
+
+
+def _warnings_gate(data: Any, allow_warnings: bool) -> Optional[str]:
+    """响应里的非空 warnings：默认视为失败；allow_warnings=True 时放行。"""
+    if allow_warnings or not isinstance(data, dict):
+        return None
+    warnings = data.get("warnings")
+    if not isinstance(warnings, list) or not warnings:
+        return None
+    return (f"响应带 {len(warnings)} 条 warnings（默认视为失败；"
+            f"--allow-warnings 可放行）：{_warnings_brief(warnings)}")
+
+
+def _execute_ok_false_detail(data: Dict[str, Any]) -> str:
+    """ok:false 的失败说明（带 note，避免「执行桥没起」仍判通过）。"""
+    note = data.get("note")
+    if isinstance(note, str) and note.strip():
+        note_text = note.strip()
+    elif note is not None:
+        note_text = repr(note)
+    else:
+        note_text = "（note 为空）"
+    return f"ok=false（执行失败）：{note_text}"
+
+
 def _run_capabilities(brain: str, mod: str, action: str, execute_url: str,
-                      protocol_version: Any, timeout: float) -> List[Dict[str, Any]]:
+                      protocol_version: Any, timeout: float,
+                      allow_warnings: bool = False) -> List[Dict[str, Any]]:
     """(a) 向大脑报到并校验响应。"""
     payload: Dict[str, Any] = {
         "mod": mod,
@@ -179,17 +222,22 @@ def _run_capabilities(brain: str, mod: str, action: str, execute_url: str,
         else:
             for i, w in enumerate(warnings):
                 if (not isinstance(w, dict) or not isinstance(w.get("code"), str)
+                        or not w.get("code", "").strip()
+                        or not isinstance(w.get("path"), str)
                         or not isinstance(w.get("message"), str)):
-                    problems.append(f"warnings[{i}] 应为 {{code, message}}")
+                    problems.append(f"warnings[{i}] 应为 {{code, path, message}}（三个字段均为字符串）")
+        gate = _warnings_gate(data, allow_warnings)
+        if gate:
+            problems.append(gate)
     checks.append(_check(
-        "a2", "能力协商：响应含 protocol_version / warnings",
+        "a2", "能力协商：响应含 protocol_version / warnings（{code, path, message}）",
         SPEC_CAPS, not problems, "；".join(problems) if problems else "ok",
     ))
     return checks
 
 
 def _run_execute(execute_url: str, mod: str, action: str, npc_id: str,
-                 timeout: float) -> List[Dict[str, Any]]:
+                 timeout: float, allow_warnings: bool = False) -> List[Dict[str, Any]]:
     """(b) 向 mod 的 execute_url 发样例执行请求，校验回应与超时行为。"""
     payload = {"npc_id": npc_id, "action": action, "params": {}, "mod": mod,
                "call_id": uuid.uuid4().hex}
@@ -207,31 +255,49 @@ def _run_execute(execute_url: str, mod: str, action: str, npc_id: str,
         first_detail = "回应不是 JSON 对象"
     elif "ok" in data and not isinstance(data.get("ok"), bool):
         first_detail = f"ok 应为布尔（收到 {data.get('ok')!r}）"
+    elif data.get("ok") is False:
+        first_detail = _execute_ok_false_detail(data)
     else:
         first_detail = ""
     checks = [_check(
-        "b1", "动作执行：execute_url 在超时内回 200 且是 JSON 对象", SPEC_EXEC,
-        not first_detail,
+        "b1", "动作执行：execute_url 在超时内回 200、JSON 对象且 ok 不为 false",
+        SPEC_EXEC, not first_detail,
         first_detail or f"耗时 {res['elapsed'] * 1000:.0f}ms（超时上限 {timeout:g}s）",
     )]
 
-    problems = []
+    problems: List[str] = []
+    warnings: List[str] = []
     if res["timeout"] or res["error"] or res["status"] != 200 or not isinstance(data, dict):
         problems.append("执行请求没有拿到可校验的 JSON 回应")
     else:
+        if data.get("ok") is False:
+            problems.append(_execute_ok_false_detail(data))
         if "status" in data:
             status = data.get("status")
-            if not isinstance(status, str) or status not in LEGAL_EXEC_STATUS:
+            if not isinstance(status, str):
+                problems.append(f"status={status!r} 应为字符串（{list(LEGAL_EXEC_STATUS)}）")
+            elif status.strip().lower() not in LEGAL_EXEC_STATUS:
                 problems.append(f"status={status!r} 不在合法取值 {list(LEGAL_EXEC_STATUS)}")
+            elif status not in LEGAL_EXEC_STATUS:
+                # 大脑容忍大小写 / 空白（按规范小写处理），但开发期应写规范小写
+                warnings.append(
+                    f"status={status!r} 不是规范小写（应写 {status.strip().lower()!r}；"
+                    "大脑容忍，但 execute.response.json 的 enum 保持小写）")
+        gate = _warnings_gate(data, allow_warnings)
+        if gate:
+            problems.append(gate)
         # 缺 status → 大脑按 done 处理，合法
+    detail = "；".join(problems + warnings)
+    state = "fail" if problems else ("warn" if warnings else "pass")
     checks.append(_check(
-        "b2", "动作执行：回应 status 合法（done / running / failed；缺省按 done）",
-        SPEC_EXEC, not problems, "；".join(problems) if problems else "ok",
+        "b2", "动作执行：回应 status 规范小写且合法（done / running / failed；缺省按 done）",
+        SPEC_EXEC, not problems, detail or "ok", status=state,
     ))
     return checks
 
 
-def _run_events(brain: str, mod: str, npc_id: str, timeout: float) -> List[Dict[str, Any]]:
+def _run_events(brain: str, mod: str, npc_id: str, timeout: float,
+                allow_warnings: bool = False) -> List[Dict[str, Any]]:
     """(c) 构造合法 / 非法 events 批次，校验大脑的接收与拒绝行为。"""
     valid = {
         "mod": mod,
@@ -257,6 +323,9 @@ def _run_events(brain: str, mod: str, npc_id: str, timeout: float) -> List[Dict[
             problems.append(f"ok != true（{data.get('ok')!r}）")
         if data.get("accepted") != 2:
             problems.append(f"accepted 应为 2（收到 {data.get('accepted')!r}）")
+        gate = _warnings_gate(data, allow_warnings)
+        if gate:
+            problems.append(gate)
     checks = [_check(
         "c1", "事件写入：合法批次（to_npc + by_player）→ 200 且 accepted=2",
         SPEC_EVENTS, not problems, "；".join(problems) if problems else "ok",
@@ -284,44 +353,53 @@ def _run_events(brain: str, mod: str, npc_id: str, timeout: float) -> List[Dict[
 def run_checks(brain: str, mod: str = "selftest", action: str = "ping",
                execute_url: Optional[str] = None, npc_id: str = "selftest_npc",
                timeout: float = 5.0,
-               protocol_version: Any = protocol.PROTOCOL_VERSION) -> List[Dict[str, Any]]:
-    """跑 (a)(b)(c) 全部检查 → 检查结果清单（status: pass / fail）。"""
+               protocol_version: Any = protocol.PROTOCOL_VERSION,
+               allow_warnings: bool = False) -> List[Dict[str, Any]]:
+    """跑 (a)(b)(c) 全部检查 → 检查结果清单（status: pass / warn / fail）。"""
     brain = brain.rstrip("/")
     if execute_url:
-        results = _run_capabilities(brain, mod, action, execute_url, protocol_version, timeout)
-        results += _run_execute(execute_url, mod, action, npc_id, timeout)
-        results += _run_events(brain, mod, npc_id, timeout)
+        results = _run_capabilities(brain, mod, action, execute_url, protocol_version,
+                                    timeout, allow_warnings=allow_warnings)
+        results += _run_execute(execute_url, mod, action, npc_id, timeout,
+                                allow_warnings=allow_warnings)
+        results += _run_events(brain, mod, npc_id, timeout,
+                               allow_warnings=allow_warnings)
         return results
     with _StubMod() as stub_url:                    # 内置示例执行端
-        results = _run_capabilities(brain, mod, action, stub_url, protocol_version, timeout)
-        results += _run_execute(stub_url, mod, action, npc_id, timeout)
-        results += _run_events(brain, mod, npc_id, timeout)
+        results = _run_capabilities(brain, mod, action, stub_url, protocol_version,
+                                    timeout, allow_warnings=allow_warnings)
+        results += _run_execute(stub_url, mod, action, npc_id, timeout,
+                                allow_warnings=allow_warnings)
+        results += _run_events(brain, mod, npc_id, timeout,
+                               allow_warnings=allow_warnings)
         return results
 
 
 # ── 输出 ──────────────────────────────────────────────────
 
 def render_report(results: List[Dict[str, Any]], brain: str = "") -> str:
-    """通过 / 失败清单 + 对应规范条目（(d)）。"""
+    """通过 / 警告 / 失败清单 + 对应规范条目（(d)）。"""
     lines: List[str] = []
     if brain:
         lines.append(f"目标大脑：{brain}")
+    marks = {"pass": "通过", "warn": "警告", "fail": "失败"}
     for r in results:
-        mark = "通过" if r["status"] == "pass" else "失败"
+        mark = marks.get(r["status"], "失败")
         lines.append(f"[{mark}] {r['id']} {r['title']}")
         if r.get("detail"):
             lines.append(f"       {r['detail']}")
         lines.append(f"       规范：{r['spec']}")
     passed = sum(1 for r in results if r["status"] == "pass")
-    failed = len(results) - passed
-    lines.append(f"汇总：通过 {passed} / 失败 {failed}")
+    warned = sum(1 for r in results if r["status"] == "warn")
+    failed = sum(1 for r in results if r["status"] == "fail")
+    lines.append(f"汇总：通过 {passed} / 警告 {warned} / 失败 {failed}")
     return "\n".join(lines)
 
 
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         description="mod 一致性自测：对大脑做 (a) 能力协商 / (b) 动作执行 / (c) 事件写入 检查，"
-                    "输出通过 / 失败清单与对应规范条目",
+                    "输出通过 / 警告 / 失败清单与对应规范条目",
         epilog=(
             "不给 --execute-url 时启动内置示例执行端（loopback 临时端口）用于验证流程 / "
             "试跑大脑；测自己的 mod 请传 --execute-url。\n"
@@ -342,13 +420,16 @@ def main(argv: Optional[List[str]] = None) -> int:
                         help="单次 HTTP 等待上限（秒，默认 5）")
     parser.add_argument("--protocol-version", default=protocol.PROTOCOL_VERSION,
                         help=f"报到时声明的协议版本（默认 {protocol.PROTOCOL_VERSION}）")
+    parser.add_argument("--allow-warnings", action="store_true",
+                        help="放行响应里的非空 warnings（默认视为失败；warnings 形态仍校验）")
     args = parser.parse_args(argv)
 
     results = run_checks(args.brain, mod=args.mod, action=args.action,
                          execute_url=args.execute_url, npc_id=args.npc_id,
-                         timeout=args.timeout, protocol_version=args.protocol_version)
+                         timeout=args.timeout, protocol_version=args.protocol_version,
+                         allow_warnings=args.allow_warnings)
     print(render_report(results, brain=args.brain))
-    return 0 if all(r["status"] == "pass" for r in results) else 1
+    return 0 if all(r["status"] != "fail" for r in results) else 1
 
 
 if __name__ == "__main__":

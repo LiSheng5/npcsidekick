@@ -1,7 +1,7 @@
 """Mock 大脑 —— 不依赖 LLM 的最小协议对端，供 mod 作者本地联调 / 自测。
 
 实现 mod 面的四个端点（行为与真实大脑同口径，但**不调用任何 LLM**）：
-  POST /api/capabilities   报到：记录能力清单 / execute_url，按严格口径校验协议版本与动作声明
+  POST /api/capabilities   报到：记录能力清单 / execute_url，按与真实大脑同一口径校验协议版本与动作声明（宽容项写进 warnings）
   POST /api/talk           对话：SSE 四类帧（delta / action / audio / done），台词固定
   POST /api/action_result  动作结果回报：按 call_id 接受并回 `{ok, npc_id, call_id, matched: false}`
   POST /api/events         玩家行为库写入：复用 events.validate_events 校验，整批原子
@@ -306,8 +306,15 @@ class _Handler(BaseHTTPRequestHandler):
         message = (body or {}).get("message")
         if not isinstance(message, str) or not message.strip():
             return self._bad("字段 message 必填且必须是非空字符串")
-        # 可选字段与真实大脑同口径：不写 / null 用默认；非 null 必须是标准类型
+        # 未知键与真实大脑同口径：忽略；/api/talk 是 SSE 没有 JSON 响应体，告警只打到 stderr
         data = body or {}
+        for w in unknown_key_warnings(
+                data, ("npc_id", "message", "observation", "mod", "save_id",
+                       "channel", "voice"),
+                hint="允许的字段：npc_id / message / observation / mod / save_id / channel / voice"):
+            print(f"[mock_brain] request_warning endpoint=/api/talk code={w['code']} "
+                  f"path={w['path']} message={w['message']}", file=sys.stderr, flush=True)
+        # 可选字段与真实大脑同口径：不写 / null 用默认；非 null 必须是标准类型
         if data.get("mod") is not None and not isinstance(data["mod"], str):
             return self._bad("字段 mod 必须是字符串（不写表示不带 mod）")
         if data.get("save_id") is not None:

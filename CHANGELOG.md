@@ -11,7 +11,7 @@
 
 - **协议版本与能力协商**：新增 `core/protocol.py`（`PROTOCOL_VERSION = "1.0-draft"`、`parse_major()`）；
   `POST /api/capabilities` 要求 `protocol_version` 必填（缺省 / 解析不出 / 主版本不兼容 → 400），
-  响应新增 `protocol_version`、`warnings`（当前恒为空数组）；`POST /api/talk` 响应头新增 `X-Protocol-Version`。
+  响应新增 `protocol_version`、`warnings`（当时恒为空数组；第二轮起承载实际告警，见下）；`POST /api/talk` 响应头新增 `X-Protocol-Version`。
 - **动作参数 JSON Schema 子集**：动作级只认 `description`（标准 JSON Schema 字段）；
   参数支持 `description`、`minimum`、`maximum`；`NPC_VALIDATE_ACTION_ARGS` 默认开启，对 `integer` / `number`
   做 `minimum` / `maximum` 边界校验（越界不下发 mod）；工具定义快照测试锁定等价输入下与改动前逐字节一致。
@@ -40,7 +40,7 @@
   （缺省 / `null` / 解析不出 / 不兼容 → 400）；`execute_url` 只接受不写或合法 `http(s)` URL；
   动作级只允许 `name` / `description` / `params`、参数级只允许 `type` / `description` / `enum` /
   `minimum` / `maximum` / `optional`（未知键 400）；`params` 及参数键的 `null`、`type` 大写/空白宽容写法改为 400；
-  响应移除 `legacy`（`warnings` 保留且当前恒为空数组）。`/api/action_result` 要求 `call_id` 必填，
+  响应移除 `legacy`（`warnings` 保留，第二轮起承载实际告警，见下）。`/api/action_result` 要求 `call_id` 必填，
   响应改为 `{ok, npc_id, call_id, matched}`；`/api/talk` 的 `save_id` / `channel` / `voice` / `mod` 不写仍用缺省，
   写了必须是标准类型（`null` / 错类型 400，`voice` 不再按真值强转）。`mock_brain.py` / `mod_selftest.py` / 控制台「模拟报到」同步。
 
@@ -65,3 +65,45 @@
   「用户本地数据（保留兼容读取）」分组。
 - README 缩短为一屏半（它是什么 / 快速开始 / 文档索引）；全部原内部锚点链接已修复；
   不一致处按「代码是真相」更新并在 [docs/design-notes.md](docs/design-notes.md#6-已知差异) 记录 K1–K6。
+
+### 第二轮协议调整（2026-12-21）：运行时宽容、开发期严格
+
+版本仍为 `1.0-draft`，不冻结 v1。
+
+#### Added
+
+- **统一 warnings**：新增 `core/warnings.py`，warning 形如 `{code, path, message}`；`/api/capabilities`、
+  `/api/events`、`/api/action_result` 响应统一带 `warnings`（无告警为 `[]`）；新增
+  `spec/schemas/capabilities.response.json`、`events.response.json`、`action_result.response.json` 与对应 examples。
+- **事件 `phase`**：`to_npc` 与 `by_player` 新增可选 `phase`（`started` 缺省 / `finished` / `interrupted` / `failed`）；
+  合并键纳入 `phase`，不同 `phase` 互不合并；旧库自动补列（旧行默认 `started`）；展示层仅在非 `started` 行的
+  `summary` 后、`×n` 前加 `〔已结束〕` / `〔被打断〕` / `〔失败〕` 标记（`started` 行文本逐字不变）。
+- **参数关键字**：参数级新增 `default`、`examples`、`minLength`、`maxLength`、`pattern`、`exclusiveMinimum`、
+  `exclusiveMaximum`；`default` / `examples` 只进 LLM 工具定义供模型参考（大脑不替 mod 补默认值）；
+  其余在 `NPC_VALIDATE_ACTION_ARGS` 开启时参与调用校验；`pattern` 防 ReDoS（≤200 字符、`re.compile` 预编译、
+  静态拒绝反向引用与嵌套量词、被匹配值 ≤256 字符、`re.fullmatch` 整串匹配）；不含新关键字的旧输入工具定义快照逐字节不变。
+- **动作级 `timeout_seconds`**：正数秒；运行时取 `min(timeout_seconds, NPC_EXECUTE_TIMEOUT)`，超过全局值按全局钳制
+  并记日志；不进 LLM 工具定义。
+- **自测工具**：`scripts/mod_selftest.py` 的 b1 / b2 对 `ok:false` 判失败并输出 `note`；`status` 非规范小写
+  （如 `"DONE"` / `" done "`）判 warning；任何响应里的非空 `warnings` 默认视为失败（`--allow-warnings` 放行）；
+  a2 校验 `{code, path, message}`；汇总区分通过 / 警告 / 失败。
+- **控制台「模拟报到」**：响应带 `warnings` 时用警告横幅展示数量与明细。
+
+#### Changed
+
+- **运行时宽容（未知键 / null / 超长 / 无效边界）**：`/api/capabilities` 顶层 / 动作级 / 参数级与 `/api/events` 顶层
+  未知键忽略 + 告警 `unknown_key`（`x-` 开头静默；`/api/talk` 顶层未知键只记结构化日志）；可选字段写 `null`
+  视为未提供（必填字段与错误类型仍 400，`protocol_version: null` 仍 400）；`events` 的 `label` 超过 8 字符截断 +
+  告警 `label_truncated`；`minimum` / `maximum` 写在非数值参数上忽略 + 告警 `bound_ignored` 且不进工具定义
+  （新关键字同口径）；`/api/action_result` 的 `npc_id` / `action` 与登记不一致仍按 `call_id` 销账并告警
+  `action_result_mismatch`；`severity` 写布尔的 400 报错文案明确提示「不能是 true/false，必须是 0–9 的整数」；
+  `call_id` 销账口径写明为「忽略首尾空白后精确匹配」。
+- **事件语义与可见性**：`docs/spec/vocab.md` 不变量改为「事件必须是游戏侧实际观察到的事实，不得伪造结果」，
+  `_started` 降级为交互类事件的可选写法、新推荐动词级 `type` + `phase`；severity 分档表与动词表明确为校准参考；
+  「禁止轻易标 `public`」从协议移入 `docs/mod-guide.md` 的「Sims 4 约定：可见性与 `public`」，
+  协议只描述 `witnessed` / `public` 的语义。
+- **文档与规范同步**：`docs/spec/protocol.md`、`docs/spec/vocab.md`、`docs/mod-guide.md`、`spec/README.md`、
+  `spec/schemas/*.json`、`spec/examples/` 与实现同步；`execute_url` 写明只校验格式、可达性由 `mod_selftest` 检查；
+  `scripts/mock_brain.py` 与真实大脑保持同口径；`docs/compat-policy.md` §3.1 / §4.1 / §5 记录本轮放宽行为与建议。
+- **后续事项**：`docs/design-notes.md` §7 记入本轮不做项（`array` / `object` 参数类型、NPC 自主事件与世界事件的事件归属
+  `kind`、事件 `merge: false`、动作 `long_running` 提示、参数条件依赖），等第二个游戏适配后再评估。

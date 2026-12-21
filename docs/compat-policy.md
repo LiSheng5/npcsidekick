@@ -38,18 +38,21 @@
 |---|---|---|
 | `/api/capabilities` 不带 `protocol_version` | **已移除** | 见 §4：`protocol_version` 必填；缺省 / `null` → 400 |
 | `protocol_version` 解析不出 / 主版本不兼容 | **已移除** | 见 §4：不再只告警放行，直接 400 |
-| `/api/capabilities` 响应的 `legacy` 字段 | **已移除** | 见 §4：响应不再含 `legacy`；`warnings` 保留（当前恒为 `[]`） |
+| `/api/capabilities` 响应的 `legacy` 字段 | **已移除** | 见 §4：响应不再含 `legacy`；`warnings` 保留为告警数组（无告警 `[]`，第二轮起承载真实告警，见 §4.1） |
 | 动作级用 `desc` 代替 `description` | **已移除** | 见 §4：只认 `description`，出现 `desc` 直接 400 |
 | 参数声明用 `desc` 代替 `description` | **已移除** | 见 §4：只认 `description`，出现 `desc` 直接 400 |
 | 参数声明值用**老字符串写法**（如 `"dish": "菜名"`） | **已移除** | 见 §4：报到直接 400；必须写对象 `{"type": "string", "description": "菜名"}` |
-| 参数级未知键 | **已移除** | 见 §4：未知键直接 400（列出允许的键） |
-| 动作级未知字段 | **已移除** | 见 §4：未知字段直接 400（K5 随之关闭） |
-| `params` / `type` / 边界 / `optional` 的 `null`、大小写与空白宽容写法 | **已移除** | 见 §4：只接受不写或标准形态（`type` 精确小写、不写 `null`） |
-| `execute_url` 传 `null` / 空串 / 空白串视为没给 | **已移除** | 见 §4：只接受不写或合法 `http(s)` URL |
-| `/api/talk` 不带 `channel` / `save_id` / `voice` | 兼容保留 | 缺省 `main` / `default` / 不合成语音（属于默认语义，不是旧写法）；写了必须写对，见下一行 |
-| `/api/talk` 的 `mod` / `save_id` / `channel` / `voice` 传 `null` 或错误类型 | **已移除** | 见 §4：不写仍走缺省；写了必须是字符串 / 合法 save_id / `main`\|`play` / 布尔（`voice` 不再按真值强转） |
+| 参数级未知键 | **已放宽（忽略 + 告警）** | 见 §4.1：忽略并在响应 `warnings` 告警 `unknown_key`（`x-` 开头静默）；不再 400 |
+| 动作级未知字段 | **已放宽（忽略 + 告警）** | 见 §4.1：同上（含 `cooldown` / `tags` 等；`x-` 开头静默） |
+| `/api/capabilities` 顶层、`/api/events` 顶层未知键 | **已放宽（忽略 + 告警）** | 见 §4.1：同上；`/api/talk` 顶层未知键只记结构化日志（SSE 无 JSON 响应体） |
+| `params` / `type` / 边界 / `optional` / 新关键字等可选字段写 `null`、大小写与空白宽容写法 | **部分放宽** | 见 §4.1：可选字段写 `null` 视为未提供（`type: null` → 默认 `string`）；`type` 仍必须精确小写、非 `null` 的错误类型仍 400；`protocol_version: null` 仍 400 |
+| `execute_url` 传 `null` / 空串 / 空白串视为没给 | **部分放宽** | 见 §4.1：`null` 按不写处理；空串 / 空白串 / 非 `http(s)` URL 仍 400 |
+| `/api/talk` 不带 `channel` / `save_id` / `voice` | 兼容保留 | 缺省 `main` / `default` / 不合成语音（属于默认语义，不是旧写法）；写了（非 `null`）必须写对，见下一行 |
+| `/api/talk` 的 `mod` / `save_id` / `channel` / `voice` / `observation` 传 `null` 或错误类型 | **部分放宽** | 见 §4.1：`null` 视为未提供（走缺省）；非 `null` 的错误类型仍 400（`voice` 不再按真值强转） |
 | `/api/action_result` 不带 `call_id` | **已移除** | 见 §4：`call_id` 必填；FIFO 兜底已删除 |
-| `/api/action_result` 的 `note` 字段与响应里的 `entry: null` | **已移除** | 见 §4：`note` 不再定义（服务端忽略未知字段）；响应固定为 `{ok, npc_id, call_id, matched}` |
+| `/api/action_result` 的 `note` 字段与响应里的 `entry: null` | **已移除** | 见 §4：`note` 不再定义（服务端忽略未知字段）；响应为 `{ok, npc_id, call_id, matched, warnings}`；`call_id` 忽略首尾空白后精确匹配，`npc_id` / `action` 不一致仍销账但告警 `action_result_mismatch` |
+| `events` 的 `label` 超过 8 字符 | **已放宽（截断 + 告警）** | 见 §4.1：截断到 8 字符并告警 `label_truncated`，不再整批 400 |
+| `minimum` / `maximum` 写在 `string` / `boolean` 参数上 | **已放宽（忽略 + 告警）** | 见 §4.1：忽略并告警 `bound_ignored`，不进工具定义；`minLength` / `maxLength` / `pattern` / 开区间同口径 |
 
 ### 3.2 用户本地数据（保留兼容读取）
 
@@ -64,6 +67,9 @@
 | `personas/_` 开头的模板 / 说明文件 | 兼容保留 | 不算 NPC、不枚举、不可删 |
 
 ## 4. 已发生的移除记录
+
+> 本节记录当时发生的移除；第二轮协议调整（§4.1）放宽了其中一部分（未知键、可选字段 `null`、`label` 超长等），
+> 当前有效口径以 §3.1 与 §4.1 为准。
 
 - **动作参数的老字符串写法与 `desc` 别名**：按 T2 修订由维护者主动移除（不设弃用期；
   `docs/compat-policy.md` 本节即记录，提交见 `git log` 中「移除 desc 别名」相关提交）；`POST /api/capabilities`
@@ -89,10 +95,39 @@
     而不是被静默忽略或按旧行为兜底；本地数据（§3.2）不受影响。
   - `spec/schemas/capabilities.request.json`、`scripts/mock_brain.py`、`scripts/mod_selftest.py`、`tests/` 与协议规范已同步。
 
+### 4.1 第二轮协议调整：被放宽的行为（运行时宽容、开发期严格）
+
+本轮不冻结 v1、版本仍为 `1.0-draft`。方向是**运行时宽容、开发期严格**：大脑对 mod 的小偏差尽量放行并写进
+响应 `warnings`（`{code, path, message}`）；`scripts/mod_selftest.py` 默认把非空 `warnings` 当失败，开发期照样抓得到。
+以下旧「一律 400」的行为被放宽（原先合法的请求行为不变，只是更宽容）：
+
+- **未知键 → 忽略 + 告警 `unknown_key`**：`/api/capabilities` 顶层 / `actions[]` / 参数级、`/api/events` 顶层；
+  以 `x-` 开头的键约定为 mod 私有元数据，静默忽略、不告警；`/api/talk` 顶层未知键只记结构化日志
+  （SSE 没有 JSON 响应体）。`desc` 别名与老字符串参数写法仍 400。
+- **可选字段写 `null` → 视为未提供**：`capabilities` 的 `execute_url` / `params` / `type` / `description` / `enum` /
+  `minimum` / `maximum` / `optional` / 新增关键字、`events` 各可选字段、`/api/talk` 的 `mod` / `save_id` / `channel` /
+  `voice` / `observation`。必填字段为 `null`（含 `protocol_version: null`）与非 `null` 的错误类型仍 400。
+- **`events` 的 `label` 超过 8 字符 → 截断到 8 字符 + 告警 `label_truncated`**，不再整批 400；非字符串仍按缺省。
+- **`minimum` / `maximum` 写在 `string` / `boolean` 上 → 忽略 + 告警 `bound_ignored`**，且不进工具定义；
+  C1 新增的 `minLength` / `maxLength` / `pattern` / `exclusiveMinimum` / `exclusiveMaximum` 写在不适用的类型上同口径。
+- **`/api/action_result` 的 `npc_id` / `action` 与登记条目不一致 → 仍按 `call_id` 销账**（不丢真实执行结果），
+  响应告警 `action_result_mismatch` 并写日志；`call_id` 首尾空白会被归一，销账口径为「忽略首尾空白后精确匹配」。
+- **`severity` 写布尔**：仍 400，但报错文案明确提示「不能是 true/false，必须是 0–9 的整数」。
+- **`status` 非规范小写**（如 `"DONE"` / `" done "`）：大脑仍容忍（按小写处理）；`execute.response.json` 的 enum
+  保持小写，`mod_selftest` 判 warning。
+- **取舍理由**：唯一调用方是维护者自己的 mod，运行时宽容可避免小偏差打断联调，而 `warnings` + `mod_selftest`
+  默认失败把问题挡在开发期；`spec/schemas/*.json`、`scripts/mock_brain.py`、`scripts/mod_selftest.py`、
+  `tests/` 与协议规范已同步。
+
 ## 5. 给 mod / 工具作者的建议
 
-- 报到时 MUST 带当前 `protocol_version`；响应里的 `warnings` 仍应检查（当前恒为空数组，留给后续扩展）；
-- 忽略响应中不认识的字段；按严格标准形态写请求（不写 `null`、`type` 精确小写、不传未知键、`execute_url` 不写或写合法 `http(s)` URL）；
-- 动作与参数一律写 `description`（`desc` 已移除，直接 400）；参数值一律写对象；数值参数写 `minimum` / `maximum`；
-- 长动作回 `running` 并保存 `call_id`，完成时用 `/api/action_result` 带回同一个 `call_id`（必填）；
-- 事件上报遵守「先事件、后 talk」串行约定与「只报实测白名单、只到开始为止」的语义边界（见 [mod 作者指南](mod-guide.md)）。
+- 报到时 MUST 带当前 `protocol_version`；响应里的 `warnings` MUST 检查（`{code, path, message}`；无告警为 `[]`）。
+  开发期请把非空 `warnings` 当失败：`scripts/mod_selftest.py` 默认如此，`--allow-warnings` 才放行；
+- 忽略响应中不认识的字段；按标准形态写请求（`type` 精确小写、不依赖未知键、`execute_url` 不写或写合法 `http(s)` URL）；
+  可选字段写 `null` 虽按未提供处理，仍建议不写或写对，别依赖宽容口径；
+- 动作与参数一律写 `description`（`desc` 已移除，直接 400）；参数值一律写对象；数值参数写
+  `minimum` / `maximum` / `exclusiveMinimum` / `exclusiveMaximum`，字符串参数按需写 `minLength` / `maxLength` / `pattern`；
+  `default` / `examples` 只供模型参考，缺省值仍由 mod 自己处理；
+- 长动作回 `running` 并保存 `call_id`，完成时用 `/api/action_result` 带回同一个 `call_id`（必填，忽略首尾空白后精确匹配）；
+- 事件上报遵守「先事件、后 talk」串行约定与「只报实测白名单、只报游戏侧实际观察到的事实（不得伪造结果）」的语义边界；
+  `type` + 可选 `phase` 描述发生了什么、到哪一步（见 [mod 作者指南](mod-guide.md) 与 [词表规范](spec/vocab.md)）。

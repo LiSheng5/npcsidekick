@@ -342,7 +342,7 @@ def test_selftest_passes_against_mock_brain(brain):
     out = res.stdout + res.stderr
 
     assert res.returncode == 0, out
-    assert "汇总：通过 6 / 失败 0" in out
+    assert "汇总：通过 6 / 警告 0 / 失败 0" in out
     assert "[失败]" not in out
     assert "docs/spec/protocol.md §2.1" in out        # (d) 每条都带规范条目
     assert "docs/spec/protocol.md §3.1" in out
@@ -398,7 +398,7 @@ def test_selftest_passes_against_real_brain(tmp_path):
 
     out = res.stdout + res.stderr
     assert res.returncode == 0, out
-    assert "汇总：通过 6 / 失败 0" in out
+    assert "汇总：通过 6 / 警告 0 / 失败 0" in out
     # 真实大脑确实登记了这个自测 mod（副作用可观察）
     assert app.state.registry.online("selftest_ci")
 
@@ -469,6 +469,268 @@ def test_selftest_detects_execute_timeout(brain):
     assert by_id["b1"]["status"] == "fail"
     assert "超时" in by_id["b1"]["detail"] and "unknown" in by_id["b1"]["detail"]
     assert by_id["b2"]["status"] == "fail"
+
+
+def test_selftest_ok_false_fails_b1_b2_and_outputs_note(brain):
+    """执行回应 ok:false：b1 / b2 都判失败并输出 note（不能因 200 就判通过）。"""
+    _, base = brain()
+    url, stop = _stub_exec_site({"ok": False, "status": "done", "note": "执行桥没起"})
+    try:
+        results = mod_selftest.run_checks(base, execute_url=url, timeout=3.0)
+    finally:
+        stop()
+
+    by_id = {r["id"]: r for r in results}
+    assert by_id["b1"]["status"] == "fail"
+    assert by_id["b2"]["status"] == "fail"
+    assert "ok=false" in by_id["b1"]["detail"] and "执行桥没起" in by_id["b1"]["detail"]
+    assert "执行桥没起" in by_id["b2"]["detail"]
+    report = mod_selftest.render_report(results, brain=base)
+    assert "[失败] b1" in report and "[失败] b2" in report
+    assert "执行桥没起" in report
+
+
+@pytest.mark.parametrize("raw_status,canonical", [
+    ("DONE", "done"), (" done ", "done"), ("Running", "running"),
+])
+def test_selftest_non_canonical_status_is_warning(brain, raw_status, canonical):
+    """status 大小写 / 空白不是规范小写：判 warning（不判失败），报告单列警告。"""
+    _, base = brain()
+    url, stop = _stub_exec_site({"ok": True, "status": raw_status, "note": ""})
+    try:
+        results = mod_selftest.run_checks(base, execute_url=url, timeout=3.0)
+    finally:
+        stop()
+
+    by_id = {r["id"]: r for r in results}
+    assert by_id["b1"]["status"] == "pass"
+    assert by_id["b2"]["status"] == "warn"
+    assert raw_status in by_id["b2"]["detail"]
+    assert "规范小写" in by_id["b2"]["detail"] and canonical in by_id["b2"]["detail"]
+    report = mod_selftest.render_report(results, brain=base)
+    assert "[警告] b2" in report
+    assert "汇总：通过 5 / 警告 1 / 失败 0" in report
+
+
+def _fake_post_factory(*, caps_warnings=None, exec_warnings=None, events_warnings=None,
+                       exec_reply=None):
+    caps_warnings = [] if caps_warnings is None else caps_warnings
+    exec_warnings = [] if exec_warnings is None else exec_warnings
+    events_warnings = [] if events_warnings is None else events_warnings
+    exec_reply = exec_reply or {"ok": True, "status": "done", "note": "ok"}
+
+    def fake_post(url: str, payload: Dict[str, Any], timeout: float) -> Dict[str, Any]:
+        base = {"status": 200, "raw": "", "error": None, "timeout": False, "elapsed": 0.01}
+        if url.endswith("/api/capabilities"):
+            data = {"ok": True, "mod": payload["mod"],
+                    "actions": [a["name"] for a in payload["actions"]],
+                    "protocol_version": protocol.PROTOCOL_VERSION,
+                    "warnings": caps_warnings}
+        elif url.endswith("/execute"):
+            data = dict(exec_reply)
+            if exec_warnings:
+                data["warnings"] = exec_warnings
+        elif url.endswith("/api/events"):
+            events = payload.get("events") or []
+            if events and events[0].get("severity") is True:
+                return {**base, "status": 400, "json": {"detail": "severity 非法"}}
+            data = {"ok": True, "accepted": len(events), "merged": 0,
+                    "warnings": events_warnings}
+        else:
+            raise AssertionError(f"unexpected url {url}")
+        return {**base, "json": data}
+
+    return fake_post
+
+
+def test_selftest_response_warnings_fail_by_default_and_allow_flag(monkeypatch):
+    """任何响应里的非空 warnings 默认判失败；allow_warnings=True 放行。"""
+    warning = {"code": "unknown_key", "path": "extra", "message": "未知键「extra」已忽略"}
+    monkeypatch.setattr(mod_selftest, "_post_json",
+                        _fake_post_factory(caps_warnings=[warning]))
+
+    strict = mod_selftest.run_checks("http://brain", execute_url="http://mod/execute",
+                                     timeout=1.0)
+    by_id = {r["id"]: r for r in strict}
+    assert by_id["a2"]["status"] == "fail"
+    assert "unknown_key@extra" in by_id["a2"]["detail"]
+    assert "--allow-warnings" in by_id["a2"]["detail"]
+    assert all(r["status"] == "pass" for r in strict if r["id"] != "a2")
+
+    relaxed = mod_selftest.run_checks("http://brain", execute_url="http://mod/execute",
+                                      timeout=1.0, allow_warnings=True)
+    assert all(r["status"] == "pass" for r in relaxed)
+
+
+def test_selftest_execute_and_events_response_warnings_are_gated(monkeypatch):
+    """execute 与 events 响应里的非空 warnings 同样默认失败，allow_warnings 放行。"""
+    warning = {"code": "label_truncated", "path": "events[0].label", "message": "已截断"}
+    monkeypatch.setattr(mod_selftest, "_post_json",
+                        _fake_post_factory(exec_warnings=[warning],
+                                           events_warnings=[warning]))
+
+    strict = mod_selftest.run_checks("http://brain", execute_url="http://mod/execute",
+                                     timeout=1.0)
+    by_id = {r["id"]: r for r in strict}
+    assert by_id["b2"]["status"] == "fail" and "warnings" in by_id["b2"]["detail"]
+    assert by_id["c1"]["status"] == "fail" and "warnings" in by_id["c1"]["detail"]
+    assert by_id["a2"]["status"] == "pass"
+
+    relaxed = mod_selftest.run_checks("http://brain", execute_url="http://mod/execute",
+                                      timeout=1.0, allow_warnings=True)
+    assert all(r["status"] == "pass" for r in relaxed)
+
+
+def test_selftest_a2_warning_shape_requires_path_even_with_allow(monkeypatch):
+    """a2 校验 warnings 元素必须含 {code, path, message}；--allow-warnings 不放行形态错误。"""
+    bad = {"code": "unknown_key", "message": "缺少 path"}
+    monkeypatch.setattr(mod_selftest, "_post_json",
+                        _fake_post_factory(caps_warnings=[bad]))
+    results = mod_selftest.run_checks("http://brain", execute_url="http://mod/execute",
+                                      timeout=1.0, allow_warnings=True)
+    by_id = {r["id"]: r for r in results}
+    assert by_id["a2"]["status"] == "fail"
+    assert "path" in by_id["a2"]["detail"]
+
+
+def test_selftest_cli_help_documents_allow_warnings():
+    res = subprocess.run([sys.executable, str(SCRIPTS / "mod_selftest.py"), "--help"],
+                         cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8",
+                         errors="replace", timeout=30,
+                         env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+    assert res.returncode == 0
+    assert "--allow-warnings" in (res.stdout + res.stderr)
+
+
+def test_selftest_ok_false_fails_b1_b2_and_outputs_note(brain):
+    """执行回应 ok:false：b1 / b2 都判失败并输出 note（不能因 200 就判通过）。"""
+    _, base = brain()
+    url, stop = _stub_exec_site({"ok": False, "status": "done", "note": "执行桥没起"})
+    try:
+        results = mod_selftest.run_checks(base, execute_url=url, timeout=3.0)
+    finally:
+        stop()
+
+    by_id = {r["id"]: r for r in results}
+    assert by_id["b1"]["status"] == "fail"
+    assert by_id["b2"]["status"] == "fail"
+    assert "ok=false" in by_id["b1"]["detail"] and "执行桥没起" in by_id["b1"]["detail"]
+    assert "执行桥没起" in by_id["b2"]["detail"]
+    report = mod_selftest.render_report(results, brain=base)
+    assert "[失败] b1" in report and "[失败] b2" in report
+    assert "执行桥没起" in report
+
+
+@pytest.mark.parametrize("raw_status,canonical", [
+    ("DONE", "done"), (" done ", "done"), ("Running", "running"),
+])
+def test_selftest_non_canonical_status_is_warning(brain, raw_status, canonical):
+    """status 大小写 / 空白不是规范小写：判 warning（不判失败），报告单列警告。"""
+    _, base = brain()
+    url, stop = _stub_exec_site({"ok": True, "status": raw_status, "note": ""})
+    try:
+        results = mod_selftest.run_checks(base, execute_url=url, timeout=3.0)
+    finally:
+        stop()
+
+    by_id = {r["id"]: r for r in results}
+    assert by_id["b1"]["status"] == "pass"
+    assert by_id["b2"]["status"] == "warn"
+    assert raw_status in by_id["b2"]["detail"]
+    assert "规范小写" in by_id["b2"]["detail"] and canonical in by_id["b2"]["detail"]
+    report = mod_selftest.render_report(results, brain=base)
+    assert "[警告] b2" in report
+    assert "汇总：通过 5 / 警告 1 / 失败 0" in report
+
+
+def _fake_post_factory(*, caps_warnings=None, exec_warnings=None, events_warnings=None,
+                       exec_reply=None):
+    caps_warnings = [] if caps_warnings is None else caps_warnings
+    exec_warnings = [] if exec_warnings is None else exec_warnings
+    events_warnings = [] if events_warnings is None else events_warnings
+    exec_reply = exec_reply or {"ok": True, "status": "done", "note": "ok"}
+
+    def fake_post(url: str, payload: Dict[str, Any], timeout: float) -> Dict[str, Any]:
+        base = {"status": 200, "raw": "", "error": None, "timeout": False, "elapsed": 0.01}
+        if url.endswith("/api/capabilities"):
+            data = {"ok": True, "mod": payload["mod"],
+                    "actions": [a["name"] for a in payload["actions"]],
+                    "protocol_version": protocol.PROTOCOL_VERSION,
+                    "warnings": caps_warnings}
+        elif url.endswith("/execute"):
+            data = dict(exec_reply)
+            if exec_warnings:
+                data["warnings"] = exec_warnings
+        elif url.endswith("/api/events"):
+            events = payload.get("events") or []
+            if events and events[0].get("severity") is True:
+                return {**base, "status": 400, "json": {"detail": "severity 非法"}}
+            data = {"ok": True, "accepted": len(events), "merged": 0,
+                    "warnings": events_warnings}
+        else:
+            raise AssertionError(f"unexpected url {url}")
+        return {**base, "json": data}
+
+    return fake_post
+
+
+def test_selftest_response_warnings_fail_by_default_and_allow_flag(monkeypatch):
+    """任何响应里的非空 warnings 默认判失败；allow_warnings=True 放行。"""
+    warning = {"code": "unknown_key", "path": "extra", "message": "未知键「extra」已忽略"}
+    monkeypatch.setattr(mod_selftest, "_post_json",
+                        _fake_post_factory(caps_warnings=[warning]))
+
+    strict = mod_selftest.run_checks("http://brain", execute_url="http://mod/execute",
+                                     timeout=1.0)
+    by_id = {r["id"]: r for r in strict}
+    assert by_id["a2"]["status"] == "fail"
+    assert "unknown_key@extra" in by_id["a2"]["detail"]
+    assert "--allow-warnings" in by_id["a2"]["detail"]
+    assert all(r["status"] == "pass" for r in strict if r["id"] != "a2")
+
+    relaxed = mod_selftest.run_checks("http://brain", execute_url="http://mod/execute",
+                                      timeout=1.0, allow_warnings=True)
+    assert all(r["status"] == "pass" for r in relaxed)
+
+
+def test_selftest_execute_and_events_response_warnings_are_gated(monkeypatch):
+    """execute 与 events 响应里的非空 warnings 同样默认失败，allow_warnings 放行。"""
+    warning = {"code": "label_truncated", "path": "events[0].label", "message": "已截断"}
+    monkeypatch.setattr(mod_selftest, "_post_json",
+                        _fake_post_factory(exec_warnings=[warning],
+                                           events_warnings=[warning]))
+
+    strict = mod_selftest.run_checks("http://brain", execute_url="http://mod/execute",
+                                     timeout=1.0)
+    by_id = {r["id"]: r for r in strict}
+    assert by_id["b2"]["status"] == "fail" and "warnings" in by_id["b2"]["detail"]
+    assert by_id["c1"]["status"] == "fail" and "warnings" in by_id["c1"]["detail"]
+    assert by_id["a2"]["status"] == "pass"
+
+    relaxed = mod_selftest.run_checks("http://brain", execute_url="http://mod/execute",
+                                      timeout=1.0, allow_warnings=True)
+    assert all(r["status"] == "pass" for r in relaxed)
+
+
+def test_selftest_a2_warning_shape_requires_path_even_with_allow(monkeypatch):
+    """a2 校验 warnings 元素必须含 {code, path, message}；--allow-warnings 不放行形态错误。"""
+    bad = {"code": "unknown_key", "message": "缺少 path"}
+    monkeypatch.setattr(mod_selftest, "_post_json",
+                        _fake_post_factory(caps_warnings=[bad]))
+    results = mod_selftest.run_checks("http://brain", execute_url="http://mod/execute",
+                                      timeout=1.0, allow_warnings=True)
+    by_id = {r["id"]: r for r in results}
+    assert by_id["a2"]["status"] == "fail"
+    assert "path" in by_id["a2"]["detail"]
+
+
+def test_selftest_cli_help_documents_allow_warnings():
+    res = subprocess.run([sys.executable, str(SCRIPTS / "mod_selftest.py"), "--help"],
+                         cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8",
+                         errors="replace", timeout=30,
+                         env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+    assert res.returncode == 0
+    assert "--allow-warnings" in (res.stdout + res.stderr)
 
 
 # ── --help 写明与真实大脑的差异 ──────────────────────────────

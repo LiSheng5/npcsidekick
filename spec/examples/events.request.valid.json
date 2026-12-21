@@ -18,6 +18,7 @@
     {
       "kind": "by_player",
       "type": "cook_meal",
+      "phase": "finished",
       "label": "做饭",
       "summary": "玩家煮了一锅面",
       "severity": 2,

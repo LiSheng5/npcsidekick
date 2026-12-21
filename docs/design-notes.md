@@ -36,7 +36,7 @@
 ### 1.5 玩家行为库是事实资料，不替代长期记忆
 
 - `world_events` 只提供「发生了什么」的事实；是否值得记入记忆卡仍由模型通过 `remember` 判断；
-- 可见性在 SQL 层过滤（`by_player` 只看 `public` 或自己是目击者），AI 不能全知；`witnesses=[]` 是合法的保守结果，不因演示改标 `public`；
+- 可见性在 SQL 层过滤（`by_player` 只看 `public` 或自己是目击者），AI 不能全知；`witnesses=[]` 是合法的保守结果；「不轻易标 `public`」是 Sims 4 mod 的约定（见 [mod 作者指南](mod-guide.md#64-sims-4-约定可见性与-public)）；
 - 旧库（`npc_interactions` / `player_acts` / `act_witnesses`）自动迁移前先 SQLite backup 到 `events.db.bak`，失败整体回滚。
 
 ### 1.6 其他实现取向
@@ -179,7 +179,7 @@ T6 拆分时按「**代码是真相**」把文档改成代码口径并在对应�
 | K2 | **`NPC_PROMPT_CACHE_TTL`**：旧 README 只写 `1h`，代码还认 `1hour` / `3600` | `core/anthropic_provider.py:885` | **已补全**于 [配置参考 §1](reference/config.md#1-环境变量全表) |
 | K3 | **记忆条目字段**：旧 README 写死 `{id, content, importance, category, created_at}`；实际 `_normalize_entry` **保留一切未知字段**、只丢 `pinned`（这是 T3 能安全加 `origin` 的前提） | `memory.py:182` 起（`_normalize_entry`） | **已写明**于 [卡片规范 §2.1](spec/cards.md#21-条目字段)「未知字段原样保留」 |
 | K4 | 旧 README 目录结构里 `core/` 只列 2 个文件，实际 19 个（`vendor.py` / `usage_ledger.py` / `paths.py` / `personas.py` / `tokens.py` 等未提） | 旧 `README.md` 目录结构节 | **已补全**于本文 §4 目录结构 |
-| K5 | `/api/capabilities` 会把动作**重建**成 `{name, description, params}`，mod 声明的其它动作级字段**被静默丢弃**（参数级未知键也忽略） | `server.py` capabilities 的 `clean.append(...)`（基线 `server.py:328`） | **已解决（改为 400 拒绝）**：动作级与参数级未知键现在直接 400 并列出允许的键，见 [协议规范 §2.1](spec/protocol.md#21-能力协商) 与 [兼容策略 §4](compat-policy.md#4-已发生的移除记录) |
+| K5 | `/api/capabilities` 会把动作**重建**成 `{name, description, params}`，mod 声明的其它动作级字段**被静默丢弃**（参数级未知键也忽略） | `server.py` capabilities 的 `clean.append(...)`（基线 `server.py:328`） | **已处置（第二轮改为忽略 + 告警）**：第一批收紧曾改为 400；第二轮按「运行时宽容、开发期严格」改为忽略并在响应 `warnings` 告警 `unknown_key`（`x-` 静默），见 [协议规范 §2.1](spec/protocol.md#21-能力协商) 与 [兼容策略 §4.1](compat-policy.md#41-第二轮协议调整被放宽的行为运行时宽容开发期严格) |
 | K6 | 「缺角色卡 → 400」只在游戏面成立；控制台对缺卡回 404（坏了回 400），两套口径旧文档未区分 | 游戏面 `server.py` `load_persona`（基线 `:100-112`） vs 控制台 `console_api.py` `read_persona`（基线 `:98`） | **已分别写明**：[协议规范 §3.2](spec/protocol.md#32-对话端点-post-apitalk)（400 JSON）与 [使用指南 §3](user-guide.md#3-控制台端点调试面不属于-mod-契约)（404/400） |
 
 > 另注：动作参数的老字符串写法与 `desc` 别名均已由维护者主动移除（T2 修订；无固定保留期）：报到时只认标准写法
@@ -189,6 +189,9 @@ T6 拆分时按「**代码是真相**」把文档改成代码口径并在对应�
 > 能力协商与动作回报的第一批收紧（`protocol_version` 必填、`execute_url`/参数/动作字段严格校验、
 > `call_id` 必填、移除 `note` / `entry` / `legacy` / FIFO 兜底）同属维护者主动移除，清单与取舍理由见
 > [兼容策略 §4](compat-policy.md#4-已发生的移除记录)。
+> 第二轮协议调整（版本仍 `1.0-draft`）把「未知键 400、可选字段 `null` 400、`label` 超长 400」等改为
+> 运行时忽略 / 视为未提供 / 截断并写进响应 `warnings`（`mod_selftest` 默认把非空 `warnings` 当失败），
+> 另新增事件 `phase`、参数关键字与动作 `timeout_seconds`；见 [兼容策略 §4.1](compat-policy.md#41-第二轮协议调整被放宽的行为运行时宽容开发期严格)。
 
 ## 7. 后续（本步骤明确不做）
 
@@ -202,3 +205,11 @@ T6 拆分时按「**代码是真相**」把文档改成代码口径并在对应�
 - 新增扩展点（新的 provider 能力、外部工具协议、插件机制）；
 - 适配新游戏（除 Sims 4 外的接入）；
 - 规范英文优先版本（当前为中文正文 + 英文标识符，Q5 已定）。
+
+第二轮协议调整（`step1b`）明确记入后续、等第二个游戏适配后再评估的事项：
+
+- `array` / `object` 参数类型（以及联合类型、条件依赖）；
+- NPC 自主事件与世界事件的事件归属（`kind` 扩展）；
+- 事件 `merge: false`（禁止合并的显式开关）；
+- 动作 `long_running` 提示（替代仅靠 `timeout_seconds` 声明）；
+- 参数条件依赖（一个参数是否必填 / 可选取决于另一个参数取值）。
