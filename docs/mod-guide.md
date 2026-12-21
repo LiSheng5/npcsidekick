@@ -81,15 +81,24 @@ python scripts/mod_selftest.py --brain http://127.0.0.1:8765 \
 
 - `mod`、`protocol_version`、`actions`（非空数组）必填；`execute_url` 不填 = 该 mod **没有可执行动作**（不贡献工具）。
 - `protocol_version` 必须带当前版本 `"1.0-draft"`（或同主版本号，如 `"1.7"`）；缺省 / `null` / 解析不出 / 主版本不兼容一律 400。
-- `execute_url` 不写，或写成可以用 `http(s)` URL；`null`、空串、空白串、`file://` 等其它 scheme 都会 400。
+- `execute_url` 不写或写 `null` = 没有可执行动作；非 `null` 必须是 `http(s)` URL（空串、空白串、`file://` 等其它 scheme 都会 400）。
+  服务端只校验 URL 格式，可达性由 `mod_selftest` 检查。
 - 动作名 `actions[].name` 按你自己的原始名声明，**不要**带命名空间。
 - 动作描述只认 `description`（必填、非空白字符串）；`desc` 别名已移除，写了直接 400。
-- 动作条目**只允许** `name` / `description` / `params`；其它字段（如 `cooldown`、`tags`）一律 400。
+- 动作条目允许 `name` / `description` / `params` / `timeout_seconds`；其它字段（如 `cooldown`、`tags`）忽略并在响应
+  `warnings` 里告警 `unknown_key`（`x-` 开头的私有元数据静默忽略，可用来携带 `x-category` / `x-cooldown` 等）。
+- 动作级可选 `timeout_seconds`（正数秒）：覆盖该动作的执行超时，但运行时取 `min(timeout_seconds, NPC_EXECUTE_TIMEOUT)`
+  （超过全局值按全局钳制并记日志）；不写或 `null` 用全局值；不进 LLM 工具定义。
 - `params` 的每个值必须是**对象**；老字符串写法与 `desc` 别名均已移除（直接 400）。
-  对象只允许 6 个键：`type`、`description`、`enum`、`minimum` / `maximum`、`optional`（未知键一律 400）。
-  `type` 必须精确小写（`string` / `integer` / `number` / `boolean`，不写默认 `string`）；
-  不再接受 `null` 宽容写法（`params` / `type` / `description` / `enum` / `minimum` / `maximum` / `optional` 都只能不写或写对）。
+  对象允许 13 个键：`type`、`description`、`enum`、`minimum` / `maximum`、`optional`、`default`、`examples`、
+  `minLength` / `maxLength`、`pattern`、`exclusiveMinimum` / `exclusiveMaximum`；其它未知键忽略 + 告警（`x-` 静默）。
+  `type` 必须精确小写（`string` / `integer` / `number` / `boolean`，不写或 `null` 默认 `string`）；
+  可选字段写 `null` 视为未提供；约束写在不适用的类型上忽略 + 告警 `bound_ignored`；非 `null` 的错误类型仍然 400。
   `optional: true` 的参数不进 `required`。
+- `default` / `examples` 只写进 LLM 工具定义供模型参考：**大脑不替 mod 自动补默认值**（缺省值由 mod 自己处理），
+  也不改变 `required`。`minLength` / `maxLength` / `pattern`（整串匹配，防 ReDoS：≤200 字符、拒绝反向引用与嵌套量词）
+  与 `exclusiveMinimum` / `exclusiveMaximum` 在 `NPC_VALIDATE_ACTION_ARGS` 开启（默认）时参与调用校验。
+- 响应里的 `warnings` 是 `{code, path, message}` 数组；开发期请把它当失败处理（`mod_selftest` 默认如此，`--allow-warnings` 可放行）。
 - 400 报错会点名 `actions[i]` / 动作名 / 参数名（如 `params.dish`）与未知键名，并给出应改成的正确示例，照着改即可。
 - 保留字 `remember` / `recall` / `check_player_log` 即使声明也会被过滤。
 
@@ -159,7 +168,8 @@ data: {"type": "done"}
 
 规则：
 
-- `action` 始终是你在报到时声明的**原始动作名**；`params` 默认已由大脑按声明校验/转型（`NPC_VALIDATE_ACTION_ARGS` 默认开，未声明参数已丢弃；设为 `0` 时原样转发）。
+- `action` 始终是你在报到时声明的**原始动作名**；`params` 默认已由大脑按声明校验/转型（`NPC_VALIDATE_ACTION_ARGS` 默认开，
+  含类型 / 枚举 / 数值边界 / 开区间 / 字符串长度 / `pattern`，未声明参数已丢弃；设为 `0` 时原样转发）。`default` 不会被大脑补进 `params`。
 - `status` 只认 `done` / `running` / `failed`（`done` 是缺省；`failed` 强制按 `ok=false` 处理；未知取值会被告警并当 `failed`）。
 - **超时 = `unknown`，不是失败**：大脑等待 `NPC_EXECUTE_TIMEOUT`（默认 30 秒）仍没收到回应会记为 `unknown` 并登记待定，
   它**不推断没做成**。预计耗时超过上限的动作，请先立刻回 `{"ok": true, "status": "running", "note": "已经开工"}`，

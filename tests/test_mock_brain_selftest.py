@@ -149,6 +149,38 @@ def test_mock_capabilities_strict_validation(brain):
             "actions": NEW_ACTIONS}).status_code == 400
 
 
+def test_mock_capabilities_new_param_keywords_and_timeout(brain):
+    """mock 大脑与真实大脑同口径：新参数关键字与 timeout_seconds 校验。"""
+    _, base = brain()
+    with httpx.Client(base_url=base, timeout=5) as client:
+        ok = client.post("/api/capabilities", json={
+            "mod": "mygame", "protocol_version": protocol.PROTOCOL_VERSION,
+            "actions": [{"name": "cook", "description": "做饭", "timeout_seconds": 3,
+                         "params": {"dish": {"type": "string", "minLength": 1,
+                                              "maxLength": 10, "pattern": "[a-z]+",
+                                              "default": "a", "examples": ["a"]}}}]})
+        assert ok.status_code == 200 and ok.json()["warnings"] == []
+
+        bad_timeout = client.post("/api/capabilities", json={
+            "mod": "mygame", "protocol_version": protocol.PROTOCOL_VERSION,
+            "actions": [{"name": "cook", "description": "做饭", "timeout_seconds": 0}]})
+        assert bad_timeout.status_code == 400
+        assert "timeout_seconds" in bad_timeout.json()["detail"]
+
+        bad_pattern = client.post("/api/capabilities", json={
+            "mod": "mygame", "protocol_version": protocol.PROTOCOL_VERSION,
+            "actions": [{"name": "cook", "description": "做饭",
+                         "params": {"dish": {"type": "string", "pattern": "(a+)+"}}}]})
+        assert bad_pattern.status_code == 400
+
+        warn = client.post("/api/capabilities", json={
+            "mod": "mygame", "protocol_version": protocol.PROTOCOL_VERSION,
+            "actions": [{"name": "cook", "description": "做饭",
+                         "params": {"n": {"type": "integer", "minLength": 1}}}]})
+        assert warn.status_code == 200
+        assert [w["code"] for w in warn.json()["warnings"]] == ["bound_ignored"]
+
+
 def test_mock_talk_sse_frames_without_audio(brain):
     _, base = brain()
     with httpx.Client(base_url=base, timeout=5) as client:

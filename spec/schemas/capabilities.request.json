@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "POST /api/capabilities 请求体",
-  "description": "mod 报到：声明能力清单（白名单唯一闸门）、执行接口与协议版本。校验口径与 server.py 的 capabilities 端点对齐（精选用例矩阵见 tests/test_spec_schemas.py）。运行时宽容、开发期严格：protocol_version 必填且主版本须兼容；execute_url 只接受不写 / null 或合法 http(s) URL；动作级允许 name / description / params（其它键忽略并在响应 warnings 里告警，x- 开头静默忽略）；参数级允许 type / description / enum / minimum / maximum / optional（未知键同样忽略 + 告警）；可选字段写 null 视为未提供；desc 别名、老字符串参数写法、非 null 的错误类型仍然 400。",
+  "description": "mod 报到：声明能力清单（白名单唯一闸门）、执行接口与协议版本。校验口径与 server.py 的 capabilities 端点对齐（精选用例矩阵见 tests/test_spec_schemas.py）。运行时宽容、开发期严格：protocol_version 必填且主版本须兼容；execute_url 只接受不写 / null 或合法 http(s) URL；动作级允许 name / description / params / timeout_seconds（其它键忽略并在响应 warnings 里告警，x- 开头静默忽略）；参数级允许 type / description / enum / minimum / maximum / optional / default / examples / minLength / maxLength / pattern / exclusiveMinimum / exclusiveMaximum（未知键同样忽略 + 告警）；可选字段写 null 视为未提供；desc 别名、老字符串参数写法、非 null 的错误类型、非法 pattern（不可编译 / 含反向引用或嵌套量词）与非法 timeout_seconds 仍然 400。",
   "type": "object",
   "required": ["mod", "protocol_version", "actions"],
   "properties": {
@@ -43,12 +43,17 @@
           "type": ["object", "null"],
           "additionalProperties": {"$ref": "#/$defs/paramSpec"},
           "description": "参数声明对象；不写或 null 表示无参数"
+        },
+        "timeout_seconds": {
+          "type": ["number", "null"],
+          "exclusiveMinimum": 0,
+          "description": "该动作的执行超时（秒，正数）；运行时取 min(timeout_seconds, NPC_EXECUTE_TIMEOUT)，超过全局值时按全局钳制并记日志；不写或 null 用全局值；不进 LLM 工具定义"
         }
       },
-      "description": "动作声明：name / description 必填；params 可选；其它键（除 x- 开头的私有元数据外）忽略并在响应 warnings 里告警 unknown_key；desc 别名已移除（出现即 400）。"
+      "description": "动作声明：name / description 必填；params 与 timeout_seconds 可选；其它键（除 x- 开头的私有元数据外）忽略并在响应 warnings 里告警 unknown_key；desc 别名已移除（出现即 400）。"
     },
     "paramSpec": {
-      "description": "参数声明值（必须是对象）：JSON Schema 子集 {type, description, enum, minimum, maximum, optional}；未知键忽略 + 告警（x- 静默）；可选键 null 视为未提供；desc 别名与老字符串写法一律 400",
+      "description": "参数声明值（必须是对象）：JSON Schema 子集 {type, description, enum, minimum, maximum, optional, default, examples, minLength, maxLength, pattern, exclusiveMinimum, exclusiveMaximum}；未知键忽略 + 告警（x- 静默）；可选键 null 视为未提供；约束写在不适用的类型上忽略 + 告警 bound_ignored；desc 别名与老字符串写法一律 400",
       "$ref": "#/$defs/paramObject"
     },
     "paramObject": {
@@ -64,7 +69,37 @@
         "enum": {"type": ["array", "null"]},
         "minimum": {"type": ["number", "null"]},
         "maximum": {"type": ["number", "null"]},
-        "optional": {"type": ["boolean", "null"]}
+        "optional": {"type": ["boolean", "null"]},
+        "default": {
+          "description": "默认值（任意 JSON 值；null 视为未提供）：只写进 LLM 工具定义供模型参考，大脑不替 mod 自动补默认值，也不改变 required"
+        },
+        "examples": {
+          "type": ["array", "null"],
+          "description": "示例值数组：只写进 LLM 工具定义供模型参考"
+        },
+        "minLength": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "字符串最小长度（仅对 string 参数生效；写在其它类型上忽略 + 告警）"
+        },
+        "maxLength": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "字符串最大长度（仅对 string 参数生效；写在其它类型上忽略 + 告警）"
+        },
+        "pattern": {
+          "type": ["string", "null"],
+          "maxLength": 200,
+          "description": "字符串正则（re.fullmatch 整串匹配；仅对 string 参数生效）；服务端附加约束：须可编译、不得含反向引用或嵌套量词（ReDoS 防护，见 spec/README.md）"
+        },
+        "exclusiveMinimum": {
+          "type": ["number", "null"],
+          "description": "开区间下界（仅对 integer / number 生效；写在其它类型上忽略 + 告警）"
+        },
+        "exclusiveMaximum": {
+          "type": ["number", "null"],
+          "description": "开区间上界（仅对 integer / number 生效；写在其它类型上忽略 + 告警）"
+        }
       }
     }
   }

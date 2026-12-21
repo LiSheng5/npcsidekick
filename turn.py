@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import math
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -640,8 +641,18 @@ async def _run_action_call(c: Dict[str, Any], *, npc_id: str,
     target_url = tools.action_execute_url(entry, execute_url) or ""
     target_mod = entry.get("mod") if entry.get("mod") is not None else mod
     action_name = str(entry.get("action") or c["name"])
+    # 动作级 timeout_seconds（可选，正数）：覆盖本动作的执行等待上限，但不得超过
+    # 全局 NPC_EXECUTE_TIMEOUT（现读可热切）—— 超过时钳制到全局并记日志。
+    timeout = execute_timeout()
+    declared_timeout = entry.get("timeout_seconds")
+    if (isinstance(declared_timeout, (int, float)) and not isinstance(declared_timeout, bool)
+            and math.isfinite(declared_timeout) and declared_timeout > 0):
+        if declared_timeout > timeout:
+            log.warning("action_timeout_clamped", npc_id=npc_id, action=action_name,
+                        timeout_seconds=declared_timeout, global_timeout=timeout)
+        timeout = min(float(declared_timeout), timeout)
     outcome = await invoke_action(target_url, npc_id, action_name, c["args"], target_mod,
-                                  execute_timeout(), executor, pending_actions)
+                                  timeout, executor, pending_actions)
     trace.add_tool(c["name"], capabilities, bool(outcome["ok"]), outcome["status"],
                    (time.perf_counter() - t_tool) * 1000)
     if outcome["status"] == "deduped":

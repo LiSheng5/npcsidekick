@@ -481,6 +481,52 @@ def test_execute_timeout_env(monkeypatch):
     monkeypatch.setenv("NPC_EXECUTE_TIMEOUT", " 坏 ")
     assert server.execute_timeout() == 30.0
 
+
+def _caps_with_timeout(value):
+    return {**CAPS, "actions": [
+        {**CAPS["actions"][0], "timeout_seconds": value}, *CAPS["actions"][1:]]}
+
+
+def test_talk_action_uses_declared_timeout_seconds(tmp_store, write_persona,
+                                                   make_app_client, make_provider,
+                                                   monkeypatch):
+    """C2：动作级 timeout_seconds 覆盖该动作的执行等待上限。"""
+    write_persona("cang")
+    monkeypatch.setenv("NPC_EXECUTE_TIMEOUT", "30")
+    provider = make_provider(turns=[
+        {"text": "", "tool_calls": [{"name": "cook", "arguments": {"dish": "面"}}]},
+        {"text": "好。"},
+    ])
+    executor = FakeExecutor()
+    client = make_app_client(provider=provider, executor=executor)
+    assert client.post("/api/capabilities", json=_caps_with_timeout(2.5)).status_code == 200
+
+    client.post("/api/talk", json={"npc_id": "cang", "message": "做饭", "mod": "mygame"})
+
+    assert executor.calls[0]["timeout"] == 2.5
+
+
+def test_talk_action_timeout_clamped_to_global(tmp_store, write_persona, make_app_client,
+                                               make_provider, monkeypatch, caplog):
+    """timeout_seconds 超过全局 NPC_EXECUTE_TIMEOUT → 运行时钳制到全局并记日志。"""
+    import logging
+
+    caplog.set_level(logging.WARNING)
+    write_persona("cang")
+    monkeypatch.setenv("NPC_EXECUTE_TIMEOUT", "1.5")
+    provider = make_provider(turns=[
+        {"text": "", "tool_calls": [{"name": "cook", "arguments": {"dish": "面"}}]},
+        {"text": "好。"},
+    ])
+    executor = FakeExecutor()
+    client = make_app_client(provider=provider, executor=executor)
+    assert client.post("/api/capabilities", json=_caps_with_timeout(99)).status_code == 200
+
+    client.post("/api/talk", json={"npc_id": "cang", "message": "做饭", "mod": "mygame"})
+
+    assert executor.calls[0]["timeout"] == 1.5
+    assert "action_timeout_clamped" in caplog.text
+
 def test_registry_execute_url_semantics():
     """执行接口地址：离线 / 没声明 → None；只有恰好一个在线 mod 时才兜底。"""
     import server

@@ -20,7 +20,7 @@
 | `NPC_PROMPT_CACHE` | Prompt 缓存开关 | 开 | 布尔；开启时对不认缓存字段的端点会自动去掉标记重发一次（详见 §5） |
 | `NPC_PROMPT_CACHE_TTL` | Claude 缓存 TTL | 5 分钟 | `1h` / `1hour` / `3600`（大小写不敏感）→ 1 小时；其它值按 5 分钟处理（见已知差异 K2） |
 | `NPC_MOD_HEARTBEAT_TIMEOUT` | mod 心跳超时 | `60` | 秒 |
-| `NPC_EXECUTE_TIMEOUT` | 动作执行同步等待上限 | `30` | 秒 |
+| `NPC_EXECUTE_TIMEOUT` | 动作执行同步等待上限；动作级 `timeout_seconds` 超过它时按它钳制（并记日志） | `30` | 秒 |
 | `NPC_PENDING_TTL` | 待定动作存活上限 | `120` | 秒 |
 | `NPC_CONTEXT_WINDOW` | 当前模型上下文窗口（环境变量层） | `300000` | 整数 ≥ 8000；非法/低于下限回落默认并告警一次；三层合并见 §2 |
 | `NPC_SUMMARY_RATIO` | 提示用到窗口的这个比例就触发滚动压缩 | `0.4` | 0–1；超界钳到边界并告警一次 |
@@ -50,10 +50,13 @@
   > 本变量；下限 8000，写坏 / 低于下限回落默认 300000 并告警一次。
 - **`NPC_PROMPT_CACHE`**：Claude 原生在 system / tools 末尾各打一个断点并开顶层自动缓存；OpenAI 官方只发
   `prompt_cache_key`；不认这些字段的端点会自动去掉标记重发一次。详见 §5。
-- **`NPC_VALIDATE_ACTION_ARGS`**：**默认开** = 缺必填 / 类型不符 / 不在枚举内 / 越出 `minimum`/`maximum` 边界的调用**不下发给 mod**，
+- **`NPC_VALIDATE_ACTION_ARGS`**：**默认开** = 缺必填 / 类型不符 / 不在枚举内 / 越出 `minimum`/`maximum`/`exclusiveMinimum`/`exclusiveMaximum`
+  边界 / 字符串长度越出 `minLength`/`maxLength` / `pattern` 不匹配的调用**不下发给 mod**，
   回灌「参数不合法：…，请重发」让模型自己改（trace 记 `invalid_args`，计入工具轮数预算）；`integer` / `number` / `boolean`
-  接受可无损转换的字符串并转型（`string` 接受有限数字转字符串，`bool` 一律拒收）；数值边界在转型后比较，
-  `minimum`/`maximum` 只对 `integer`/`number` 生效（`string`/`boolean` 上声明边界无意义、忽略）；未声明的多余参数丢弃并记警告（不拒绝）。
+  接受可无损转换的字符串并转型（`string` 接受有限数字转字符串，`bool` 一律拒收）；数值边界与长度在转型后比较，
+  约束只对适用的类型生效（`minimum`/`maximum`/`exclusive*` 只对 `integer`/`number`；`minLength`/`maxLength`/`pattern` 只对 `string`；
+  写在不适用的类型上声明期忽略 + 告警 `bound_ignored`）；`pattern` 用 `re.fullmatch` 整串匹配，被匹配值超过 256 字符直接判不通过；
+  `default`/`examples` 只进工具定义、大脑不补默认值；未声明的多余参数丢弃并记警告（不拒绝）。
   设为 `0`（等假值）= 排障出口：回到宽松行为，声明只当说明，拿到什么发什么。
 - **`NPC_SILENT_REMEMBER`**：开 = 一轮里只有 `remember` 且台词已出 → 当场收尾（trace 记 `ended_early`），不再多跑一轮；
   只有 remember、一句台词没有 → 之后各轮只给动作工具（防连环 remember，又不丢动作）。关 = 工具轮后照常再跑一轮拿台词。

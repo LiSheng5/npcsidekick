@@ -6,10 +6,16 @@
     {
       "name": "cook",
       "description": "用厨房做饭",
+      "timeout_seconds": 20,
       "params": {
         "dish": {
           "type": "string",
-          "description": "菜名"
+          "description": "菜名",
+          "default": "炒饭",
+          "examples": ["炒饭", "番茄炒蛋"],
+          "minLength": 1,
+          "maxLength": 20,
+          "pattern": "[\\u4e00-\\u9fffA-Za-z0-9 ]+"
         }
       }
     },
@@ -22,6 +28,7 @@
           "description": "数量",
           "minimum": 1,
           "maximum": 99,
+          "exclusiveMaximum": 100,
           "optional": true
         },
         "note": {

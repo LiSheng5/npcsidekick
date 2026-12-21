@@ -365,8 +365,9 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
                             f'"description": "做什么"}}）'))
             # 未知字段 → 忽略 + warning（x- 开头静默）
             warnings.extend(unknown_key_warnings(
-                action, ("name", "description", "params"), prefix=f"actions[{i}]",
-                hint="允许的字段：name / description / params"))
+                action, ("name", "description", "params", "timeout_seconds"),
+                prefix=f"actions[{i}]",
+                hint="允许的字段：name / description / params / timeout_seconds"))
             desc = tools.action_desc(action)
             if not desc.strip():
                 raise HTTPException(
@@ -374,6 +375,11 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
                     detail=(f'actions[{i}]（动作 "{action_name}"）缺少 description：'
                             f'必须提供非空字符串（例如 {{"name": "{action_name}", '
                             f'"description": "做什么"}}）'))
+            timeout_problem = tools.timeout_seconds_error(action.get("timeout_seconds"))
+            if timeout_problem:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(f'actions[{i}]（动作 "{action_name}"）的 {timeout_problem}'))
             params = action.get("params")
             if params is None:                 # 可选字段写 null → 视为未提供（无参数）
                 params = {}
@@ -391,8 +397,10 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
                         status_code=400,
                         detail=(f'actions[{i}]（动作 "{action_name}"）的 '
                                 f"params.{key}：{problem}"))
-            clean.append({"name": action_name, "description": desc.strip(),
-                          "params": params})
+            entry = {"name": action_name, "description": desc.strip(), "params": params}
+            if action.get("timeout_seconds") is not None:
+                entry["timeout_seconds"] = action["timeout_seconds"]
+            clean.append(entry)
 
         ctx.registry.declare(mod, clean, execute_url=execute_url)
         log.info("capabilities_declared", mod=mod, actions=len(clean),

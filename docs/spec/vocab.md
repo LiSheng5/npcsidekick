@@ -81,6 +81,10 @@
 - 多 mod 时由大脑加命名空间（`mod__action`）；发给 mod 的 `action` 始终是原始动作名，mod 不要自行加前缀。
 - 工具名进入 LLM 只认 `[A-Za-z0-9_-]` 且 ≤ 64 字符；服务端会替换非法字符、超长截断加哈希、撞名加哈希后缀。
 - 参数声明见 [协议规范 §2.1](protocol.md#21-能力协商)；类型只支持 `string` / `integer` / `number` / `boolean`。
+- 参数级可用关键字：`type` / `description` / `enum` / `minimum` / `maximum` / `optional` / `default` /
+  `examples` / `minLength` / `maxLength` / `pattern` / `exclusiveMinimum` / `exclusiveMaximum`；
+  `default` / `examples` 只供模型参考（大脑不自动补默认值），其余约束在 `NPC_VALIDATE_ACTION_ARGS` 开启时参与调用校验。
+- 动作级可选 `timeout_seconds`（正数秒）：运行时取 `min(timeout_seconds, NPC_EXECUTE_TIMEOUT)`，不进工具定义。
 
 ### 4.2 命名建议（草案）
 
@@ -88,7 +92,9 @@
 - 动作用**可复用的通用动词**，具体对象/数量放 `params`（例如 `give` + `{item, count, target}` 好过 `give_apple_to_cang`）。
 - 一个动作只做一件事；不要声明 LLM 无法判断何时调用的含糊动作（描述里写清「什么时候用 / 不该用」）。
 - 参数名同样用小写 `snake_case`；给每个参数写 `description`（只认标准写法，`desc` 别名已移除），可选参数显式写 `optional: true`；
-  数值参数按需给出 `minimum` / `maximum`。
+  数值参数按需给出 `minimum` / `maximum` / `exclusiveMinimum` / `exclusiveMaximum`；
+  字符串参数按需给出 `minLength` / `maxLength` / `pattern`（简单、无嵌套量词的正则）；可用 `default` / `examples` 给模型参考
+  （缺省值仍由 mod 自己处理）。
 - 动作用户描述应短而具体，避免营销话术或隐藏条件。
 
 ### 4.3 跨游戏通用动词表（**草案，仅列候选，未冻结**）

@@ -139,6 +139,83 @@ def test_capabilities_bound_on_string_warns_and_is_ignored(tmp_store, write_pers
     assert prop == {"type": "string"}
 
 
+def test_capabilities_accepts_new_param_keywords_and_timeout(tmp_store, write_persona,
+                                                              make_app_client):
+    """C1/C2：新参数关键字与动作级 timeout_seconds 全部放行，无告警。"""
+    client = make_app_client()
+    res = client.post("/api/capabilities", json={
+        "mod": "mygame", "protocol_version": PROTO,
+        "execute_url": "http://127.0.0.1:8766/execute",
+        "actions": [{"name": "cook", "description": "做饭", "timeout_seconds": 2.5,
+                     "params": {
+                         "dish": {"type": "string", "default": "炒饭",
+                                  "examples": ["炒饭"], "minLength": 1,
+                                  "maxLength": 20, "pattern": "[\\u4e00-\\u9fff]+"},
+                         "spice": {"type": "integer", "exclusiveMinimum": 0,
+                                   "exclusiveMaximum": 6, "default": 1,
+                                   "optional": True}}}]})
+    assert res.status_code == 200, res.text
+    assert res.json()["warnings"] == []
+    entry = client.app.state.registry.tool_capabilities()[0]
+    assert entry["timeout_seconds"] == 2.5
+
+
+def test_capabilities_rejects_bad_new_param_keywords_and_timeout(tmp_store, write_persona,
+                                                                 make_app_client):
+    """新关键字的错误形态与非法 timeout_seconds 仍然 400。"""
+    client = make_app_client()
+    bad_specs = (
+        {"type": "string", "minLength": -1},
+        {"type": "string", "minLength": True},
+        {"type": "string", "maxLength": 1.5},
+        {"type": "string", "pattern": "("},
+        {"type": "string", "pattern": "(a+)+"},
+        {"type": "string", "pattern": "a" * 201},
+        {"type": "string", "examples": "x"},
+        {"type": "integer", "exclusiveMinimum": "1"},
+        {"type": "integer", "exclusiveMaximum": False},
+    )
+    for spec in bad_specs:
+        res = client.post("/api/capabilities", json={
+            "mod": "mygame", "protocol_version": PROTO,
+            "actions": [{"name": "cook", "description": "做饭",
+                         "params": {"dish": spec}}]})
+        assert res.status_code == 400, spec
+        assert "params.dish" in res.json()["detail"]
+    for timeout in (0, -1, "5", True):
+        res = client.post("/api/capabilities", json={
+            "mod": "mygame", "protocol_version": PROTO,
+            "actions": [{"name": "cook", "description": "做饭",
+                         "timeout_seconds": timeout}]})
+        assert res.status_code == 400, timeout
+        assert "timeout_seconds" in res.json()["detail"]
+    assert "mygame" not in client.get("/api/state").json()["mods"]
+
+
+def test_capabilities_new_param_keywords_on_wrong_type_warn(tmp_store, write_persona,
+                                                             make_app_client):
+    """约束写在不适用的类型上：忽略 + bound_ignored，且不进工具定义。"""
+    import tools
+
+    client = make_app_client()
+    res = client.post("/api/capabilities", json={
+        "mod": "mygame", "protocol_version": PROTO,
+        "execute_url": "http://127.0.0.1:8766/execute",
+        "actions": [{"name": "cook", "description": "做饭", "params": {
+            "n": {"type": "integer", "minLength": 1, "pattern": "[0-9]+"},
+            "s": {"type": "string", "exclusiveMinimum": 1}}}]})
+    assert res.status_code == 200, res.text
+    warnings = res.json()["warnings"]
+    assert [w["code"] for w in warnings] == ["bound_ignored"] * 3
+    assert [w["path"] for w in warnings] == [
+        "actions[0].params.n.minLength", "actions[0].params.n.pattern",
+        "actions[0].params.s.exclusiveMinimum"]
+    entry = client.app.state.registry.tool_capabilities()[0]
+    props = tools.action_tool_schema(entry).to_openai_function()[
+        "function"]["parameters"]["properties"]
+    assert props["n"] == {"type": "integer"} and props["s"] == {"type": "string"}
+
+
 def test_capabilities_accepts_standard_param_keys(tmp_store, write_persona, make_app_client):
     """标准参数键（type / description / enum / minimum / maximum / optional）全部放行。"""
     client = make_app_client()

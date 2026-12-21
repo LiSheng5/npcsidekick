@@ -106,7 +106,7 @@
 | `mod` | 是 | string（非空白） | mod 标识；首尾空白会去掉 |
 | `protocol_version` | 是 | string | 协议版本协商，见 §1.2；缺省 / `null` / 非字符串 / 解析不出 / 主版本不兼容 → 400 |
 | `actions` | 是 | array（至少 1 项） | 动作声明列表；空数组或非数组 → 400 |
-| `execute_url` | 否 | string | 动作执行接口。不写 = 该 mod **没有可执行动作**（不贡献动作工具）；写了 MUST 是 `http(s)` URL 字符串（`null` / 空串 / 空白串 / 其它 scheme 一律 400） |
+| `execute_url` | 否 | string | 动作执行接口。不写或 `null` = 该 mod **没有可执行动作**（不贡献动作工具）；非 `null` 时 MUST 是 `http(s)` URL 字符串（空串 / 空白串 / 其它 scheme 一律 400）。只校验格式，可达性由 `mod_selftest` 检查 |
 
 **`actions[]` 条目**：
 
@@ -114,24 +114,32 @@
 |---|---|---|
 | `name` | 是 | 动作的**原始动作名**（非空白字符串）。按 mod 自己命名，不要带命名空间；保留字 `remember` / `recall` / `check_player_log` 可以声明，但永远会被过滤掉、不会成为工具 |
 | `description` | 是 | 动作描述（JSON Schema 标准字段）：MUST 是非空白字符串，否则 400。归一结果填入响应的 `actions[]` 与 LLM 工具描述。`desc` 别名已移除（出现即 400，即使同时给了 `description`） |
-| `params` | 否 | 参数声明对象（不写视为 `{}`）；不是对象（含 `null` / 数组）→ 400。每个键是参数名，每个值 MUST 是**对象**（见下） |
+| `params` | 否 | 参数声明对象（不写或 `null` 视为 `{}`）；非 `null` 且不是对象（如数组）→ 400。每个键是参数名，每个值 MUST 是**对象**（见下） |
+| `timeout_seconds` | 否 | 该动作的执行超时（秒，正数；不写或 `null` 用全局 `NPC_EXECUTE_TIMEOUT`）。运行时取 `min(timeout_seconds, NPC_EXECUTE_TIMEOUT)`，超过全局值时按全局钳制并记日志；非正数 / 非数值 / 布尔 → 400。**不进 LLM 工具定义** |
 
-- `actions[]` 条目**只允许** `name` / `description` / `params` 三个键；出现任何未知字段（包括 `desc`、`cooldown`、`tags` 等）一律 400，报错列出允许的字段（已知差异 K5 已随收紧关闭）。
+- `actions[]` 条目允许 `name` / `description` / `params` / `timeout_seconds` 四个键；其它键（含 `cooldown`、`tags` 等）**忽略并在响应 `warnings` 里告警 `unknown_key`**，以 `x-` 开头的键视为 mod 私有元数据静默忽略、不告警。`desc` 别名仍直接 400。
 
-**`params` 值对象**（JSON Schema 子集，schema：`#/$defs/paramSpec`；**只允许**下列 6 个键，未知键 → 400）：
+**`params` 值对象**（JSON Schema 子集，schema：`#/$defs/paramSpec`；允许下列 13 个键，其它未知键忽略 + 告警 `unknown_key`，`x-` 开头静默）：
 
 | 键 | 说明 |
 |---|---|
-| `type` | 精确小写 `string` / `integer` / `number` / `boolean`；不写默认 `string`；其它取值（含大写、空白、`null`）→ 400 |
-| `description` | 参数说明（JSON Schema 标准字段）。类型须是字符串（不写 = 无说明；`null` 或非字符串 → 400）。`desc` 别名已移除（出现即 400） |
-| `enum` | 可选取值白名单，须是数组（不写 = 不限制；`null` 或非数组 → 400）；空数组视为未声明 |
-| `minimum` / `maximum` | 数值边界，须是有限数值（不写 = 无边界；`null` / 布尔 / 字符串 / 非有限数 → 400）。只在运行时对 `integer` / `number` 生效（默认开启，见 [配置参考](../reference/config.md) 的 `NPC_VALIDATE_ACTION_ARGS`） |
-| `optional` | 布尔值；`true` 表示该参数不进 `required`；缺省 `false`；`null` 或非布尔 → 400 |
+| `type` | 精确小写 `string` / `integer` / `number` / `boolean`；不写或 `null` 默认 `string`；其它取值（含大写、空白）→ 400 |
+| `description` | 参数说明（JSON Schema 标准字段）。不写或 `null` = 无说明；非字符串 → 400。`desc` 别名已移除（出现即 400） |
+| `enum` | 可选取值白名单，须是数组（不写或 `null` = 不限制；非数组 → 400）；空数组视为未声明 |
+| `minimum` / `maximum` | 数值边界，须是有限数值（不写或 `null` = 无边界；布尔 / 字符串 / 非有限数 → 400）。只对 `integer` / `number` 生效；写在其它类型上**忽略 + 告警 `bound_ignored`** |
+| `exclusiveMinimum` / `exclusiveMaximum` | 开区间边界（`> x` / `< x`），须是有限数值；只对 `integer` / `number` 生效；写在其它类型上忽略 + 告警 `bound_ignored` |
+| `minLength` / `maxLength` | 字符串长度边界，须是非负整数（布尔不算）；只对 `string` 生效；写在其它类型上忽略 + 告警 `bound_ignored`；`minLength > maxLength` 时两者都忽略 + 告警 |
+| `pattern` | 字符串正则（`re.fullmatch` 整串匹配）；须是字符串、≤ 200 字符、可编译、不得含反向引用或嵌套量词（ReDoS 防护，见下）；只对 `string` 生效，写在其它类型上忽略 + 告警 `bound_ignored` |
+| `default` | 默认值（任意 JSON 值；`null` 视为未提供）。**只写进 LLM 工具定义供模型参考；大脑不替 mod 自动补默认值**，也不改变 `required`（缺省值由 mod 自己处理） |
+| `examples` | 示例值数组（不写或 `null` = 无；非数组 → 400）；只写进 LLM 工具定义供模型参考 |
+| `optional` | 布尔值；`true` 表示该参数不进 `required`；缺省 `false`；非布尔 → 400 |
 
+- **运行时宽容、开发期严格**：未知键忽略并写进响应 `warnings`（`x-` 静默）；可选字段写 `null` 视为未提供（`params` / `type` / `description` / `enum` / `minimum` / `maximum` / `optional` / `default` / `examples` / `minLength` / `maxLength` / `pattern` / `exclusiveMinimum` / `exclusiveMaximum` / `execute_url` / `timeout_seconds` 均是）；约束写在不适用的类型上忽略并告警 `bound_ignored`。非 `null` 的错误类型、缺 `description`、`desc` 别名等仍然 400。
+- **`default` / `examples` 不补值**：它们只是给模型参考的 JSON Schema 注解；模型没填的可选参数不会出现在下发给 mod 的 `params` 里。
+- **`pattern` 的 ReDoS 防护**（多层）：声明期限制 pattern ≤ 200 字符、`re.compile` 预编译校验、静态拒绝反向引用（`\1`…`\9`、`(?P=name)`）与嵌套量词（如 `(a+)+`、`(a*)*`、`(a{1,3})+`）；运行期被匹配值超过 256 字符直接判不通过、用 `re.fullmatch` 整串匹配。静态检查无法覆盖所有指数回溯写法，输入长度上限把最坏情况限制在可控范围。
+- **`minLength` / `maxLength` / `pattern` / `exclusiveMinimum` / `exclusiveMaximum` 的调用校验**：在 `NPC_VALIDATE_ACTION_ARGS` 开启（默认）时参与调用前校验，不通过则不下发 mod、回灌错误让模型重发；关闭时只写进工具定义、不做校验。
 - **老字符串参数写法已移除**：`params` 的每个值都必须是对象；写成字符串/数字/数组等一律 400。
 - **`desc` 别名已移除**：动作级与参数级都只认 `description`；任何位置出现 `desc` 一律 400（即使同时给了 `description`）。
-- **严格形态**：不再接受 `null` 宽容值（`params` / `type` / `description` / `enum` / `minimum` / `maximum` / `optional` / `execute_url` 都是「要么不写，要么写对」）；`type` 必须精确小写；`execute_url` 只接受不写或合法 `http(s)` URL。
-- **未知键一律 400**：参数级未知键、动作级未知字段、拼错的键名都会当场 400，不再静默忽略或丢弃。
 - **400 报错口径**：报错信息 MUST 点名 `actions[i]`、动作名与参数名（如 `params.dish`），并给出应改成的正确示例（标准写法对象/字段）。
 
 **成功响应**（200）：
@@ -147,7 +155,7 @@
 ```
 
 - `ok` MUST 为 `true`；`mod` MUST 为去空白后的 mod 标识；`actions` MUST 是按请求顺序列出的动作名数组（保留字也照列）。
-- `protocol_version` MUST 为大脑当前协议版本；`warnings` 为告警数组（元素形状 `{"code": "...", "message": "..."}`，当前恒为空数组，预留给后续扩展）；响应不再包含 `legacy`。
+- `protocol_version` MUST 为大脑当前协议版本；`warnings` 为告警数组（无告警时为空数组 `[]`；元素形状 `{"code": "...", "path": "...", "message": "..."}`，常见 `code`：`unknown_key` / `bound_ignored`）；响应不再包含 `legacy`。
 - 响应 MAY 在后续版本新增字段；mod SHOULD 忽略不认识的响应字段。
 
 **报到副作用**：服务端登记该 mod 的能力清单、`execute_url` 与心跳时间（每次报到覆盖旧登记）。同一 mod 内重名的动作，进工具定义时取**先声明**的那一条。
@@ -198,7 +206,7 @@
 | `call_id` | 大脑生成的动作关联 id（`uuid4().hex`，32 位十六进制），**不复用** LLM 的 tool_call id；mod 回报时可原样带回 |
 
 - 请求方法 MUST 为 `POST`，`Content-Type: application/json`。
-- 同步等待上限为 `NPC_EXECUTE_TIMEOUT`（默认 30 秒）。mod SHOULD 在此时间内回应；预计更久的动作 SHOULD 立即回 `status: "running"`，之后用 `/api/action_result` 回报。
+- 同步等待上限为 `NPC_EXECUTE_TIMEOUT`（默认 30 秒）；动作声明了 `timeout_seconds` 时取 `min(timeout_seconds, NPC_EXECUTE_TIMEOUT)`（超过全局值按全局钳制并记日志）。mod SHOULD 在此时间内回应；预计更久的动作 SHOULD 立即回 `status: "running"`，之后用 `/api/action_result` 回报。
 - 动作工具只在 mod 在线、给了 `execute_url` 时提供给 LLM。
 
 **响应体**（mod → 大脑，schema：`spec/schemas/execute.response.json`）：

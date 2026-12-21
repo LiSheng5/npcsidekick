@@ -133,6 +133,25 @@ CAPS_POSITIVE: List[Tuple[str, Dict[str, Any]]] = [
     ("param_optional_null", _caps([_action("give", "给钱", params={"amount": {
         "optional": None}})])),
     ("execute_url_null", _caps(execute_url=None)),
+    # C1/C2：新参数关键字与动作级 timeout_seconds
+    ("param_new_keywords", _caps([_action("cook", "做饭", timeout_seconds=2.5, params={
+        "dish": {"type": "string", "description": "菜名", "default": "炒饭",
+                 "examples": ["炒饭", "面"], "minLength": 1, "maxLength": 20,
+                 "pattern": "[\\u4e00-\\u9fff]+"},
+        "spice": {"type": "integer", "exclusiveMinimum": 0, "exclusiveMaximum": 6,
+                  "default": 1, "optional": True}})])),
+    ("param_new_keywords_null", _caps([_action("cook", "做饭", params={
+        "dish": {"type": "string", "default": None, "examples": None,
+                 "minLength": None, "maxLength": None, "pattern": None},
+        "spice": {"type": "integer", "exclusiveMinimum": None,
+                  "exclusiveMaximum": None}})])),
+    ("param_keywords_wrong_type", _caps([_action("cook", "做饭", params={
+        "n": {"type": "integer", "minLength": 1, "pattern": "[0-9]+"},
+        "s": {"type": "string", "exclusiveMinimum": 1}})])),
+    ("param_minLength_gt_maxLength", _caps([_action("cook", "做饭", params={
+        "dish": {"type": "string", "minLength": 5, "maxLength": 2}})])),
+    ("action_timeout_seconds", _caps([_action("cook", "做饭", timeout_seconds=20)])),
+    ("action_timeout_seconds_null", _caps([_action("cook", "做饭", timeout_seconds=None)])),
 ]
 
 CAPS_NEGATIVE: List[Tuple[str, Dict[str, Any]]] = [
@@ -193,6 +212,31 @@ CAPS_NEGATIVE: List[Tuple[str, Dict[str, Any]]] = [
     ("execute_url_number", _caps(execute_url=5)),
     ("execute_url_file_scheme", _caps(execute_url="file:///etc/passwd")),
     ("execute_url_no_host", _caps(execute_url="http://")),
+    # C1/C2：新关键字与 timeout_seconds 的错误形态
+    ("param_examples_not_array", _caps([_action("cook", "做饭", params={
+        "dish": {"type": "string", "examples": "x"}})])),
+    ("param_minLength_negative", _caps([_action("cook", "做饭", params={
+        "dish": {"type": "string", "minLength": -1}})])),
+    ("param_minLength_bool", _caps([_action("cook", "做饭", params={
+        "dish": {"type": "string", "minLength": True}})])),
+    ("param_minLength_float", _caps([_action("cook", "做饭", params={
+        "dish": {"type": "string", "minLength": 1.5}})])),
+    ("param_maxLength_negative", _caps([_action("cook", "做饭", params={
+        "dish": {"type": "string", "maxLength": -1}})])),
+    ("param_pattern_number", _caps([_action("cook", "做饭", params={
+        "dish": {"type": "string", "pattern": 5}})])),
+    ("param_pattern_too_long", _caps([_action("cook", "做饭", params={
+        "dish": {"type": "string", "pattern": "a" * 201}})])),
+    ("param_exclusiveMinimum_string", _caps([_action("cook", "做饭", params={
+        "n": {"type": "integer", "exclusiveMinimum": "0"}})])),
+    ("param_exclusiveMinimum_bool", _caps([_action("cook", "做饭", params={
+        "n": {"type": "integer", "exclusiveMinimum": True}})])),
+    ("param_exclusiveMaximum_bool", _caps([_action("cook", "做饭", params={
+        "n": {"type": "integer", "exclusiveMaximum": False}})])),
+    ("action_timeout_zero", _caps([_action("cook", "做饭", timeout_seconds=0)])),
+    ("action_timeout_negative", _caps([_action("cook", "做饭", timeout_seconds=-1)])),
+    ("action_timeout_string", _caps([_action("cook", "做饭", timeout_seconds="5")])),
+    ("action_timeout_bool", _caps([_action("cook", "做饭", timeout_seconds=True)])),
 ]
 
 
@@ -241,10 +285,6 @@ EVENTS_POSITIVE: List[Tuple[str, Dict[str, Any]]] = [
     ("to_npc_phase_interrupted", _ev({**_EVT, "phase": "interrupted"})),
     ("by_player_phase_failed", _ev({**_BY, "phase": "failed"})),
     ("phase_null_default", _ev({**_EVT, "phase": None})),
-    ("to_npc_phase_finished", _ev({**_EVT, "phase": "finished"})),
-    ("to_npc_phase_interrupted", _ev({**_EVT, "phase": "interrupted"})),
-    ("by_player_phase_failed", _ev({**_BY, "phase": "failed"})),
-    ("phase_null_default", _ev({**_EVT, "phase": None})),
     ("top_level_unknown_key", _ev(dict(_EVT), extra=1)),
     ("top_level_x_key", _ev(dict(_EVT), **{"x-note": "private"})),
     ("type_chinese", _ev({**_EVT, "type": "拥抱玩家"})),
@@ -282,8 +322,6 @@ EVENTS_NEGATIVE: List[Tuple[str, Dict[str, Any]]] = [
     ("severity_bool", _ev({**_EVT, "severity": True})),
     ("severity_string", _ev({**_EVT, "severity": "3"})),
     ("visibility_invalid", _ev({**_EVT, "visibility": "hidden"})),
-    ("phase_invalid", _ev({**_EVT, "phase": "done"})),
-    ("phase_number", _ev({**_EVT, "phase": 1})),
     ("phase_invalid", _ev({**_EVT, "phase": "done"})),
     ("phase_number", _ev({**_EVT, "phase": 1})),
     ("visibility_number", _ev({**_EVT, "visibility": 3})),
@@ -325,6 +363,19 @@ def test_events_schema_matches_server(tmp_store, write_persona, make_app_client,
 
 
 # ── 服务端附加约束（schema 表达不了）───────────────────────
+
+def test_pattern_compile_and_redos_are_server_only_constraints(tmp_store, write_persona,
+                                                               make_app_client):
+    """pattern 必须可编译且无 ReDoS 风险：schema 只看类型与长度，服务端 400。"""
+    validator = _validator("capabilities.request")
+    client = make_app_client()
+    for pattern in ("(", "(a+)+", r"(a)\1"):
+        payload = _caps([_action("cook", "做饭", params={
+            "dish": {"type": "string", "pattern": pattern}})])
+        assert validator.is_valid(payload), pattern
+        res = client.post("/api/capabilities", json=payload)
+        assert res.status_code == 400 and "params.dish" in res.json()["detail"], pattern
+
 
 def test_detail_byte_limit_is_server_only_constraint(tmp_store, write_persona, make_app_client):
     """detail 按 UTF-8 序列化后 ≤4096 字节：schema 放行超限对象，服务端 400。"""

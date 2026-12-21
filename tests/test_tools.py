@@ -196,6 +196,125 @@ def test_tool_schema_ignores_bounds_on_non_numeric_types():
     assert fn["parameters"]["properties"]["amount"] == {"type": "integer", "minimum": 1}
 
 
+# ── C1：参数级新增关键字（default / examples / 长度 / pattern / 开区间）──
+
+def test_param_spec_new_keywords_validation():
+    """新关键字的声明形态：合法放行、错误类型 400、null 视为未提供。"""
+    assert tools.param_spec_error({
+        "type": "string", "minLength": 0, "maxLength": 10, "pattern": "[a-z]+",
+        "default": "x", "examples": ["x", "y"]}) is None
+    assert tools.param_spec_error({
+        "type": "integer", "exclusiveMinimum": 0, "exclusiveMaximum": 10,
+        "default": 5}) is None
+    assert tools.param_spec_error({"examples": "x"}) is not None
+    assert tools.param_spec_error({"minLength": -1}) is not None
+    assert tools.param_spec_error({"minLength": True}) is not None
+    assert tools.param_spec_error({"maxLength": 1.5}) is not None
+    assert tools.param_spec_error({"pattern": 5}) is not None
+    assert tools.param_spec_error({"exclusiveMinimum": "0"}) is not None
+    assert tools.param_spec_error({"exclusiveMaximum": False}) is not None
+    for key in ("default", "examples", "minLength", "maxLength", "pattern",
+                "exclusiveMinimum", "exclusiveMaximum"):
+        assert tools.param_spec_error({key: None}) is None, key
+
+
+def test_param_spec_new_keywords_ignored_on_wrong_type():
+    """约束写在不适用的类型上 → 忽略 + bound_ignored（不进工具定义）。"""
+    err, warnings = tools.check_param_spec(
+        {"type": "integer", "minLength": 1, "maxLength": 5, "pattern": "[0-9]+"},
+        "actions[0].params.n")
+    assert err is None
+    assert [w["code"] for w in warnings] == ["bound_ignored"] * 3
+    assert [w["path"] for w in warnings] == [
+        "actions[0].params.n.minLength", "actions[0].params.n.maxLength",
+        "actions[0].params.n.pattern"]
+
+    err, warnings = tools.check_param_spec(
+        {"type": "string", "exclusiveMinimum": 1, "exclusiveMaximum": 9},
+        "actions[0].params.s")
+    assert err is None and [w["code"] for w in warnings] == ["bound_ignored"] * 2
+    assert [w["path"] for w in warnings] == [
+        "actions[0].params.s.exclusiveMinimum", "actions[0].params.s.exclusiveMaximum"]
+
+    # minLength > maxLength：忽略两者 + 告警
+    err, warnings = tools.check_param_spec(
+        {"type": "string", "minLength": 5, "maxLength": 2}, "p")
+    assert err is None
+    assert [w["code"] for w in warnings] == ["bound_ignored"]
+    assert warnings[0]["path"] == "p.minLength"
+
+
+def test_pattern_redos_guard_rejects_unsafe_patterns():
+    """pattern 防 ReDoS：长度 ≤200、拒绝反向引用与嵌套量词、必须能编译。"""
+    for bad in ("(a+)+", "(a*)*", "(a{1,3})+", "((a+))+", "(?:ab+)+"):
+        err = tools.param_spec_error({"type": "string", "pattern": bad})
+        assert err and "嵌套量词" in err, bad
+    for bad in (r"(a)\1", r"(?P<x>a)(?P=x)"):
+        err = tools.param_spec_error({"type": "string", "pattern": bad})
+        assert err and "反向引用" in err, bad
+    too_long = tools.param_spec_error({"type": "string", "pattern": "a" * 201})
+    assert too_long and "200" in too_long
+    assert "正则" in tools.param_spec_error({"type": "string", "pattern": "("})
+    # 常见安全写法放行
+    for good in ("[a-z]+", "(ab)+", "(a+)(b+)", "a+?", "a{2,4}", "\\d{1,3}",
+                 "(?:cat|dog)+"):
+        assert tools.param_spec_error({"type": "string", "pattern": good}) is None, good
+
+
+def test_action_tool_schema_new_keywords_and_fixed_key_order():
+    """新关键字进工具定义，键序固定；timeout_seconds 不进工具定义。"""
+    fn = tools.action_tool_schema({
+        "name": "f", "description": "d", "timeout_seconds": 5,
+        "params": {
+            "name": {"type": "string", "description": "名", "enum": ["a", "b"],
+                     "default": "a", "examples": ["a"], "minLength": 1, "maxLength": 4,
+                     "pattern": "[a-z]+", "optional": True},
+            "score": {"type": "number", "description": "分", "minimum": 0,
+                      "exclusiveMinimum": -1, "maximum": 100, "exclusiveMaximum": 101},
+        }}).to_openai_function()["function"]
+    props = fn["parameters"]["properties"]
+    assert props["name"] == {"type": "string", "description": "名", "enum": ["a", "b"],
+                             "default": "a", "examples": ["a"], "minLength": 1,
+                             "maxLength": 4, "pattern": "[a-z]+"}
+    assert list(props["name"].keys()) == [
+        "type", "description", "enum", "default", "examples",
+        "minLength", "maxLength", "pattern"]
+    assert props["score"] == {"type": "number", "description": "分", "minimum": 0,
+                              "exclusiveMinimum": -1, "maximum": 100,
+                              "exclusiveMaximum": 101}
+    assert list(props["score"].keys()) == [
+        "type", "description", "minimum", "exclusiveMinimum", "maximum",
+        "exclusiveMaximum"]
+    assert "timeout_seconds" not in fn
+
+
+def test_tool_schema_ignores_new_keywords_on_wrong_type():
+    """不适用的新关键字不进工具定义（与声明期忽略同口径）。"""
+    fn = tools.action_tool_schema({
+        "name": "f", "description": "d",
+        "params": {
+            "n": {"type": "integer", "minLength": 1, "maxLength": 5, "pattern": "[0-9]+"},
+            "s": {"type": "string", "exclusiveMinimum": 1, "exclusiveMaximum": 9},
+            "bad": {"type": "string", "minLength": 5, "maxLength": 2,
+                    "pattern": "(a+)+"},
+        }}).to_openai_function()["function"]
+    props = fn["parameters"]["properties"]
+    assert props["n"] == {"type": "integer"}
+    assert props["s"] == {"type": "string"}
+    assert props["bad"] == {"type": "string"}
+
+
+def test_timeout_seconds_error():
+    assert tools.timeout_seconds_error(None) is None
+    assert tools.timeout_seconds_error(0.5) is None
+    assert tools.timeout_seconds_error(5) is None
+    assert tools.timeout_seconds_error(0) is not None
+    assert tools.timeout_seconds_error(-1) is not None
+    assert tools.timeout_seconds_error(True) is not None
+    assert tools.timeout_seconds_error("5") is not None
+    assert tools.timeout_seconds_error(float("inf")) is not None
+
+
 def test_build_tool_definitions_sorted():
     """remember / recall 恒在前，动作按名排序（前缀稳定）。"""
     names = [d["function"]["name"] for d in tools.build_tool_definitions(ACTIONS)]
@@ -324,6 +443,61 @@ def test_validate_action_args_bounds_with_enum_and_non_numeric():
     cleaned, err = tools.validate_action_args(loose, {"note": "随便多长", "flag": True})
     assert err is None
     assert cleaned == {"note": "随便多长", "flag": True}
+
+
+def test_validate_action_args_length_pattern_and_exclusive_bounds():
+    """minLength / maxLength / pattern（fullmatch）/ 开区间边界参与调用校验。"""
+    decl = {"name": "f", "description": "d", "params": {
+        "name": {"type": "string", "minLength": 2, "maxLength": 4, "pattern": "[a-z0-9]+"},
+        "score": {"type": "integer", "exclusiveMinimum": 0, "exclusiveMaximum": 10},
+        "ratio": {"type": "number", "exclusiveMinimum": 0.0, "exclusiveMaximum": 1.0,
+                  "optional": True},
+    }}
+    cleaned, err = tools.validate_action_args(decl, {"name": "abc", "score": 1})
+    assert err is None and cleaned == {"name": "abc", "score": 1}
+    cleaned, err = tools.validate_action_args(decl, {"name": 123, "score": "5"})
+    assert err is None and cleaned == {"name": "123", "score": 5}   # 转型后校验长度/边界
+    _, err = tools.validate_action_args(decl, {"name": "a", "score": 1})
+    assert err and "name" in err and "长度不能小于 2" in err
+    _, err = tools.validate_action_args(decl, {"name": "abcde", "score": 1})
+    assert err and "name" in err and "长度不能大于 4" in err
+    _, err = tools.validate_action_args(decl, {"name": "AB", "score": 1})
+    assert err and "name" in err and "格式不合法" in err
+    _, err = tools.validate_action_args(decl, {"name": "abc", "score": 0})
+    assert err and "score" in err and "必须大于 0" in err
+    _, err = tools.validate_action_args(decl, {"name": "abc", "score": 10})
+    assert err and "score" in err and "必须小于 10" in err
+    _, err = tools.validate_action_args(decl, {"name": "abc", "score": 1, "ratio": 1.0})
+    assert err and "ratio" in err and "必须小于 1.0" in err
+    # pattern 是整串匹配：子串命中不算
+    decl2 = {"name": "f", "description": "d", "params": {
+        "code": {"type": "string", "pattern": "ab"}}}
+    _, err = tools.validate_action_args(decl2, {"code": "xaby"})
+    assert err and "格式不合法" in err
+    cleaned, err = tools.validate_action_args(decl2, {"code": "ab"})
+    assert err is None and cleaned == {"code": "ab"}
+
+
+def test_validate_action_args_pattern_value_length_guard():
+    """被匹配值超过 256 字符直接判不通过（ReDoS 防护），不交给正则引擎。"""
+    decl = {"name": "f", "description": "d", "params": {
+        "code": {"type": "string", "pattern": "[a-z]+"}}}
+    _, err = tools.validate_action_args(decl, {"code": "a" * 257})
+    assert err and "256" in err and "code" in err
+    cleaned, err = tools.validate_action_args(decl, {"code": "a" * 256})
+    assert err is None and cleaned == {"code": "a" * 256}
+
+
+def test_validate_action_args_does_not_fill_defaults():
+    """default 只供模型参考：大脑不自动补默认值，也不改变 required。"""
+    decl = {"name": "f", "description": "d", "params": {
+        "dish": {"type": "string", "default": "炒饭"},
+        "note": {"type": "string", "default": "无", "optional": True},
+    }}
+    _, err = tools.validate_action_args(decl, {"note": "x"})
+    assert err and "缺少必填参数 dish" in err
+    cleaned, err = tools.validate_action_args(decl, {"dish": "面"})
+    assert err is None and cleaned == {"dish": "面"}
 
 
 def test_validate_action_args_optional_ok_and_extra_dropped():
