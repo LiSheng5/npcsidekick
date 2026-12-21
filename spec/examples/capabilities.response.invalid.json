@@ -1,0 +1,12 @@
+{
+  "ok": true,
+  "mod": "sims4",
+  "actions": ["cook"],
+  "protocol_version": "1.0-draft",
+  "warnings": [
+    {
+      "code": "unknown_key",
+      "message": "缺少 path 字段"
+    }
+  ]
+}

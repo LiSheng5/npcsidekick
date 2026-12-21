@@ -1,0 +1,12 @@
+{
+  "ok": true,
+  "accepted": 2,
+  "merged": 1,
+  "warnings": [
+    {
+      "code": "label_truncated",
+      "path": "events[0].label",
+      "message": "label 超过 8 个字符，已截断为「发起拥抱互动」"
+    }
+  ]
+}

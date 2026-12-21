@@ -23,7 +23,7 @@ def test_action_result_does_not_write_memory(tmp_store, write_persona, make_app_
 
     assert res.status_code == 200
     assert res.json() == {"ok": True, "npc_id": "cang", "call_id": "call-x",
-                          "matched": False}
+                          "matched": False, "warnings": []}
     assert memory.load_card("cang", store_dir=tmp_store) == []
 
 
@@ -48,8 +48,51 @@ def test_action_result_unknown_call_id_is_not_matched(tmp_store, write_persona, 
 
     assert res.status_code == 200
     assert res.json() == {"ok": True, "npc_id": "cang", "call_id": "查无此id",
-                          "matched": False}
+                          "matched": False, "warnings": []}
     assert memory.load_card("cang", store_dir=tmp_store) == []
+
+
+def test_action_result_call_id_strips_whitespace(tmp_store, write_persona, make_app_client):
+    """call_id 首尾空白会被归一（精确销账 = 忽略首尾空白后精确匹配）。"""
+    write_persona("cang")
+    client = make_app_client()
+    res = client.post("/api/action_result", json={
+        "npc_id": "cang", "action": "cook", "ok": True, "call_id": "  call-x  "})
+    assert res.status_code == 200
+    assert res.json()["call_id"] == "call-x" and res.json()["matched"] is False
+
+
+def test_action_result_mismatch_still_resolves_with_warning(tmp_store, write_persona,
+                                                            make_app_client, make_provider,
+                                                            caplog):
+    """npc_id / action 与登记条目不一致：仍按 call_id 销账，但响应告警并写日志。"""
+    import logging
+
+    caplog.set_level(logging.WARNING)
+    write_persona("cang")
+    provider = make_provider(turns=[
+        {"text": "", "tool_calls": [{"name": "cook", "arguments": {"dish": "面"}}]},
+        {"text": "行。"},
+    ])
+    executor = FakeExecutor(result={"ok": False, "status": "running", "note": ""})
+    client = make_app_client(provider=provider, executor=executor)
+    client.post("/api/capabilities", json=CAPS)
+    client.post("/api/talk", json={"npc_id": "cang", "message": "做饭", "mod": "mygame"})
+    call_id = executor.calls[0]["payload"]["call_id"]
+    pending = client.app.state.pending
+    assert len(pending) == 1
+
+    res = client.post("/api/action_result", json={
+        "npc_id": "bai", "action": "goto", "ok": True, "call_id": call_id})
+
+    assert res.status_code == 200
+    data = res.json()
+    assert data["matched"] is True and data["call_id"] == call_id
+    assert [w["code"] for w in data["warnings"]] == [
+        "action_result_mismatch", "action_result_mismatch"]
+    assert [w["path"] for w in data["warnings"]] == ["npc_id", "action"]
+    assert len(pending) == 0                          # 仍按 call_id 销账
+    assert "action_result_mismatch" in caplog.text
 
 
 def test_action_result_missing_call_id_400(tmp_store, write_persona, make_app_client):
@@ -105,7 +148,7 @@ def test_action_result_call_id_match_does_not_mix_same_action(tmp_store, write_p
     res = client.post("/api/action_result", json={
         "npc_id": "cang", "action": "cook", "ok": True, "call_id": second_id})
     assert res.json() == {"ok": True, "npc_id": "cang", "call_id": second_id,
-                          "matched": True}
+                          "matched": True, "warnings": []}
     assert [info["call_id"] for info in pending.alive("cang")] == [first_id]
 
     res = client.post("/api/action_result", json={

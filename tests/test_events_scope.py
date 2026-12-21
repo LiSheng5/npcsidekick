@@ -23,7 +23,7 @@ def by_player(type_: str = "cook_started", **kw) -> dict:
 
 
 def _rec(store_dir, raws, now, game="default", save_id="default"):
-    return events.record_events(events.validate_events(raws), store_dir=store_dir,
+    return events.record_events(events.validate_events(raws)[0], store_dir=store_dir,
                                 now=now, game=game, save_id=save_id)
 
 

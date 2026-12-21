@@ -24,9 +24,12 @@ EXAMPLE_DIR = ROOT / "spec" / "examples"
 
 SCHEMA_NAMES = (
     "capabilities.request",
+    "capabilities.response",
     "execute.request",
     "execute.response",
     "events.request",
+    "events.response",
+    "action_result.response",
     "sse.delta",
     "sse.action",
     "sse.audio",
@@ -104,6 +107,32 @@ CAPS_POSITIVE: List[Tuple[str, Dict[str, Any]]] = [
     ("param_optional_false", _caps([_action("give", "给钱", params={"amount": {
         "type": "string", "optional": False}})])),
     ("multiple_actions", _caps([_action(), _action("goto", "走到某地", params={})])),
+    # 运行时宽容（A2/A3）：未知键忽略 + warning、x- 静默、可选字段 null 视为未提供
+    ("top_level_unknown_key", _caps(extra=1)),
+    ("top_level_x_key", _caps(**{"x-meta": {"v": 1}})),
+    ("action_unknown_field", _caps([_action("cook", "做饭", cooldown=30)])),
+    ("action_x_field", _caps([_action("cook", "做饭", **{"x-cooldown": 30})])),
+    ("action_unknown_execute_url", _caps([
+        {"name": "cook", "description": "做饭",
+         "execute_url": "http://127.0.0.1:1/execute"}])),
+    ("params_null", _caps([_action(params=None)])),
+    ("param_unknown_key", _caps([_action("give", "给钱", params={"amount": {
+        "type": "string", "x-custom": True}})])),
+    ("param_unknown_key_plain", _caps([_action("give", "给钱", params={"amount": {
+        "type": "string", "unit": "元"}})])),
+    ("param_type_null", _caps([_action("give", "给钱", params={"amount": {
+        "type": None}})])),
+    ("param_description_null", _caps([_action("give", "给钱", params={"amount": {
+        "description": None}})])),
+    ("param_enum_null", _caps([_action("give", "给钱", params={"amount": {
+        "enum": None}})])),
+    ("param_minimum_null", _caps([_action("give", "给钱", params={"amount": {
+        "minimum": None}})])),
+    ("param_maximum_null", _caps([_action("give", "给钱", params={"amount": {
+        "maximum": None}})])),
+    ("param_optional_null", _caps([_action("give", "给钱", params={"amount": {
+        "optional": None}})])),
+    ("execute_url_null", _caps(execute_url=None)),
 ]
 
 CAPS_NEGATIVE: List[Tuple[str, Dict[str, Any]]] = [
@@ -130,18 +159,11 @@ CAPS_NEGATIVE: List[Tuple[str, Dict[str, Any]]] = [
     ("action_desc_alias_only", _caps([{"name": "cook", "desc": "做饭"}])),
     ("action_desc_alias_with_description", _caps([
         {"name": "cook", "desc": "旧", "description": "新"}])),
-    ("action_unknown_field", _caps([{"name": "cook", "description": "做饭", "extra": 1}])),
-    ("action_unknown_field_execute_url", _caps([
-        {"name": "cook", "description": "做饭",
-         "execute_url": "http://127.0.0.1:1/execute"}])),
-    ("params_null", _caps([_action(params=None)])),
     ("params_not_object", _caps([_action(params="x")])),
     ("params_array", _caps([_action(params=[])])),
     ("param_spec_string_legacy", _caps([_action(params={"dish": "菜名"})])),
     ("param_spec_number", _caps([_action(params={"dish": 123})])),
     ("param_spec_null", _caps([_action(params={"dish": None})])),
-    ("param_unknown_key", _caps([_action("give", "给钱", params={"amount": {
-        "type": "string", "x-custom": True}})])),
     ("param_desc_alias_only", _caps([_action("give", "给钱", params={"amount": {
         "desc": "金额"}})])),
     ("param_desc_alias_with_description", _caps([_action("give", "给钱", params={
@@ -150,8 +172,6 @@ CAPS_NEGATIVE: List[Tuple[str, Dict[str, Any]]] = [
         "type": "STRING"}})])),
     ("param_type_with_spaces", _caps([_action("give", "给钱", params={"amount": {
         "type": " string "}})])),
-    ("param_type_null", _caps([_action("give", "给钱", params={"amount": {
-        "type": None}})])),
     ("param_type_invalid", _caps([_action("give", "给钱", params={"amount": {
         "type": "money"}})])),
     ("param_enum_not_array", _caps([_action("give", "给钱", params={"amount": {
@@ -160,25 +180,16 @@ CAPS_NEGATIVE: List[Tuple[str, Dict[str, Any]]] = [
         "enum": None}})])),
     ("param_description_number", _caps([_action("give", "给钱", params={"amount": {
         "description": 5}})])),
-    ("param_description_null", _caps([_action("give", "给钱", params={"amount": {
-        "description": None}})])),
     ("param_minimum_string", _caps([_action("give", "给钱", params={"amount": {
         "minimum": "1"}})])),
     ("param_minimum_bool", _caps([_action("give", "给钱", params={"amount": {
         "minimum": True}})])),
-    ("param_minimum_null", _caps([_action("give", "给钱", params={"amount": {
-        "minimum": None}})])),
     ("param_maximum_bool", _caps([_action("give", "给钱", params={"amount": {
         "maximum": False}})])),
-    ("param_maximum_null", _caps([_action("give", "给钱", params={"amount": {
-        "maximum": None}})])),
     ("param_optional_string", _caps([_action("give", "给钱", params={"amount": {
         "optional": "yes"}})])),
-    ("param_optional_null", _caps([_action("give", "给钱", params={"amount": {
-        "optional": None}})])),
     ("execute_url_empty", _caps(execute_url="")),
     ("execute_url_whitespace", _caps(execute_url="   ")),
-    ("execute_url_null", _caps(execute_url=None)),
     ("execute_url_number", _caps(execute_url=5)),
     ("execute_url_file_scheme", _caps(execute_url="file:///etc/passwd")),
     ("execute_url_no_host", _caps(execute_url="http://")),
@@ -225,6 +236,9 @@ EVENTS_POSITIVE: List[Tuple[str, Dict[str, Any]]] = [
     ("severity_zero", _ev({**_EVT, "severity": 0})),
     ("severity_nine", _ev({**_EVT, "severity": 9})),
     ("label_8_chars", _ev({**_EVT, "label": "一二三四五六七八"})),
+    ("label_9_chars_truncated", _ev({**_EVT, "label": "一二三四五六七八九"})),
+    ("top_level_unknown_key", _ev(dict(_EVT), extra=1)),
+    ("top_level_x_key", _ev(dict(_EVT), **{"x-note": "private"})),
     ("type_chinese", _ev({**_EVT, "type": "拥抱玩家"})),
     ("npc_id_chinese", _ev({**_EVT, "npc_id": "苍"})),
     ("type_punctuation_set", _ev({**_EVT, "type": "cook.meal-x_1"})),
@@ -259,7 +273,6 @@ EVENTS_NEGATIVE: List[Tuple[str, Dict[str, Any]]] = [
     ("severity_float", _ev({**_EVT, "severity": 1.5})),
     ("severity_bool", _ev({**_EVT, "severity": True})),
     ("severity_string", _ev({**_EVT, "severity": "3"})),
-    ("label_9_chars", _ev({**_EVT, "label": "一二三四五六七八九"})),
     ("visibility_invalid", _ev({**_EVT, "visibility": "hidden"})),
     ("visibility_number", _ev({**_EVT, "visibility": 3})),
     ("to_npc_missing_npc_id", _ev({k: v for k, v in _EVT.items() if k != "npc_id"})),
@@ -352,6 +365,39 @@ def test_unicode_regex_note_chinese_type_accepted_by_both(tmp_store, write_perso
 
     assert validator.is_valid(payload)
     assert make_app_client().post("/api/events", json=payload).status_code == 200
+
+
+# ── 响应 schema：真实响应必须通过（warnings 形态 code / path / message）──
+
+def test_capabilities_response_matches_schema(tmp_store, write_persona, make_app_client):
+    validator = _validator("capabilities.response")
+    client = make_app_client()
+    res = client.post("/api/capabilities", json=_caps([_action("cook", "做饭", cooldown=30)]))
+    assert res.status_code == 200
+    data = res.json()
+    assert validator.is_valid(data)
+    assert data["warnings"][0]["code"] == "unknown_key"
+    assert set(data["warnings"][0]) == {"code", "path", "message"}
+
+
+def test_events_response_matches_schema(tmp_store, write_persona, make_app_client):
+    validator = _validator("events.response")
+    client = make_app_client()
+    payload = _ev({**_EVT, "label": "超过八个字符的名字"}, extra=1)
+    res = client.post("/api/events", json=payload)
+    assert res.status_code == 200
+    data = res.json()
+    assert validator.is_valid(data)
+    assert [w["code"] for w in data["warnings"]] == ["unknown_key", "label_truncated"]
+
+
+def test_action_result_response_matches_schema(tmp_store, write_persona, make_app_client):
+    validator = _validator("action_result.response")
+    client = make_app_client()
+    res = client.post("/api/action_result", json={
+        "npc_id": "cang", "action": "cook", "ok": True, "call_id": "abc"})
+    assert res.status_code == 200
+    assert validator.is_valid(res.json())
 
 
 # ── openapi.json：可重复生成 + 端点覆盖 ────────────────────

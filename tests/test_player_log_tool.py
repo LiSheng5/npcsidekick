@@ -64,7 +64,7 @@ def _seed(store_dir, now, count=3, prefix="k"):
                     "label": f"行为{i}", "summary": f"玩家做了第{i}件事",
                     "merge_key": f"{prefix}{i}", "witnesses": ["cang"],
                     "location": "厨房" if i % 2 == 0 else None})
-    events.record_events(events.validate_events(evs), store_dir=store_dir, now=now)
+    events.record_events(events.validate_events(evs)[0], store_dir=store_dir, now=now)
 
 
 def test_run_check_player_log_defaults(tmp_store):
@@ -96,8 +96,8 @@ def test_run_check_player_log_count_suffix(tmp_store):
     now = time.time()
     ev = {"kind": "by_player", "type": "cook_started", "label": "开始做饭",
           "summary": "玩家开始做饭", "merge_key": "c", "witnesses": ["cang"]}
-    events.record_events(events.validate_events([ev]), store_dir=tmp_store, now=now - 60)
-    events.record_events(events.validate_events([ev]), store_dir=tmp_store,
+    events.record_events(events.validate_events([ev])[0], store_dir=tmp_store, now=now - 60)
+    events.record_events(events.validate_events([ev])[0], store_dir=tmp_store,
                          now=now - 30)                   # 同键合并 → count=2
     res = tools.run_tool("check_player_log", {}, "cang", store_dir=tmp_store)
     assert "玩家开始做饭 ×2" in res.data
@@ -159,7 +159,7 @@ def test_run_check_player_log_visibility_filter(tmp_store):
          "witnesses": ["bai"]},
         {"kind": "by_player", "type": "open", "summary": "公开的", "merge_key": "p",
          "visibility": "public"},
-    ]), store_dir=tmp_store, now=now)
+    ])[0], store_dir=tmp_store, now=now)
     res = tools.run_tool("check_player_log", {}, "cang", store_dir=tmp_store)
     assert "我目击的" in res.data and "公开的" in res.data
     assert "别人目击的" not in res.data                  # 非目击且非公开 → 查不到

@@ -116,23 +116,25 @@ def test_mock_capabilities_strict_validation(brain):
         assert param_desc.status_code == 400
         assert "params.dish" in param_desc.json()["detail"] and "description" in param_desc.json()["detail"]
 
+        # 宽容项与真实大脑同口径：未知键忽略 + warning、x- 静默、null 视为未提供
         unknown_action_key = client.post("/api/capabilities", json={
             "mod": "old", "protocol_version": protocol.PROTOCOL_VERSION,
             "actions": [{"name": "cook", "description": "做饭", "cooldown": 30}]})
-        assert unknown_action_key.status_code == 400
-        assert "cooldown" in unknown_action_key.json()["detail"]
+        assert unknown_action_key.status_code == 200
+        assert [w["code"] for w in unknown_action_key.json()["warnings"]] == ["unknown_key"]
+        assert unknown_action_key.json()["warnings"][0]["path"] == "actions[0].cooldown"
 
         unknown_param_key = client.post("/api/capabilities", json={
             "mod": "old", "protocol_version": protocol.PROTOCOL_VERSION,
             "actions": [{"name": "cook", "description": "做饭",
                          "params": {"dish": {"type": "string", "x-custom": True}}}]})
-        assert unknown_param_key.status_code == 400
-        assert "x-custom" in unknown_param_key.json()["detail"]
+        assert unknown_param_key.status_code == 200
+        assert unknown_param_key.json()["warnings"] == []       # x- 静默
 
         null_params = client.post("/api/capabilities", json={
             "mod": "old", "protocol_version": protocol.PROTOCOL_VERSION,
             "actions": [{"name": "cook", "description": "做饭", "params": None}]})
-        assert null_params.status_code == 400
+        assert null_params.status_code == 200
 
         empty_url = client.post("/api/capabilities", json={
             "mod": "old", "protocol_version": protocol.PROTOCOL_VERSION,
@@ -198,12 +200,15 @@ def test_mock_talk_validation(brain):
         assert client.post("/api/talk", json={"message": "hi"}).status_code == 400
         assert client.post("/api/talk", content=b"{bad",
                            headers={"Content-Type": "application/json"}).status_code == 400
-        # 可选字段与真实大脑同口径：写了必须是标准类型
-        for extra in ({"mod": 123}, {"save_id": None}, {"save_id": "bad/存档"},
-                      {"channel": "x"}, {"channel": None}, {"voice": "false"},
-                      {"voice": 1}, {"voice": None}):
+        # 可选字段与真实大脑同口径：null 视为未提供；非 null 写错类型仍 400
+        for extra in ({"mod": 123}, {"save_id": "bad/存档"},
+                      {"channel": "x"}, {"voice": "false"}, {"voice": 1}):
             assert client.post("/api/talk", json={
                 "npc_id": "cang", "message": "hi", **extra}).status_code == 400, extra
+        for extra in ({"save_id": None}, {"channel": None}, {"voice": None},
+                      {"mod": None}, {"observation": None}):
+            assert client.post("/api/talk", json={
+                "npc_id": "cang", "message": "hi", **extra}).status_code == 200, extra
         assert client.post("/api/talk", json={
             "npc_id": "cang", "message": "hi", "voice": False,
             "channel": "play", "save_id": "slot1"}).status_code == 200
@@ -216,7 +221,7 @@ def test_mock_action_result_and_events(brain):
             "npc_id": "cang", "action": "cook", "ok": True, "call_id": "abc"})
         assert res.status_code == 200
         assert res.json() == {"ok": True, "npc_id": "cang", "call_id": "abc",
-                              "matched": False}
+                              "matched": False, "warnings": []}
         assert client.post("/api/action_result", json={
             "npc_id": "cang", "action": "cook", "ok": True}).status_code == 400   # 缺 call_id
         assert client.post("/api/action_result", json={
@@ -229,7 +234,7 @@ def test_mock_action_result_and_events(brain):
              "witnesses": ["cang"]},
         ]})
         assert valid.status_code == 200
-        assert valid.json() == {"ok": True, "accepted": 2, "merged": 0}
+        assert valid.json() == {"ok": True, "accepted": 2, "merged": 0, "warnings": []}
 
         # 复用 events.validate_events：非法批次同样 400 整批拒绝
         invalid = client.post("/api/events", json={"events": [

@@ -1,0 +1,13 @@
+{
+  "ok": true,
+  "mod": "sims4",
+  "actions": ["cook", "give"],
+  "protocol_version": "1.0-draft",
+  "warnings": [
+    {
+      "code": "unknown_key",
+      "path": "actions[0].cooldown",
+      "message": "未知键「cooldown」已忽略（允许的字段：name / description / params）"
+    }
+  ]
+}

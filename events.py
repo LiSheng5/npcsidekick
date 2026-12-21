@@ -31,6 +31,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from core import config
 from core.logging_config import log
 from core.paths import require_npc_id, resolve_store, valid_npc_id
+from core.warnings import CODE_LABEL_TRUNCATED, make_warning
 
 DB_NAME = "events.db"
 DEFAULT_GAME = "default"
@@ -297,7 +298,8 @@ def _opt_text(index: int, raw: Dict[str, Any], key: str, max_chars: int) -> Opti
     return value
 
 
-def _validate_one(index: int, raw: Any) -> Dict[str, Any]:
+def _validate_one(index: int, raw: Any,
+                  warnings: List[Dict[str, str]]) -> Dict[str, Any]:
     if not isinstance(raw, dict):
         _bad(index, "", "必须是对象")
     kind = raw.get("kind")
@@ -317,15 +319,22 @@ def _validate_one(index: int, raw: Any) -> Dict[str, Any]:
     severity = raw.get("severity")
     if severity is None:
         severity = 3
-    if isinstance(severity, bool) or not isinstance(severity, int) or not 0 <= severity <= 9:
-        _bad(index, "severity", "必须是 0-9 的整数")
+    if isinstance(severity, bool):
+        _bad(index, "severity", "不能是 true/false，必须是 0–9 的整数")
+    if not isinstance(severity, int) or not 0 <= severity <= 9:
+        _bad(index, "severity", "必须是 0–9 的整数")
 
     label = raw.get("label")
     if label is not None:
         if not isinstance(label, str) or not label.strip():
-            label = None                       # 空白按缺省（展示时回落 type）
+            label = None                       # 空白 / 非字符串按缺省（展示时回落 type）
         elif len(label) > _MAX_LABEL_CHARS:
-            _bad(index, "label", f"超过 {_MAX_LABEL_CHARS} 个字符")
+            # 超长不再整批 400：截断到 8 字符并告警（运行时宽容、开发期严格）
+            truncated = label[:_MAX_LABEL_CHARS]
+            warnings.append(make_warning(
+                CODE_LABEL_TRUNCATED, f"events[{index}].label",
+                f"label 超过 {_MAX_LABEL_CHARS} 个字符，已截断为「{truncated}」"))
+            label = truncated
 
     visibility = raw.get("visibility")
     if visibility is None:
@@ -375,14 +384,21 @@ def _validate_one(index: int, raw: Any) -> Dict[str, Any]:
     }
 
 
-def validate_events(raw: Any) -> List[Dict[str, Any]]:
-    """POST 载荷里的 events 数组 → 归一化列表；任何一条非法 → ValueError
-    （消息指明 `events[i].字段`，server 转 400，整批不落库）。"""
+def validate_events(raw: Any
+                    ) -> Tuple[List[Dict[str, Any]], List[Dict[str, str]]]:
+    """POST 载荷里的 events 数组 → (归一化列表, warnings)；任何一条非法 → ValueError
+    （消息指明 `events[i].字段`，server 转 400，整批不落库）。
+
+    宽容项（不拒绝、写 warnings）：label 超过 8 字符 → 截断到 8 字符并告警
+    `label_truncated`。
+    """
     if not isinstance(raw, list) or not 1 <= len(raw) <= _MAX_EVENTS_PER_POST:
         got = len(raw) if isinstance(raw, list) else "非数组"
         raise ValueError(f"字段 events 必须是 1-{_MAX_EVENTS_PER_POST} 条的数组"
                          f"（收到 {got}）")
-    return [_validate_one(i, ev) for i, ev in enumerate(raw)]
+    warnings: List[Dict[str, str]] = []
+    normalized = [_validate_one(i, ev, warnings) for i, ev in enumerate(raw)]
+    return normalized, warnings
 
 
 # ── 写入（整批单事务；合并规则见任务书 §4）───────────────────

@@ -61,6 +61,8 @@ from core.llm_runtime import (
 from core.logging_config import log
 from core.paths import Paths, default_paths, valid_npc_id
 from core.personas import PersonaError, persona_ids, persona_path, read_persona
+from core.warnings import (CODE_ACTION_RESULT_MISMATCH, make_warning,
+                           unknown_key_warnings)
 from http_util import json_body
 from pending import PendingActions
 
@@ -292,6 +294,10 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
     @app.post("/api/capabilities")
     async def capabilities(request: Request):
         body = await json_body(request)
+        # 未知键 → 忽略 + warning（x- 开头静默）；运行时宽容、开发期严格
+        warnings: List[Dict[str, str]] = unknown_key_warnings(
+            body, ("mod", "protocol_version", "execute_url", "actions"),
+            hint="允许的字段：mod / protocol_version / execute_url / actions")
         mod = _require_text(body, "mod")
 
         # 协议版本必填：解析不出主版本 / 主版本不兼容 → 直接 400（v1 草案期已收紧）
@@ -321,10 +327,10 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
                         f"{protocol.PROTOCOL_MAJOR} 不兼容（大脑协议版本为 "
                         f"{protocol.PROTOCOL_VERSION}）"))
 
-        # execute_url：只接受不写或合法 http(s) URL；null / 空串 / 非字符串一律 400
+        # execute_url：可选；null 视为未提供；非 null 必须是合法 http(s) URL
         execute_url: Optional[str] = None
-        if "execute_url" in body:
-            raw_url = body.get("execute_url")
+        raw_url = body.get("execute_url")
+        if raw_url is not None:
             if not isinstance(raw_url, str):
                 raise HTTPException(
                     status_code=400,
@@ -357,12 +363,10 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
                     detail=(f'actions[{i}]（动作 "{action_name}"）使用了已移除的 desc 别名，'
                             f'请改用 description（例如 {{"name": "{action_name}", '
                             f'"description": "做什么"}}）'))
-            unknown = sorted(set(action) - {"name", "description", "params"})
-            if unknown:
-                raise HTTPException(
-                    status_code=400,
-                    detail=(f'actions[{i}]（动作 "{action_name}"）包含未知字段 '
-                            f"{'、'.join(unknown)}（允许的字段：name / description / params）"))
+            # 未知字段 → 忽略 + warning（x- 开头静默）
+            warnings.extend(unknown_key_warnings(
+                action, ("name", "description", "params"), prefix=f"actions[{i}]",
+                hint="允许的字段：name / description / params"))
             desc = tools.action_desc(action)
             if not desc.strip():
                 raise HTTPException(
@@ -370,14 +374,18 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
                     detail=(f'actions[{i}]（动作 "{action_name}"）缺少 description：'
                             f'必须提供非空字符串（例如 {{"name": "{action_name}", '
                             f'"description": "做什么"}}）'))
-            params = action.get("params", {})
+            params = action.get("params")
+            if params is None:                 # 可选字段写 null → 视为未提供（无参数）
+                params = {}
             if not isinstance(params, dict):
                 raise HTTPException(
                     status_code=400,
                     detail=(f'actions[{i}]（动作 "{action_name}"）的 params 必须是对象'
                             f"（不写或写 {{}} 表示无参数）"))
             for key, spec in params.items():
-                problem = tools.param_spec_error(spec)
+                problem, spec_warnings = tools.check_param_spec(
+                    spec, f"actions[{i}].params.{key}")
+                warnings.extend(spec_warnings)
                 if problem:
                     raise HTTPException(
                         status_code=400,
@@ -388,21 +396,30 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
 
         ctx.registry.declare(mod, clean, execute_url=execute_url)
         log.info("capabilities_declared", mod=mod, actions=len(clean),
-                 execute_url=bool(execute_url))
+                 execute_url=bool(execute_url), warnings=len(warnings))
         return {"ok": True, "mod": mod, "actions": [a["name"] for a in clean],
                 "protocol_version": protocol.PROTOCOL_VERSION,
-                "warnings": []}
+                "warnings": warnings}
 
     @app.post("/api/talk")
     async def talk(request: Request):
         body = await json_body(request)
+        # 未知键 → 忽略 + warning：/api/talk 是 SSE，没有 JSON 响应体可带 warnings，
+        # 所以只记结构化日志（不改协议；x- 开头静默）
+        for w in unknown_key_warnings(
+                body, ("npc_id", "message", "observation", "mod", "save_id",
+                       "channel", "voice"),
+                hint="允许的字段：npc_id / message / observation / mod / save_id / channel / voice"):
+            log.warning("request_warning", endpoint="/api/talk",
+                        code=w["code"], path=w["path"], message=w["message"])
         npc_id = _require_npc_id(_require_text(body, "npc_id"))
         message = _require_text(body, "message")
+        # 可选字段写 null → 视为未提供（observation 为 null 时下游按空观测处理）
         observation = body.get("observation")
-        # mod：可选；不写 = 不带；写了必须是字符串（null / 数字等 → 400）；空白视为未带
+        # mod：可选；不写 / null = 不带；非 null 必须是字符串；空白视为未带
         mod = None
-        if "mod" in body:
-            raw_mod = body["mod"]
+        raw_mod = body.get("mod")
+        if raw_mod is not None:
             if not isinstance(raw_mod, str):
                 raise HTTPException(status_code=400,
                                     detail="字段 mod 必须是字符串（不写表示不带 mod）")
@@ -411,31 +428,33 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
                 ctx.registry.touch(mod)
 
         persona = load_persona(ctx.persona_dir, npc_id)
-        # save_id：可选；不写缺省 default；写了必须是字符串（null / 非字符串 → 400），再按 id 规则校验
-        if "save_id" in body:
-            raw_save_id = body["save_id"]
+        # save_id：可选；不写 / null 缺省 default；非 null 必须是合法字符串
+        raw_save_id = body.get("save_id")
+        if raw_save_id is None:
+            save_id = events.DEFAULT_SAVE_ID
+        else:
             if not isinstance(raw_save_id, str):
                 raise HTTPException(status_code=400,
                                     detail="字段 save_id 必须是字符串（不写使用 default）")
             save_id = _parse_save_id(raw_save_id)
-        else:
-            save_id = events.DEFAULT_SAVE_ID
-        # 对话通道：缺省 main；写了只能是 main（主对话）或 play（控制台试对话独立窗口）
-        if "channel" in body:
-            channel = body["channel"]
-            if not isinstance(channel, str) or channel not in chatlog.CHANNELS:
-                raise HTTPException(status_code=400,
-                                    detail=f"channel 只能是 {' / '.join(chatlog.CHANNELS)}")
-        else:
+        # 对话通道：缺省 main；不写 / null = main；非 null 只能是 main 或 play
+        raw_channel = body.get("channel")
+        if raw_channel is None:
             channel = chatlog.CHANNEL_MAIN
-        # voice：可选布尔；不写 = false；不再按真值强转（字符串 / 数字 / null 一律 400）
-        if "voice" in body:
-            wants_voice = body["voice"]
-            if not isinstance(wants_voice, bool):
-                raise HTTPException(status_code=400,
-                                    detail="字段 voice 必须是布尔值（true / false）")
+        elif not isinstance(raw_channel, str) or raw_channel not in chatlog.CHANNELS:
+            raise HTTPException(status_code=400,
+                                detail=f"channel 只能是 {' / '.join(chatlog.CHANNELS)}")
         else:
+            channel = raw_channel
+        # voice：可选布尔；不写 / null = false；非 null 必须是布尔值（不做真值强转）
+        raw_voice = body.get("voice")
+        if raw_voice is None:
             wants_voice = False
+        elif not isinstance(raw_voice, bool):
+            raise HTTPException(status_code=400,
+                                detail="字段 voice 必须是布尔值（true / false）")
+        else:
+            wants_voice = raw_voice
         # 动作要"能执行"才进 LLM 的工具定义：合并所有在线 + 给了执行接口的 mod。
         # 单 mod → 裸动作名（兼容）；多 mod → `mod__action`，每条动作自带 execute_url / mod
         # 由 turn 按条目路由（协议 §1/§3）。请求里的 mod 只用于心跳与事件按 game 过滤。
@@ -485,15 +504,39 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
             # 只刷新已报到过的 mod；不带 mod 就不猜是哪一个。
             ctx.registry.touch(mod_value)
 
-        matched = ctx.pending_actions.resolve(call_id) is not None
-        if not matched:
+        # 按 call_id 精确销账（call_id 首尾空白已在上方归一，见 docs/spec/protocol.md §3.4）。
+        # npc_id / action 与登记条目不一致时仍按 call_id 销账（不丢真实执行结果），
+        # 只告警（action_result_mismatch）并写日志。
+        entry = ctx.pending_actions.resolve(call_id)
+        matched = entry is not None
+        warnings: List[Dict[str, str]] = []
+        if matched:
+            mismatched: List[str] = []
+            if entry.get("npc_id") != npc_id:
+                mismatched.append("npc_id")
+                warnings.append(make_warning(
+                    CODE_ACTION_RESULT_MISMATCH, "npc_id",
+                    f"npc_id 与登记条目不一致（登记为 {entry.get('npc_id')!r}，"
+                    f"回报为 {npc_id!r}）；仍按 call_id 销账"))
+            if entry.get("action") != action:
+                mismatched.append("action")
+                warnings.append(make_warning(
+                    CODE_ACTION_RESULT_MISMATCH, "action",
+                    f"action 与登记条目不一致（登记为 {entry.get('action')!r}，"
+                    f"回报为 {action!r}）；仍按 call_id 销账"))
+            if mismatched:
+                log.warning("action_result_mismatch", call_id=call_id, npc_id=npc_id,
+                            action=action, registered_npc_id=entry.get("npc_id"),
+                            registered_action=entry.get("action"), fields=mismatched)
+        else:
             log.warning("action_result_unmatched", npc_id=npc_id, action=action,
                         call_id=call_id)
 
         await ctx.expire_pending_actions()  # 每个回报到达顺手清理过期待定动作（§4）
         log.info("action_result_received", npc_id=npc_id, action=action, ok=ok,
-                 matched=matched, call_id=call_id)
-        return {"ok": True, "npc_id": npc_id, "call_id": call_id, "matched": matched}
+                 matched=matched, call_id=call_id, warnings=len(warnings))
+        return {"ok": True, "npc_id": npc_id, "call_id": call_id, "matched": matched,
+                "warnings": warnings}
 
 
 def _routes_events(app: FastAPI, ctx: _GameCtx) -> None:
@@ -507,6 +550,9 @@ def _routes_events(app: FastAPI, ctx: _GameCtx) -> None:
         数据库异常 → 整批回滚并回明确 5xx，不得假成功。`mod` 可选，带上即刷新心跳。
         """
         body = await json_body(request)
+        warnings: List[Dict[str, str]] = unknown_key_warnings(
+            body, ("mod", "save_id", "events"),
+            hint="允许的字段：mod / save_id / events")
         mod = body.get("mod")
         if mod is not None and not isinstance(mod, str):
             raise HTTPException(status_code=400, detail="字段 mod 必须是字符串")
@@ -516,9 +562,10 @@ def _routes_events(app: FastAPI, ctx: _GameCtx) -> None:
         game = mod_value or events.DEFAULT_GAME
         save_id = _parse_save_id(body.get("save_id"))
         try:
-            normalized = events.validate_events(body.get("events"))
+            normalized, event_warnings = events.validate_events(body.get("events"))
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        warnings.extend(event_warnings)
         try:
             accepted, merged = await asyncio.to_thread(
                 events.record_events, normalized, store_dir=ctx.store_dir,
@@ -529,8 +576,9 @@ def _routes_events(app: FastAPI, ctx: _GameCtx) -> None:
             raise HTTPException(status_code=500,
                                 detail="事件写入失败，整批已回滚") from exc
         log.info("events_recorded", accepted=accepted, merged=merged,
-                 mod=mod_value, game=game, save_id=save_id)
-        return {"ok": True, "accepted": accepted, "merged": merged}
+                 mod=mod_value, game=game, save_id=save_id, warnings=len(warnings))
+        return {"ok": True, "accepted": accepted, "merged": merged,
+                "warnings": warnings}
 
     @app.get("/api/events")
     async def get_events(request: Request):
@@ -559,7 +607,7 @@ def _routes_events(app: FastAPI, ctx: _GameCtx) -> None:
         rows = await asyncio.to_thread(events.list_events, kind, npc_id,
                                        limit, ctx.store_dir,
                                        game=game, save_id=save_id)
-        return {"ok": True, "kind": kind, "events": rows}
+        return {"ok": True, "kind": kind, "events": rows, "warnings": []}
 
 
 def _routes_status(app: FastAPI, ctx: _GameCtx) -> None:

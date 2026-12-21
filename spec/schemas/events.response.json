@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "POST /api/events 成功响应",
+  "description": "事件写入成功（200）。warnings 为告警数组（无告警为空数组 []），元素形如 {code, path, message}；例如 label 超过 8 字符被截断时给 label_truncated。",
+  "type": "object",
+  "required": ["ok", "accepted", "merged", "warnings"],
+  "properties": {
+    "ok": {"const": true},
+    "accepted": {"type": "integer", "minimum": 1, "maximum": 50, "description": "输入条数"},
+    "merged": {"type": "integer", "minimum": 0, "description": "发生合并的条数"},
+    "warnings": {"$ref": "#/$defs/warnings"}
+  },
+  "$defs": {
+    "warning": {
+      "type": "object",
+      "required": ["code", "path", "message"],
+      "properties": {
+        "code": {"type": "string", "pattern": "\\S", "description": "告警代码，如 label_truncated / unknown_key"},
+        "path": {"type": "string", "description": "请求体里的位置，如 events[0].label；顶层键就是键名"},
+        "message": {"type": "string", "description": "给人看的一句说明"}
+      }
+    },
+    "warnings": {"type": "array", "items": {"$ref": "#/$defs/warning"}}
+  }
+}

@@ -42,6 +42,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from core import protocol                          # noqa: E402
+from core.warnings import unknown_key_warnings     # noqa: E402
 
 import events as events_mod                        # noqa: E402
 import tools                                       # noqa: E402
@@ -115,7 +116,11 @@ def _protocol_version_error(raw_version: Any) -> Optional[str]:
 
 def _validate_capabilities(body: Dict[str, Any]
                            ) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
-    """报到请求的校验（与真实大脑同一口径的简化实现）→ (结果, 错误文案)。"""
+    """报到请求的校验（与真实大脑同一口径的简化实现）→ (结果, 错误文案)。
+
+    运行时宽容、开发期严格（同 server.py）：未知键忽略 + warning（x- 静默）、
+    可选字段 null 视为未提供、minimum/maximum 写在非数值类型上忽略 + warning。
+    """
     mod = body.get("mod")
     if not isinstance(mod, str) or not mod.strip():
         return None, "字段 mod 必填且必须是非空字符串"
@@ -123,12 +128,15 @@ def _validate_capabilities(body: Dict[str, Any]
     version_problem = _protocol_version_error(body.get("protocol_version"))
     if version_problem:
         return None, version_problem
-    execute_url = body.get("execute_url")
+    warnings = unknown_key_warnings(
+        body, ("mod", "protocol_version", "execute_url", "actions"),
+        hint="允许的字段：mod / protocol_version / execute_url / actions")
+    raw_url = body.get("execute_url")
     url: Optional[str] = None
-    if "execute_url" in body:
-        if not isinstance(execute_url, str):
+    if raw_url is not None:
+        if not isinstance(raw_url, str):
             return None, "字段 execute_url 必须是 http(s) URL 字符串（或不写）"
-        stripped = execute_url.strip()
+        stripped = raw_url.strip()
         if not stripped:
             return None, "字段 execute_url 必须是 http(s) URL 字符串（或不写）"
         parsed = urlparse(stripped)
@@ -150,29 +158,31 @@ def _validate_capabilities(body: Dict[str, Any]
             return None, (f'actions[{i}]（动作 "{action_name}"）使用了已移除的 desc 别名，'
                           f'请改用 description（例如 {{"name": "{action_name}", '
                           f'"description": "做什么"}}）')
-        unknown = sorted(set(action) - {"name", "description", "params"})
-        if unknown:
-            return None, (f'actions[{i}]（动作 "{action_name}"）包含未知字段 '
-                          + "、".join(unknown)
-                          + "（允许的字段：name / description / params）")
+        warnings.extend(unknown_key_warnings(
+            action, ("name", "description", "params"), prefix=f"actions[{i}]",
+            hint="允许的字段：name / description / params"))
         desc = tools.action_desc(action)
         if not desc.strip():
             return None, (f'actions[{i}]（动作 "{action_name}"）缺少 description：'
                           f'必须提供非空字符串（例如 {{"name": "{action_name}", '
                           f'"description": "做什么"}}）')
-        params = action.get("params", {})
+        params = action.get("params")
+        if params is None:
+            params = {}
         if not isinstance(params, dict):
             return None, (f'actions[{i}]（动作 "{action_name}"）的 params 必须是对象'
                           f"（不写或写 {{}} 表示无参数）")
         for key, spec in params.items():
-            problem = tools.param_spec_error(spec)
+            problem, spec_warnings = tools.check_param_spec(
+                spec, f"actions[{i}].params.{key}")
+            warnings.extend(spec_warnings)
             if problem:
                 return None, (f'actions[{i}]（动作 "{action_name}"）的 '
                               f"params.{key}：{problem}")
         clean.append({"name": action_name, "description": desc.strip(), "params": params})
     return {
         "ok": True, "mod": mod, "actions": [a["name"] for a in clean],
-        "protocol_version": protocol.PROTOCOL_VERSION, "warnings": [],
+        "protocol_version": protocol.PROTOCOL_VERSION, "warnings": warnings,
     }, None
 
 
@@ -289,19 +299,19 @@ class _Handler(BaseHTTPRequestHandler):
         message = (body or {}).get("message")
         if not isinstance(message, str) or not message.strip():
             return self._bad("字段 message 必填且必须是非空字符串")
-        # 可选字段与真实大脑同口径：不写用默认；写了必须是标准类型
+        # 可选字段与真实大脑同口径：不写 / null 用默认；非 null 必须是标准类型
         data = body or {}
-        if "mod" in data and not isinstance(data["mod"], str):
+        if data.get("mod") is not None and not isinstance(data["mod"], str):
             return self._bad("字段 mod 必须是字符串（不写表示不带 mod）")
-        if "save_id" in data:
+        if data.get("save_id") is not None:
             save_id = data["save_id"]
             if not isinstance(save_id, str) or not events_mod.valid_save_id(save_id.strip()):
                 return self._bad("字段 save_id 必须是合法字符串（不写使用 default）")
-        if "channel" in data:
+        if data.get("channel") is not None:
             channel = data["channel"]
             if not isinstance(channel, str) or channel not in ("main", "play"):
                 return self._bad("channel 只能是 main / play")
-        if "voice" in data and not isinstance(data["voice"], bool):
+        if data.get("voice") is not None and not isinstance(data["voice"], bool):
             return self._bad("字段 voice 必须是布尔值（true / false）")
 
         state = self.state
@@ -355,13 +365,17 @@ class _Handler(BaseHTTPRequestHandler):
             return self._bad("字段 call_id 必填且必须是非空字符串")
         # mock 不维护待定动作表：一律 matched=false（真实大脑按 call_id 销账，口径同形）
         self._send_json(200, {"ok": True, "npc_id": npc_id.strip(),
-                              "call_id": call_id.strip(), "matched": False})
+                              "call_id": call_id.strip(), "matched": False,
+                              "warnings": []})
 
     def _events(self) -> None:
         body, err = self._read_json()
         if err:
             return self._bad(err)
         data = body or {}
+        warnings = unknown_key_warnings(
+            data, ("mod", "save_id", "events"),
+            hint="允许的字段：mod / save_id / events")
         mod = data.get("mod")
         if mod is not None and not isinstance(mod, str):
             return self._bad("字段 mod 必须是字符串")
@@ -369,10 +383,12 @@ class _Handler(BaseHTTPRequestHandler):
         if save_id is not None and not isinstance(save_id, str):
             return self._bad("字段 save_id 必须是字符串")
         try:
-            normalized = events_mod.validate_events(data.get("events"))
+            normalized, event_warnings = events_mod.validate_events(data.get("events"))
         except ValueError as exc:
             return self._bad(str(exc))
-        self._send_json(200, {"ok": True, "accepted": len(normalized), "merged": 0})
+        warnings.extend(event_warnings)
+        self._send_json(200, {"ok": True, "accepted": len(normalized), "merged": 0,
+                              "warnings": warnings})
 
 
 def make_server(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT, *,

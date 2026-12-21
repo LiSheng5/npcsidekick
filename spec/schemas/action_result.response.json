@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "POST /api/action_result 成功响应",
+  "description": "动作结果回报的成功响应（200，恒为 ok=true）。matched 表示 call_id 是否命中待定登记；npc_id / action 与登记条目不一致时仍按 call_id 销账，并在 warnings 里给 action_result_mismatch。",
+  "type": "object",
+  "required": ["ok", "npc_id", "call_id", "matched", "warnings"],
+  "properties": {
+    "ok": {"const": true},
+    "npc_id": {"type": "string", "pattern": "^[\\w.-]{1,64}$", "not": {"enum": [".", ".."]}},
+    "call_id": {"type": "string", "pattern": "\\S", "description": "归一掉首尾空白后的 call_id"},
+    "matched": {"type": "boolean", "description": "true = 命中登记并销账；false = 重复回报 / 未知 / 已被 TTL 清掉"},
+    "warnings": {"$ref": "#/$defs/warnings"}
+  },
+  "$defs": {
+    "warning": {
+      "type": "object",
+      "required": ["code", "path", "message"],
+      "properties": {
+        "code": {"type": "string", "pattern": "\\S", "description": "告警代码，如 action_result_mismatch"},
+        "path": {"type": "string", "description": "请求体里的位置，如 npc_id / action"},
+        "message": {"type": "string", "description": "给人看的一句说明"}
+      }
+    },
+    "warnings": {"type": "array", "items": {"$ref": "#/$defs/warning"}}
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "POST /api/capabilities 成功响应",
+  "description": "报到成功（200）。warnings 为告警数组（无告警为空数组 []），元素形如 {code, path, message}；服务端对 mod 的小偏差尽量放行并把偏差写进 warnings。",
+  "type": "object",
+  "required": ["ok", "mod", "actions", "protocol_version", "warnings"],
+  "properties": {
+    "ok": {"const": true},
+    "mod": {"type": "string", "pattern": "\\S"},
+    "actions": {
+      "type": "array",
+      "items": {"type": "string", "pattern": "\\S"},
+      "description": "按请求顺序列出的动作名数组（保留字也照列）"
+    },
+    "protocol_version": {"type": "string", "pattern": "\\S"},
+    "warnings": {"$ref": "#/$defs/warnings"}
+  },
+  "$defs": {
+    "warning": {
+      "type": "object",
+      "required": ["code", "path", "message"],
+      "properties": {
+        "code": {"type": "string", "pattern": "\\S", "description": "告警代码，如 unknown_key / bound_ignored"},
+        "path": {"type": "string", "description": "请求体里的位置，如 actions[0].params.dish.minimum；顶层键就是键名"},
+        "message": {"type": "string", "description": "给人看的一句说明"}
+      }
+    },
+    "warnings": {"type": "array", "items": {"$ref": "#/$defs/warning"}}
+  }
+}

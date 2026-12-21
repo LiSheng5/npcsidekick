@@ -30,7 +30,7 @@ def by_player(type_: str = "cook_started", **kw) -> dict:
 
 def record(raw_events, store_dir, now=None):
     """校验 + 写入一步到位（测试便捷入口）。"""
-    return events.record_events(events.validate_events(raw_events), store_dir=store_dir,
+    return events.record_events(events.validate_events(raw_events)[0], store_dir=store_dir,
                                 now=now)
 
 
@@ -525,7 +525,6 @@ def _ev(patch: dict, drop: list) -> dict:
     ({"severity": 10}, [], "severity"),
     ({"severity": True}, [], "severity"),
     ({"severity": "3"}, [], "severity"),
-    ({"label": "超过八个字符的标签"}, [], "label"),
     ({"visibility": "secret"}, [], "visibility"),
     ({"game_time": 123}, [], "game_time"),
     ({"merge_key": ["x"]}, [], "merge_key"),
@@ -553,26 +552,51 @@ def test_validate_rejects_bad_batch_shape():
 
 
 def test_validate_ok_normalizes_defaults():
-    got = events.validate_events([{
+    got, warnings = events.validate_events([{
         "kind": "to_npc", "npc_id": "cang", "type": "hug_started",
         "summary": "玩家对你发起了拥抱互动"}])
+    assert warnings == []
     assert got[0]["severity"] == 3 and got[0]["label"] is None
     assert got[0]["merge_key"] is None and got[0]["detail_json"] is None
 
-    got = events.validate_events([{"kind": "by_player", "type": "cook",
-                                   "summary": "玩家开始做饭",
-                                   "witnesses": ["cang", "cang", "bai"]}])
+    got, _ = events.validate_events([{"kind": "by_player", "type": "cook",
+                                      "summary": "玩家开始做饭",
+                                      "witnesses": ["cang", "cang", "bai"]}])
     assert got[0]["witnesses"] == ["cang", "bai"]       # 去重（保序）
     assert got[0]["visibility"] == "witnessed"          # 缺省
 
 
 def test_validate_blank_optional_fields_treated_as_missing():
-    got = events.validate_events([{"kind": "to_npc", "npc_id": "cang", "type": "t",
-                                   "summary": "s", "game_time": "  ",
-                                   "merge_key": "", "location": "\t",
-                                   "label": ""}])
+    got, _ = events.validate_events([{"kind": "to_npc", "npc_id": "cang", "type": "t",
+                                      "summary": "s", "game_time": "  ",
+                                      "merge_key": "", "location": "\t",
+                                      "label": ""}])
     assert got[0]["game_time"] is None and got[0]["merge_key"] is None
     assert got[0]["location"] is None and got[0]["label"] is None
+
+
+def test_validate_label_too_long_truncates_with_warning():
+    """label 超过 8 字符不再整批 400：截断到 8 字符并告警 label_truncated。"""
+    got, warnings = events.validate_events([to_npc(label="超过八个字符的标签")])
+    assert got[0]["label"] == "超过八个字符的标"
+    assert warnings == [{
+        "code": "label_truncated", "path": "events[0].label",
+        "message": "label 超过 8 个字符，已截断为「超过八个字符的标」"}]
+
+
+def test_validate_label_non_string_still_treated_as_missing():
+    """非字符串 label 按现状处理：当缺省（不报错、不告警）。"""
+    got, warnings = events.validate_events([to_npc(label=123)])
+    assert got[0]["label"] is None and warnings == []
+
+
+def test_validate_severity_bool_message_is_explicit():
+    """severity 写布尔：400 报错明确提示不能是 true/false、必须是 0–9 的整数。"""
+    with pytest.raises(ValueError) as err:
+        events.validate_events([to_npc(severity=True)])
+    msg = str(err.value)
+    assert "events[0].severity" in msg
+    assert "不能是 true/false" in msg and "0–9" in msg
 
 
 def test_validate_rejects_second_event_keeps_batch_atomic_message():

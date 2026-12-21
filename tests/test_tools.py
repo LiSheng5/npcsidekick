@@ -73,37 +73,63 @@ def test_action_tool_schema_string_params_not_legacy():
 
 
 def test_param_spec_error_shape():
-    """报到端点的形态校验：只认对象与精确小写 type；字符串/其它类型/大写 → 400 原因。"""
+    """形态校验：只认对象与精确小写 type；非 null 的错误类型仍是 400 原因。"""
     assert tools.param_spec_error({"type": "integer", "description": "x", "optional": True}) is None
     assert tools.param_spec_error({"type": "STRING", "enum": ["a"]}) is not None
     assert tools.param_spec_error({"type": "string "}) is not None
-    assert tools.param_spec_error({"type": None}) is not None
+    assert tools.param_spec_error({"type": None}) is None          # null 视为未提供 → 默认 string
     assert tools.param_spec_error("菜名") is not None
     assert tools.param_spec_error(123) is not None
     assert tools.param_spec_error(None) is not None
     assert tools.param_spec_error({"type": "money"}) is not None
     assert tools.param_spec_error({"enum": "不是数组"}) is not None
-    assert tools.param_spec_error({"enum": None}) is not None
+    assert tools.param_spec_error({"enum": None}) is None          # null 视为未提供
     assert tools.param_spec_error({"description": 5}) is not None
-    assert tools.param_spec_error({"description": None}) is not None
+    assert tools.param_spec_error({"description": None}) is None   # null 视为未提供
     assert tools.param_spec_error({"optional": "yes"}) is not None
-    assert tools.param_spec_error({"optional": None}) is not None
+    assert tools.param_spec_error({"optional": None}) is None      # null 视为未提供
 
 
 def test_param_spec_error_new_keys():
-    """description / minimum / maximum 校验；未知键一律 400 并列出允许的键。"""
+    """description / minimum / maximum 校验；未知键忽略并告警（不再 400）。"""
     assert tools.param_spec_error({"type": "string", "description": "菜名"}) is None
     assert tools.param_spec_error({"description": "金额"}) is None              # type 缺省 string
     assert tools.param_spec_error({"description": 5}) is not None
     assert tools.param_spec_error({"type": "integer", "minimum": 0, "maximum": 10.5}) is None
     assert tools.param_spec_error({"minimum": "1"}) is not None
-    assert tools.param_spec_error({"minimum": None}) is not None
+    assert tools.param_spec_error({"minimum": None}) is None        # null 视为未提供
     assert tools.param_spec_error({"maximum": True}) is not None               # bool 不是数值
     assert tools.param_spec_error({"minimum": float("nan")}) is not None
     assert tools.param_spec_error({"maximum": float("inf")}) is not None
-    unknown = tools.param_spec_error({"unknown_key": [1, 2]})
-    assert unknown is not None and "未知键 unknown_key" in unknown
-    assert "允许的键" in unknown
+    assert tools.param_spec_error({"unknown_key": [1, 2]}) is None   # 未知键忽略 + warning
+
+
+def test_param_spec_warnings_unknown_key_and_bound_ignored():
+    """未知键 → unknown_key（x- 静默）；minimum/maximum 写在非数值类型 → bound_ignored。"""
+    err, warnings = tools.check_param_spec(
+        {"type": "integer", "x-cooldown": 5, "unit": "元"}, "actions[0].params.amount")
+    assert err is None
+    assert [w["code"] for w in warnings] == ["unknown_key"]
+    assert warnings[0]["path"] == "actions[0].params.amount.unit"
+    assert "允许的键" in warnings[0]["message"]
+
+    err, warnings = tools.check_param_spec({"x-only": 1}, "p")
+    assert err is None and warnings == []
+
+    err, warnings = tools.check_param_spec(
+        {"type": "string", "minimum": 1, "maximum": 9}, "actions[0].params.note")
+    assert err is None
+    assert [w["code"] for w in warnings] == ["bound_ignored", "bound_ignored"]
+    assert [w["path"] for w in warnings] == ["actions[0].params.note.minimum",
+                                            "actions[0].params.note.maximum"]
+
+    err, warnings = tools.check_param_spec(
+        {"type": "boolean", "minimum": 0}, "actions[0].params.flag")
+    assert err is None and [w["code"] for w in warnings] == ["bound_ignored"]
+    # 数值类型上的边界合法、无告警
+    err, warnings = tools.check_param_spec(
+        {"type": "number", "minimum": 0, "maximum": 1}, "p")
+    assert err is None and warnings == []
 
 
 def test_param_spec_error_removed_aliases_are_rejected():
@@ -154,6 +180,20 @@ def test_param_new_keys_take_effect_with_fixed_key_order():
     assert props["amount"] == {"type": "integer", "description": "金额", "minimum": 10}
     assert props["ratio"] == {"type": "number", "description": "比例"}        # 未声明的键不出现
     assert fn["parameters"]["required"] == ["level", "amount"]               # optional 不进
+
+
+def test_tool_schema_ignores_bounds_on_non_numeric_types():
+    """minimum / maximum 只对 integer / number 生效：写在 string / boolean 上不进工具定义。"""
+    fn = tools.action_tool_schema({
+        "name": "f", "description": "d",
+        "params": {
+            "note": {"type": "string", "minimum": 1, "maximum": 2},
+            "flag": {"type": "boolean", "minimum": 0},
+            "amount": {"type": "integer", "minimum": 1},
+        }}).to_openai_function()["function"]
+    assert fn["parameters"]["properties"]["note"] == {"type": "string"}
+    assert fn["parameters"]["properties"]["flag"] == {"type": "boolean"}
+    assert fn["parameters"]["properties"]["amount"] == {"type": "integer", "minimum": 1}
 
 
 def test_build_tool_definitions_sorted():

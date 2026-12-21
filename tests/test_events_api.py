@@ -59,7 +59,7 @@ def test_post_events_ok(tmp_store, write_persona, make_app_client):
     res = client.post("/api/events", json=SIMS4_PAYLOAD)
 
     assert res.status_code == 200
-    assert res.json() == {"ok": True, "accepted": 2, "merged": 0}
+    assert res.json() == {"ok": True, "accepted": 2, "merged": 0, "warnings": []}
     to_npc_rows = client.get("/api/events", params={"kind": "to_npc"}).json()["events"]
     assert len(to_npc_rows) == 1 and to_npc_rows[0]["type"] == "hug_started"
     assert to_npc_rows[0]["label"] == "发起拥抱"
@@ -74,7 +74,7 @@ def test_post_events_merge_counted(tmp_store, make_app_client):
 
     res = client.post("/api/events", json=SIMS4_PAYLOAD)   # 同键再投 → 全部合并
 
-    assert res.json() == {"ok": True, "accepted": 2, "merged": 2}
+    assert res.json() == {"ok": True, "accepted": 2, "merged": 2, "warnings": []}
     rows = client.get("/api/events", params={"kind": "to_npc"}).json()["events"]
     assert len(rows) == 1 and rows[0]["count"] == 2
 
@@ -89,7 +89,6 @@ def test_post_events_merge_counted(tmp_store, make_app_client):
     ({"events": [dict(hug_event(), summary="")]}, True),
     ({"events": [dict(hug_event(), summary="x" * 201)]}, True),
     ({"events": [dict(hug_event(), severity=11)]}, True),
-    ({"events": [dict(hug_event(), label="超过八个字符的名字")]}, True),
     ({"events": [dict(hug_event(), type="坏 类型")]}, True),
     ({"events": [dict(hug_event(), npc_id="../x")]}, True),
     ({"events": [dict(cook_event(), witnesses="cang")]}, True),
@@ -115,6 +114,23 @@ def test_post_events_invalid_400_no_write(tmp_store, make_app_client, bad, field
     if field_error:
         assert "events[1]" in res.json()["detail"]          # 指明第几条哪个字段
     assert client.get("/api/events", params={"kind": "to_npc"}).json()["events"] == []
+
+
+def test_post_events_warns_on_label_truncation_and_unknown_keys(tmp_store,
+                                                               make_app_client):
+    """顶层未知键与 label 截断都放行，并在响应 warnings 里告警（x- 静默）。"""
+    client = make_app_client()
+    payload = {"mod": "sims4", "extra": 1, "x-note": "private",
+               "events": [dict(hug_event(), label="超过八个字符的名字")]}
+    res = client.post("/api/events", json=payload)
+
+    assert res.status_code == 200
+    data = res.json()
+    assert [w["code"] for w in data["warnings"]] == ["unknown_key", "label_truncated"]
+    assert data["warnings"][0]["path"] == "extra"
+    assert data["warnings"][1]["path"] == "events[0].label"
+    rows = client.get("/api/events", params={"kind": "to_npc"}).json()["events"]
+    assert rows[0]["label"] == "超过八个字符的名字"[:8]
 
 
 def test_post_events_db_error_returns_500(tmp_store, make_app_client, monkeypatch):
@@ -394,7 +410,7 @@ def test_events_not_marked_on_partial_output_then_exception(tmp_store, write_per
             raise RuntimeError("boom mid-stream")
 
     persona = write_persona("cang")
-    client_events = events.validate_events([hug_event()])
+    client_events = events.validate_events([hug_event()])[0]
     events.record_events(client_events, store_dir=tmp_store)
 
     _stream_once(BoomAfterText(), persona, tmp_store)     # 降级处理，不抛
@@ -420,7 +436,7 @@ def test_events_not_marked_on_cancelled_turn(tmp_store, write_persona):
             yield  # pragma: no cover
 
     persona = write_persona("cang")
-    events.record_events(events.validate_events([hug_event()]), store_dir=tmp_store)
+    events.record_events(events.validate_events([hug_event()])[0], store_dir=tmp_store)
 
     async def run():
         async for _ in turn.stream_turn(
