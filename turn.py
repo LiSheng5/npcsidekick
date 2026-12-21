@@ -50,9 +50,9 @@ RECALL_TOP_K = 5
 # 关：保持旧节奏（工具轮之后总是再跑一轮拿台词）。
 _ENV_SILENT_REMEMBER = "NPC_SILENT_REMEMBER"
 
-# 动作参数校验开关（现读环境变量、可热切，默认关）。
+# 动作参数校验开关（现读环境变量、可热切，默认开）。
 # 开：执行前按声明校验—— 非法参数不下发给 mod，回灌错误让模型重发；
-# 关：老行为（声明只当说明，拿到什么发什么）。
+# 关：排障出口，回到宽松行为（声明只当说明，拿到什么发什么）。
 _ENV_VALIDATE_ACTION_ARGS = "NPC_VALIDATE_ACTION_ARGS"
 
 # 快回复开关（现读环境变量、可热切，默认关）。
@@ -72,8 +72,8 @@ def silent_remember_enabled() -> bool:
 
 
 def validate_action_args_enabled() -> bool:
-    """动作参数校验开关（现读，可热切）：NPC_VALIDATE_ACTION_ARGS，默认关。"""
-    return env_flag(_ENV_VALIDATE_ACTION_ARGS, False)
+    """动作参数校验开关（现读，可热切）：NPC_VALIDATE_ACTION_ARGS，默认开。"""
+    return env_flag(_ENV_VALIDATE_ACTION_ARGS, True)
 
 
 def fast_ack_enabled() -> bool:

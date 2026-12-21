@@ -663,9 +663,29 @@ def test_out_of_range_action_arg_blocked_before_mod(tmp_store, write_persona, ma
                   if m["role"] == "tool"]
     assert any("参数不合法" in t and "不能大于 10" in t for t in tool_texts)
 
+def test_validate_action_args_on_by_default(tmp_store, write_persona, make_app_client,
+                                            make_provider, monkeypatch):
+    """未设 NPC_VALIDATE_ACTION_ARGS：默认开启 —— 缺必填被拦下，不下发 mod；重发合法值才执行。"""
+    monkeypatch.delenv("NPC_VALIDATE_ACTION_ARGS", raising=False)
+    write_persona("cang")
+    provider = make_provider(turns=[
+        {"text": "", "tool_calls": [{"name": "cook", "arguments": {}}]},   # 缺 dish
+        {"text": "", "tool_calls": [{"name": "cook", "arguments": {"dish": "面"}}]},
+        {"text": "煮上了。"},
+    ])
+    executor = FakeExecutor()
+    client = make_app_client(provider=provider, executor=executor)
+    client.post("/api/capabilities", json=CAPS)
+
+    client.post("/api/talk", json={"npc_id": "cang", "message": "做饭", "mod": "mygame"})
+
+    assert len(executor.calls) == 1
+    assert executor.calls[0]["payload"]["params"] == {"dish": "面"}
+
+
 def test_validate_off_keeps_old_passthrough(tmp_store, write_persona, make_app_client,
                                             make_provider, monkeypatch):
-    """开关关（默认）：老行为不变 —— 缺必填也照发给 mod（老 mod 不受影响）。"""
+    """开关显式关（NPC_VALIDATE_ACTION_ARGS=0，排障出口）：缺必填也照发给 mod。"""
     monkeypatch.setenv("NPC_VALIDATE_ACTION_ARGS", "0")
     write_persona("cang")
     provider = make_provider(turns=[

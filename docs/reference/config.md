@@ -3,7 +3,7 @@
 > `NPC_*` / LLM 相关环境变量**每次现读**（除 `api_key.txt` 权限检测与项目根定位外），改完不用重启。
 > 布尔词表：`1` / `true` / `yes` / `on`（大小写、首尾空白不敏感）为开，其余一律关。
 > 数值项：未设置 / 空 → 默认值；**非法 → 回落默认并告警一次**（同一取值只告警一次）。
-> 功能开关**默认关**；默认开的只有 `NPC_PROMPT_CACHE` 与 `NPC_PLAYER_LOG`。
+> 功能开关多数**默认关**；默认开的只有 `NPC_PROMPT_CACHE`、`NPC_PLAYER_LOG` 与 `NPC_VALIDATE_ACTION_ARGS`。
 > 模型参数的 `temperature` / `max_tokens` 是固定默认值（0.2 / 8192，在 `core/settings.py`），没有对应环境变量。
 
 ## 1. 环境变量全表
@@ -36,7 +36,7 @@
 | `NPC_EVENT_MERGE_SECONDS` | 事件合并窗口（同键事件在窗口内合并计数） | `60` | 秒 |
 | `NPC_EVENTS_MAX` / `NPC_EVENTS_KEEP_DAYS` | 事件每表条数上限（`severity ≥ 8` 豁免）/ 保留天数 | `5000` / `30` | 条 / 天 |
 | `NPC_SILENT_REMEMBER` | remember 静默收尾 | 关 | 布尔 |
-| `NPC_VALIDATE_ACTION_ARGS` | 动作参数执行前校验 | 关 | 布尔 |
+| `NPC_VALIDATE_ACTION_ARGS` | 动作参数执行前校验 | 开 | 布尔 |
 | `NPC_FAST_ACK` | 快回复段 | 关 | 布尔 |
 | `NPC_TRACE_FILE` | 回合 trace 落盘（JSONL，只记长度不记原文） | 不落盘 | 文件路径 |
 
@@ -50,11 +50,11 @@
   > 本变量；下限 8000，写坏 / 低于下限回落默认 300000 并告警一次。
 - **`NPC_PROMPT_CACHE`**：Claude 原生在 system / tools 末尾各打一个断点并开顶层自动缓存；OpenAI 官方只发
   `prompt_cache_key`；不认这些字段的端点会自动去掉标记重发一次。详见 §5。
-- **`NPC_VALIDATE_ACTION_ARGS`**：开 = 缺必填 / 类型不符 / 不在枚举内 / 越出 `minimum`/`maximum` 边界的调用**不下发给 mod**，
+- **`NPC_VALIDATE_ACTION_ARGS`**：**默认开** = 缺必填 / 类型不符 / 不在枚举内 / 越出 `minimum`/`maximum` 边界的调用**不下发给 mod**，
   回灌「参数不合法：…，请重发」让模型自己改（trace 记 `invalid_args`，计入工具轮数预算）；`integer` / `number` / `boolean`
   接受可无损转换的字符串并转型（`string` 接受有限数字转字符串，`bool` 一律拒收）；数值边界在转型后比较，
   `minimum`/`maximum` 只对 `integer`/`number` 生效（`string`/`boolean` 上声明边界无意义、忽略）；未声明的多余参数丢弃并记警告（不拒绝）。
-  关 = 声明只当说明，拿到什么发什么。**行为变化提示**：老 mod 缺必填参数时以前会直接下发，开启开关后会被拦下。
+  设为 `0`（等假值）= 排障出口：回到宽松行为，声明只当说明，拿到什么发什么。
 - **`NPC_SILENT_REMEMBER`**：开 = 一轮里只有 `remember` 且台词已出 → 当场收尾（trace 记 `ended_early`），不再多跑一轮；
   只有 remember、一句台词没有 → 之后各轮只给动作工具（防连环 remember，又不丢动作）。关 = 工具轮后照常再跑一轮拿台词。
 - **`NPC_FAST_ACK`**：开 = 回合里先跑一段「思考显式关、不带动作工具」的快回复，台词立刻流给 mod，之后才进入主工具循环

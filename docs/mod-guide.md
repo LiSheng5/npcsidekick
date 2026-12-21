@@ -156,7 +156,7 @@ data: {"type": "done"}
 
 规则：
 
-- `action` 始终是你在报到时声明的**原始动作名**；`params` 可能已被大脑按声明校验/转型（取决于 `NPC_VALIDATE_ACTION_ARGS` 开关）。
+- `action` 始终是你在报到时声明的**原始动作名**；`params` 默认已由大脑按声明校验/转型（`NPC_VALIDATE_ACTION_ARGS` 默认开，未声明参数已丢弃；设为 `0` 时原样转发）。
 - `status` 只认 `done` / `running` / `failed`（`done` 是缺省；`failed` 强制按 `ok=false` 处理；未知取值会被告警并当 `failed`）。
 - **超时 = `unknown`，不是失败**：大脑等待 `NPC_EXECUTE_TIMEOUT`（默认 30 秒）仍没收到回应会记为 `unknown` 并登记待定，
   它**不推断没做成**。预计耗时超过上限的动作，请先立刻回 `{"ok": true, "status": "running", "note": "已经开工"}`，

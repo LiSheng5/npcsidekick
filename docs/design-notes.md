@@ -18,7 +18,7 @@
 
 - mod 必须在 `/api/capabilities` 声明动作，且提供 `execute_url` 并在心跳超时内在线，动作才可能进 LLM 工具定义；
 - 只有声明过的动作才会被大脑同步转发执行；保留字 `remember` / `recall` / `check_player_log` 永远被过滤，mod 不能用同名动作遮蔽；
-- 运行时参数校验开关 `NPC_VALIDATE_ACTION_ARGS` 默认关（老 mod 行为不变），开启才把不合法调用拦在执行前。
+- 运行时参数校验开关 `NPC_VALIDATE_ACTION_ARGS` 默认开：不合法调用在执行前被拦下、回灌错误让模型重发；设为 `0` 是回到宽松转发的排障出口。
 
 ### 1.3 两条通道严格分离
 

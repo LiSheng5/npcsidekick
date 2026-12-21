@@ -343,7 +343,7 @@ def build_tool_definitions(capabilities: Optional[List[dict]] = None,
 
 
 # ── 执行前的参数校验──────────────────────────────────
-# 开关 NPC_VALIDATE_ACTION_ARGS（现读可热切）：
+# 开关 NPC_VALIDATE_ACTION_ARGS（现读可热切，默认开）：
 #   · 缺必填、类型不符、不在枚举内、越出声明边界（minimum / maximum）→ 不下发给 mod，
 #     回灌错误让模型重发
 #   · integer / number / boolean 接受可无损转换的字符串并转型

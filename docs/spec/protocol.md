@@ -125,7 +125,7 @@
 | `type` | 精确小写 `string` / `integer` / `number` / `boolean`；不写默认 `string`；其它取值（含大写、空白、`null`）→ 400 |
 | `description` | 参数说明（JSON Schema 标准字段）。类型须是字符串（不写 = 无说明；`null` 或非字符串 → 400）。`desc` 别名已移除（出现即 400） |
 | `enum` | 可选取值白名单，须是数组（不写 = 不限制；`null` 或非数组 → 400）；空数组视为未声明 |
-| `minimum` / `maximum` | 数值边界，须是有限数值（不写 = 无边界；`null` / 布尔 / 字符串 / 非有限数 → 400）。只在运行时对 `integer` / `number` 生效，见 [配置参考](../reference/config.md) 的 `NPC_VALIDATE_ACTION_ARGS` |
+| `minimum` / `maximum` | 数值边界，须是有限数值（不写 = 无边界；`null` / 布尔 / 字符串 / 非有限数 → 400）。只在运行时对 `integer` / `number` 生效（默认开启，见 [配置参考](../reference/config.md) 的 `NPC_VALIDATE_ACTION_ARGS`） |
 | `optional` | 布尔值；`true` 表示该参数不进 `required`；缺省 `false`；`null` 或非布尔 → 400 |
 
 - **老字符串参数写法已移除**：`params` 的每个值都必须是对象；写成字符串/数字/数组等一律 400。
@@ -193,7 +193,7 @@
 |---|---|
 | `npc_id` | 合法 NPC id（口径同 `npc_id` 校验） |
 | `action` | mod 声明的原始动作名 |
-| `params` | 参数对象；`NPC_VALIDATE_ACTION_ARGS` 开启时已按声明校验/转型，未声明参数已丢弃；关闭时原样转发 |
+| `params` | 参数对象；已按声明校验/转型（`NPC_VALIDATE_ACTION_ARGS` 默认开），未声明参数已丢弃；把开关设为 `0` 时原样转发 |
 | `mod` | 该动作所属 mod；解析不到时为 `null` |
 | `call_id` | 大脑生成的动作关联 id（`uuid4().hex`，32 位十六进制），**不复用** LLM 的 tool_call id；mod 回报时可原样带回 |
 
