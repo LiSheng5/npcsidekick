@@ -14,6 +14,8 @@
 宽容口径（运行时宽容、开发期严格）：任何响应里的非空 warnings 默认视为失败，
 加 --allow-warnings 可放行（warnings 形态本身仍会校验）。
 
+退出码：全部检查通过（无警告、无失败）为 0；出现任何警告或失败为 1。
+
 用法：
   python scripts/mod_selftest.py --brain http://127.0.0.1:8000
   python scripts/mod_selftest.py --brain http://127.0.0.1:8765 \\
@@ -429,7 +431,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                          timeout=args.timeout, protocol_version=args.protocol_version,
                          allow_warnings=args.allow_warnings)
     print(render_report(results, brain=args.brain))
-    return 0 if all(r["status"] != "fail" for r in results) else 1
+    # 开发期严格：只有全部通过才返回 0；警告与失败都返回 1
+    return 0 if all(r["status"] == "pass" for r in results) else 1
 
 
 if __name__ == "__main__":

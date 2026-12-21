@@ -86,7 +86,7 @@
   并记日志；不进 LLM 工具定义。
 - **自测工具**：`scripts/mod_selftest.py` 的 b1 / b2 对 `ok:false` 判失败并输出 `note`；`status` 非规范小写
   （如 `"DONE"` / `" done "`）判 warning；任何响应里的非空 `warnings` 默认视为失败（`--allow-warnings` 放行）；
-  a2 校验 `{code, path, message}`；汇总区分通过 / 警告 / 失败。
+  a2 校验 `{code, path, message}`；汇总区分通过 / 警告 / 失败；退出码只有全部通过为 0，警告或失败均为 1。
 - **控制台「模拟报到」**：响应带 `warnings` 时用警告横幅展示数量与明细。
 
 #### Changed

@@ -593,6 +593,25 @@ def test_selftest_a2_warning_shape_requires_path_even_with_allow(monkeypatch):
     assert "path" in by_id["a2"]["detail"]
 
 
+def test_selftest_main_returns_nonzero_on_warning_only(monkeypatch, capsys):
+    """只有警告（如 status 非规范小写）时 CLI 退出码也为 1（开发期严格）。"""
+    results = [{
+        "id": "b2", "title": "动作执行：status 检查", "spec": "docs/spec/protocol.md §3.1",
+        "status": "warn", "detail": "status='DONE' 不是规范小写",
+    }]
+    monkeypatch.setattr(mod_selftest, "run_checks", lambda *a, **k: results)
+    assert mod_selftest.main(["--brain", "http://brain"]) == 1
+    out = capsys.readouterr().out
+    assert "[警告] b2" in out
+    assert "汇总：通过 0 / 警告 1 / 失败 0" in out
+
+
+def test_selftest_main_returns_zero_only_when_all_pass(monkeypatch):
+    results = [{"id": "a1", "title": "t", "spec": "s", "status": "pass", "detail": "ok"}]
+    monkeypatch.setattr(mod_selftest, "run_checks", lambda *a, **k: results)
+    assert mod_selftest.main(["--brain", "http://brain"]) == 0
+
+
 def test_selftest_cli_help_documents_allow_warnings():
     res = subprocess.run([sys.executable, str(SCRIPTS / "mod_selftest.py"), "--help"],
                          cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8",
@@ -722,6 +741,25 @@ def test_selftest_a2_warning_shape_requires_path_even_with_allow(monkeypatch):
     by_id = {r["id"]: r for r in results}
     assert by_id["a2"]["status"] == "fail"
     assert "path" in by_id["a2"]["detail"]
+
+
+def test_selftest_main_returns_nonzero_on_warning_only(monkeypatch, capsys):
+    """只有警告（如 status 非规范小写）时 CLI 退出码也为 1（开发期严格）。"""
+    results = [{
+        "id": "b2", "title": "动作执行：status 检查", "spec": "docs/spec/protocol.md §3.1",
+        "status": "warn", "detail": "status='DONE' 不是规范小写",
+    }]
+    monkeypatch.setattr(mod_selftest, "run_checks", lambda *a, **k: results)
+    assert mod_selftest.main(["--brain", "http://brain"]) == 1
+    out = capsys.readouterr().out
+    assert "[警告] b2" in out
+    assert "汇总：通过 0 / 警告 1 / 失败 0" in out
+
+
+def test_selftest_main_returns_zero_only_when_all_pass(monkeypatch):
+    results = [{"id": "a1", "title": "t", "spec": "s", "status": "pass", "detail": "ok"}]
+    monkeypatch.setattr(mod_selftest, "run_checks", lambda *a, **k: results)
+    assert mod_selftest.main(["--brain", "http://brain"]) == 0
 
 
 def test_selftest_cli_help_documents_allow_warnings():

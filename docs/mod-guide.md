@@ -46,6 +46,7 @@ python scripts/mod_selftest.py --brain http://127.0.0.1:8765 \
   - (c) 构造一批合法 events 与一批非法 events 调 `POST /api/events`；
   - (d) 输出清单（汇总区分通过 / 警告 / 失败）。
   任何响应里的非空 `warnings` **默认视为失败**（开发期严格），加 `--allow-warnings` 可放行（`warnings` 形态仍校验）；
+  退出码只有全部通过才为 0，出现任何**警告或失败**都为 1（`status` 非规范小写这类 warning 也会阻断 CI）。
   不给 `--execute-url` 时它会起一个内置示例执行端（loopback 临时端口）验证流程；测自己的 mod 请传 `--execute-url`。
   对**真实大脑**跑时，会写入两条 `save_id=selftest`、`mod=自测名` 的示例事件。
 - 两个工具都只用标准库 + 现有依赖，`--help` 有完整参数说明。
