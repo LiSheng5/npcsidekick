@@ -40,9 +40,12 @@ JSON Schema 规范文本要求 ECMA-262 正则，其 `\w` 只认 ASCII —— �
   （允许重复）；测试单独断言去重结果。
 - **`label` 宽容**：服务端把非字符串 / 空白 `label` 当缺省（不报错），schema 只写规范形态
   （字符串 ≤8 字符）；非规范形态不在精选用例矩阵里。
-- **动作级未知字段被丢弃（K5）**：`/api/capabilities` 会重建动作条目为 `{name, desc, params}`，
-  mod 声明的其它动作级字段被静默丢弃。schema 不禁止未知字段（服务端也不拒绝），
+- **动作级未知字段被丢弃（K5）**：`/api/capabilities` 会重建动作条目为 `{name, description, params}`，
+  mod 声明的其它动作级字段被静默丢弃。schema 不禁止其它未知字段（服务端也不拒绝），
   但**不表示它们会被保留**。
+- **旧写法已移除**：动作级 / 参数级出现 `desc` 别名，或参数值写成老字符串，服务端一律 400
+  （即使同时给了 `description`）；schema 用 `not: {"required": ["desc"]}` 与 `$defs/paramObject` 同步拒绝，
+  精选用例矩阵逐条对齐。
 - **`protocol_version` 接受任意 JSON 值**：解析不出 / 主版本不兼容都只是告警 + `warnings`（200），
   不拒绝；schema 不限制其类型。
 

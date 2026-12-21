@@ -41,20 +41,20 @@ def test_action_tool_schema_from_declaration():
 
 
 def test_action_without_params():
-    fn = tools.action_tool_schema({"name": "wait", "desc": "等一会"}).to_openai_function()["function"]
+    fn = tools.action_tool_schema({"name": "wait", "description": "等一会"}).to_openai_function()["function"]
     assert fn["parameters"]["properties"] == {} and fn["parameters"]["required"] == []
 
 
-# ── 对象形态 params（type / enum / desc / optional）─────
+# ── 对象形态 params（type / enum / description / optional）─────
 
 def test_action_tool_schema_object_params():
     """对象写法生效：type / enum 进 schema，optional 的不进 required。"""
     schema = tools.action_tool_schema({
-        "name": "give", "desc": "给钱",
+        "name": "give", "description": "给钱",
         "params": {
-            "amount": {"type": "integer", "desc": "金额"},
+            "amount": {"type": "integer", "description": "金额"},
             "kind": {"type": "string", "enum": ["coin", "gem"]},
-            "reason": {"type": "string", "desc": "缘由", "optional": True},
+            "reason": {"type": "string", "description": "缘由", "optional": True},
         }})
     fn = schema.to_openai_function()["function"]
     props = fn["parameters"]["properties"]
@@ -74,14 +74,14 @@ def test_action_tool_schema_string_params_not_legacy():
 
 def test_param_spec_error_shape():
     """报到端点的形态校验：只认对象，字符串/其它类型 → 400 原因。"""
-    assert tools.param_spec_error({"type": "integer", "desc": "x", "optional": True}) is None
+    assert tools.param_spec_error({"type": "integer", "description": "x", "optional": True}) is None
     assert tools.param_spec_error({"type": "STRING", "enum": ["a"]}) is None
     assert tools.param_spec_error("菜名") is not None
     assert tools.param_spec_error(123) is not None
     assert tools.param_spec_error(None) is not None
     assert tools.param_spec_error({"type": "money"}) is not None
     assert tools.param_spec_error({"enum": "不是数组"}) is not None
-    assert tools.param_spec_error({"desc": 5}) is not None
+    assert tools.param_spec_error({"description": 5}) is not None
     assert tools.param_spec_error({"optional": "yes"}) is not None
 
 
@@ -89,7 +89,6 @@ def test_param_spec_error_new_keys():
     """T2 新键：description / minimum / maximum 校验；未知键继续放行。"""
     assert tools.param_spec_error({"type": "string", "description": "菜名"}) is None
     assert tools.param_spec_error({"description": 5}) is not None
-    assert tools.param_spec_error({"desc": "x", "description": 5}) is not None
     assert tools.param_spec_error({"type": "integer", "minimum": 0, "maximum": 10.5}) is None
     assert tools.param_spec_error({"minimum": "1"}) is not None
     assert tools.param_spec_error({"maximum": True}) is not None               # bool 不是数值
@@ -98,51 +97,54 @@ def test_param_spec_error_new_keys():
     assert tools.param_spec_error({"unknown_key": [1, 2]}) is None            # 未知键照旧放行
 
 
-def test_action_desc_normalizes_desc_and_description():
-    """动作级 desc / description 的单一来源：description 优先，空白不算给出。"""
-    assert tools.action_desc({"desc": "甲"}) == "甲"
-    assert tools.action_desc({"description": "乙"}) == "乙"
-    assert tools.action_desc({"desc": "甲", "description": "乙"}) == "乙"
-    assert tools.action_desc({"desc": "甲", "description": "  "}) == "甲"
+def test_param_spec_error_removed_aliases_are_rejected():
+    """desc 别名已移除：出现即拒绝（即使同时给了 description）；老字符串给出实际改法示例。"""
+    alias = tools.param_spec_error({"type": "integer", "desc": "数量"})
+    assert alias is not None and "desc 别名已移除" in alias
+    assert '{"type": "integer", "description": "说明"}' in alias
+    both = tools.param_spec_error({"type": "string", "desc": "旧", "description": "新"})
+    assert both is not None and "desc 别名已移除" in both
+    legacy = tools.param_spec_error("菜名")
+    assert legacy is not None and "老字符串写法已移除" in legacy
+    assert '{"type": "string", "description": "菜名"}' in legacy
+
+
+def test_action_desc_only_accepts_description():
+    """动作级描述只认 description；desc 别名不再被识别，空白/非法 → 空串。"""
+    assert tools.action_desc({"description": "甲"}) == "甲"
+    assert tools.action_desc({"desc": "甲"}) == ""
+    assert tools.action_desc({"description": "  "}) == ""
+    assert tools.action_desc({"description": 5}) == ""
     assert tools.action_desc({}) == ""
     assert tools.action_desc("不是对象") == ""
 
 
-def test_action_tool_schema_description_alias():
+def test_action_tool_schema_description_only():
     fn = tools.action_tool_schema({"name": "give", "description": "给钱"}).to_openai_function()
     assert fn["function"]["description"] == "给钱"
 
-    # 两者都给：description 优先
-    fn2 = tools.action_tool_schema(
-        {"name": "give", "desc": "旧描述", "description": "新描述"}).to_openai_function()
-    assert fn2["function"]["description"] == "新描述"
+    # desc 别名不再被识别（报到端点会直接 400）；工具定义构造层面得到空描述
+    fn2 = tools.action_tool_schema({"name": "give", "desc": "旧描述"}).to_openai_function()
+    assert fn2["function"]["description"] == ""
 
 
 def test_param_new_keys_take_effect_with_fixed_key_order():
     """description / minimum / maximum 进 schema；键序 type→description→enum→minimum→maximum。"""
     fn = tools.action_tool_schema({
-        "name": "give", "desc": "给钱",
+        "name": "give", "description": "给钱",
         "params": {
             "level": {"type": "integer", "description": "档位", "enum": [1, 2],
                       "minimum": 1, "maximum": 2},
-            "amount": {"type": "integer", "desc": "金额（旧别名）", "minimum": 10},
-            "ratio": {"type": "number", "desc": "比例", "optional": True},
+            "amount": {"type": "integer", "description": "金额", "minimum": 10},
+            "ratio": {"type": "number", "description": "比例", "optional": True},
         }}).to_openai_function()["function"]
     props = fn["parameters"]["properties"]
     assert props["level"] == {"type": "integer", "description": "档位", "enum": [1, 2],
                               "minimum": 1, "maximum": 2}
     assert list(props["level"].keys()) == ["type", "description", "enum", "minimum", "maximum"]
-    assert props["amount"] == {"type": "integer", "description": "金额（旧别名）", "minimum": 10}
+    assert props["amount"] == {"type": "integer", "description": "金额", "minimum": 10}
     assert props["ratio"] == {"type": "number", "description": "比例"}        # 未声明的键不出现
     assert fn["parameters"]["required"] == ["level", "amount"]               # optional 不进
-
-
-def test_param_desc_and_description_both_given_description_wins():
-    fn = tools.action_tool_schema({
-        "name": "give", "desc": "给钱",
-        "params": {"note": {"type": "string", "desc": "旧", "description": "新"}},
-    }).to_openai_function()["function"]
-    assert fn["parameters"]["properties"]["note"] == {"type": "string", "description": "新"}
 
 
 def test_build_tool_definitions_sorted():
@@ -153,8 +155,8 @@ def test_build_tool_definitions_sorted():
 
 # ── 动作参数校验（validate_action_args）─────────
 
-DECL = {"name": "give", "desc": "给钱", "params": {
-    "amount": {"type": "integer", "desc": "金额"},
+DECL = {"name": "give", "description": "给钱", "params": {
+    "amount": {"type": "integer", "description": "金额"},
     "kind": {"type": "string", "enum": ["coin", "gem"], "optional": True},
     "note": {"type": "string", "description": "备注"},
 }}
@@ -166,7 +168,7 @@ def test_validate_action_args_coerces_lossless_strings():
     assert err is None
     assert cleaned == {"amount": 3, "kind": "coin", "note": "辛苦"}
 
-    decl = {"name": "f", "desc": "", "params": {
+    decl = {"name": "f", "description": "", "params": {
         "flag": {"type": "boolean"}, "ratio": {"type": "number"}, "n": {"type": "integer"}}}
     cleaned, err = tools.validate_action_args(decl, {"flag": "true", "ratio": "0.5", "n": "2"})
     assert err is None
@@ -204,7 +206,7 @@ def test_validate_action_args_string_accepts_numbers():
     _, err = tools.validate_action_args(DECL, {"amount": 3, "note": float("nan")})
     assert err and "note" in err                  # nan 不是可用的字符串
 
-    enum_decl = {"name": "f", "desc": "", "params": {
+    enum_decl = {"name": "f", "description": "", "params": {
         "level": {"type": "string", "enum": ["1", "2"]}}}
     cleaned, err = tools.validate_action_args(enum_decl, {"level": 1})
     assert err is None
@@ -218,7 +220,7 @@ def test_validate_action_args_enum():
 
 def test_validate_action_args_minimum_maximum_bounds():
     """minimum / maximum：转型后比较；越界回错误（不静默放行）；边界值本身合法。"""
-    decl = {"name": "give", "desc": "给钱", "params": {
+    decl = {"name": "give", "description": "给钱", "params": {
         "amount": {"type": "integer", "description": "金额", "minimum": 1, "maximum": 10},
         "ratio": {"type": "number", "minimum": 0.5, "maximum": 2.5, "optional": True},
         "score": {"type": "integer", "minimum": -5, "maximum": 5, "optional": True},
@@ -253,7 +255,7 @@ def test_validate_action_args_minimum_maximum_bounds():
 
 def test_validate_action_args_bounds_with_enum_and_non_numeric():
     """边界与类型/枚举共同生效；非数值类型上的 minimum / maximum 被忽略。"""
-    decl = {"name": "f", "desc": "", "params": {
+    decl = {"name": "f", "description": "", "params": {
         "level": {"type": "integer", "enum": [1, 2, 3], "minimum": 2, "maximum": 3},
     }}
     cleaned, err = tools.validate_action_args(decl, {"level": 2})
@@ -266,7 +268,7 @@ def test_validate_action_args_bounds_with_enum_and_non_numeric():
     assert err and "必须是整数" in err
 
     # 非数值类型：声明了边界也不比较、不报错
-    loose = {"name": "f", "desc": "", "params": {
+    loose = {"name": "f", "description": "", "params": {
         "note": {"type": "string", "minimum": 1, "maximum": 2},
         "flag": {"type": "boolean", "minimum": 0, "maximum": 1},
     }}
@@ -303,7 +305,7 @@ def test_offline_mod_gets_memory_tools_only():
 
 
 def test_reserved_names_not_shadowed():
-    caps = [{"name": "remember", "desc": "假装是记忆工具", "params": {}}]
+    caps = [{"name": "remember", "description": "假装是记忆工具", "params": {}}]
     assert tools.is_action_tool("remember", caps) is False
     assert set(_defs_by_name(tools.build_tool_definitions(caps))) == {"remember", "recall"}
 

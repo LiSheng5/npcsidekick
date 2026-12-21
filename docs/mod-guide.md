@@ -67,7 +67,7 @@ python scripts/mod_selftest.py --brain http://127.0.0.1:8765 \
     },
     {
       "name": "give",
-      "desc": "给东西",
+      "description": "给东西",
       "params": {
         "amount": {"type": "integer", "description": "数量", "minimum": 1, "maximum": 99},
         "note": {"type": "string", "description": "备注", "optional": true}
@@ -82,10 +82,11 @@ python scripts/mod_selftest.py --brain http://127.0.0.1:8765 \
 - `mod`、`actions`（非空数组）必填；`execute_url` 不填 = 该 mod **没有可执行动作**（不贡献工具）。
 - `execute_url` 必须是可以用的 `http(s)` URL；`file://` 等其它 scheme 会 400。
 - 动作名 `actions[].name` 按你自己的原始名声明，**不要**带命名空间。
-- 动作描述 `desc` / `description` 至少给一个非空白字符串；同时给时 `description` 优先。
-- `params` 的每个值必须是**对象**；老字符串写法已移除（写了字符串直接 400）。
-  对象可用键：`type`（`string` / `integer` / `number` / `boolean`，缺省 `string`）、`description`（或旧别名 `desc`）、
+- 动作描述只认 `description`（必填、非空白字符串）；`desc` 别名已移除，写了直接 400。
+- `params` 的每个值必须是**对象**；老字符串写法与 `desc` 别名均已移除（直接 400）。
+  对象可用键：`type`（`string` / `integer` / `number` / `boolean`，缺省 `string`）、`description`、
   `enum`、`minimum` / `maximum`、`optional`。`optional: true` 的参数不进 `required`。
+- 400 报错会点名 `actions[i]` / 动作名 / 参数名（如 `params.dish`），并给出应改成的正确示例，照着改即可。
 - 保留字 `remember` / `recall` / `check_player_log` 即使声明也会被过滤。
 - 可选 `protocol_version`：建议带当前版本 `"1.0-draft"`。响应会告诉你大脑的 `protocol_version`、`legacy`
   与 `warnings`（不兼容或解析不出只告警、不拒绝，见 [协议规范 §1.2](spec/protocol.md#12-协商规则本阶段只警告不拒绝)）。
@@ -217,9 +218,9 @@ data: {"type": "done"}
 
 ## 7. 兼容与调试清单
 
-- **旧版 mod 兼容**：不传 `protocol_version` 仍可报到（`legacy: true`）；动作参数用对象写法（老字符串写法已移除，报 400）；
+- **旧版 mod 兼容**：不传 `protocol_version` 仍可报到（`legacy: true`）；动作参数用对象写法（老字符串与 `desc` 别名均已移除，报 400）；
   动作名用裸名；`/api/action_result` 不带 `call_id` 按 FIFO 销账；角色卡 / 记忆卡的新字段全部可选。
-- **常见 400**：`actions` 为空、`params` 值写成字符串、`execute_url` 不是 `http(s)`、`type` 写了未知值、`minimum`/`maximum` 写了布尔或非数字、
+- **常见 400**：缺 `description` 或用了 `desc` 别名、`actions` 为空、`params` 值写成字符串、`execute_url` 不是 `http(s)`、`type` 写了未知值、`minimum`/`maximum` 写了布尔或非数字、
   `label` / `summary` 超长、`detail` 序列化后超过 4096 字节、`severity` 是布尔或越界、缺角色卡（真实大脑）。
 - 遇到协议字段不确定时，先看 `spec/schemas/*.json` 和对应 `spec/examples/*.valid.json` / `*.invalid.json`，
   再跑 `python scripts/mod_selftest.py --help` 看参数；规范条文见 [协议规范](spec/protocol.md)。

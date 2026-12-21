@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "POST /api/capabilities 请求体",
-  "description": "mod 报到：声明能力清单（白名单唯一闸门）、执行接口与协议版本。校验口径与 server.py 的 capabilities 端点对齐（精选用例矩阵见 tests/test_spec_schemas.py）。未知的顶层 / 动作级 / 参数级字段服务端放行或忽略（动作级未知字段会被丢弃，见已知差异 K5，本步不改）。",
+  "description": "mod 报到：声明能力清单（白名单唯一闸门）、执行接口与协议版本。校验口径与 server.py 的 capabilities 端点对齐（精选用例矩阵见 tests/test_spec_schemas.py）。动作级只认 description（desc 别名与老字符串参数写法均已移除，出现即 400）；其它未知的顶层 / 动作级 / 参数级字段服务端放行或忽略（动作级未知字段会被丢弃，见已知差异 K5，本步不改）。",
   "type": "object",
   "required": ["mod", "actions"],
   "properties": {
@@ -31,26 +31,24 @@
     "text": {"type": "string", "pattern": "\\S"},
     "action": {
       "type": "object",
-      "required": ["name"],
+      "required": ["name", "description"],
       "properties": {
         "name": {
           "type": "string",
           "pattern": "\\S",
           "description": "动作原始名（非空；保留字 remember / recall / check_player_log 会被忽略）"
         },
+        "description": {"$ref": "#/$defs/text"},
         "params": {
           "type": ["object", "null"],
           "additionalProperties": {"$ref": "#/$defs/paramSpec"}
         }
       },
-      "anyOf": [
-        {"required": ["description"], "properties": {"description": {"$ref": "#/$defs/text"}}},
-        {"required": ["desc"], "properties": {"desc": {"$ref": "#/$defs/text"}}}
-      ],
-      "description": "动作声明：name 必填；动作级描述 desc / description 至少给一个非空字符串（同时给时 description 优先；未知动作级字段服务端丢弃）。"
+      "not": {"required": ["desc"]},
+      "description": "动作声明：name 与 description 必填（description 须为非空字符串）；desc 别名已移除，出现即 400；其它未知动作级字段服务端丢弃（K5）。"
     },
     "paramSpec": {
-      "description": "参数声明值（必须是对象）：JSON Schema 子集 {type, description|desc, enum, minimum, maximum, optional}；老字符串写法已移除（报 400），未知键放行",
+      "description": "参数声明值（必须是对象）：JSON Schema 子集 {type, description, enum, minimum, maximum, optional}；老字符串写法与 desc 别名均已移除（报 400），其它未知键放行",
       "$ref": "#/$defs/paramObject"
     },
     "paramObject": {
@@ -61,13 +59,13 @@
           "pattern": "^\\s*(?i:string|integer|number|boolean)\\s*$",
           "description": "string / integer / number / boolean（大小写不敏感）"
         },
-        "desc": {"type": ["string", "null"]},
         "description": {"type": ["string", "null"]},
         "enum": {"type": ["array", "null"]},
         "minimum": {"type": ["number", "null"]},
         "maximum": {"type": ["number", "null"]},
         "optional": {"type": ["boolean", "null"]}
-      }
+      },
+      "not": {"required": ["desc"]}
     }
   }
 }

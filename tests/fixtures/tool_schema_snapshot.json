@@ -1,21 +1,21 @@
 {
-  "_comment": "工具定义逐字节快照（改动前基线：master@ec57292 生成）。禁止手改；除非是有意的行为变更并同步说明。老字符串参数写法已移除：old_string_params 用例删除，old_object_params 去掉混合的字符串参数后重算。",
+  "_comment": "工具定义逐字节快照（等价输入与改动前 master@ec57292 输出逐字节一致，含键序）。禁止手改；除非是有意的行为变更并同步说明。老字符串与 desc 别名已移除：快照输入样例统一改用标准写法 description，输出保持与改动前逐字节一致。",
   "cases": [
     {
-      "name": "old_object_params",
+      "name": "standard_object_params",
       "include_player_log": false,
       "capabilities": [
         {
           "name": "give",
-          "desc": "给钱",
+          "description": "给钱",
           "params": {
             "amount": {
               "type": "integer",
-              "desc": "金额"
+              "description": "金额"
             },
             "ratio": {
               "type": "number",
-              "desc": "比例",
+              "description": "比例",
               "optional": true
             },
             "flag": {
@@ -30,7 +30,7 @@
             },
             "reason": {
               "type": "string",
-              "desc": "缘由",
+              "description": "缘由",
               "optional": true
             },
             "empty": {}
@@ -41,16 +41,16 @@
       "anthropic_json": "[{\"name\": \"remember\", \"description\": \"把值得记住的事写进记忆卡。只在确实值得记时才调用（玩家说的重要信息、承诺、长期偏好、发生过的关键事件）；寒暄和废话不要记。只记玩家明说的话和确实发生过的事，不要记你自己的猜测、推断或对玩家的评价。怀疑同一件事已经记过时，先 recall 确认，再用 `replaces` 填它方括号里的编号来更新，不要重复记。\", \"input_schema\": {\"type\": \"object\", \"properties\": {\"content\": {\"type\": \"string\", \"description\": \"要记住的事，一句话写清关键事实\"}, \"importance\": {\"type\": \"integer\", \"description\": \"重要性 0-9，由你此刻判断（8 以上 = 玩家的正事/长期要求）\"}, \"category\": {\"type\": \"string\", \"description\": \"分类，例如 preference / event / promise\"}, \"replaces\": {\"type\": \"string\", \"description\": \"要更新的旧记忆编号（方括号里的 6 位字符）；没有就不填\"}}, \"required\": [\"content\"]}}, {\"name\": \"recall\", \"description\": \"回忆与此前对话、事件有关的记忆。需要确认细节或想不起来时调用，返回按相关度排序的原始记忆条目。\", \"input_schema\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\", \"description\": \"要回忆的关键词或问题\"}}, \"required\": [\"query\"]}}, {\"name\": \"give\", \"description\": \"给钱\", \"input_schema\": {\"type\": \"object\", \"properties\": {\"amount\": {\"type\": \"integer\", \"description\": \"金额\"}, \"ratio\": {\"type\": \"number\", \"description\": \"比例\"}, \"flag\": {\"type\": \"boolean\"}, \"kind\": {\"type\": \"string\", \"enum\": [\"coin\", \"gem\"]}, \"reason\": {\"type\": \"string\", \"description\": \"缘由\"}, \"empty\": {\"type\": \"string\"}}, \"required\": [\"amount\", \"flag\", \"kind\", \"empty\"]}}]"
     },
     {
-      "name": "old_no_params",
+      "name": "standard_no_params",
       "include_player_log": false,
       "capabilities": [
         {
           "name": "wait",
-          "desc": "等一会"
+          "description": "等一会"
         },
         {
           "name": "拥抱",
-          "desc": "抱一下",
+          "description": "抱一下",
           "params": {}
         }
       ],

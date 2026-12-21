@@ -79,7 +79,7 @@
 - 推荐小写 ASCII `snake_case` 动词短语：`cook`、`give_money`、`hug`、`repair`，长度尽量 ≤ 32。
 - 动作用**可复用的通用动词**，具体对象/数量放 `params`（例如 `give` + `{item, count, target}` 好过 `give_apple_to_cang`）。
 - 一个动作只做一件事；不要声明 LLM 无法判断何时调用的含糊动作（描述里写清「什么时候用 / 不该用」）。
-- 参数名同样用小写 `snake_case`；给每个参数写 `description`（`desc` 已兼容），可选参数显式写 `optional: true`；
+- 参数名同样用小写 `snake_case`；给每个参数写 `description`（只认标准写法，`desc` 别名已移除），可选参数显式写 `optional: true`；
   数值参数按需给出 `minimum` / `maximum`。
 - 动作用户描述应短而具体，避免营销话术或隐藏条件。
 

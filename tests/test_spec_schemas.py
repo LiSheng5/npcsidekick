@@ -71,88 +71,89 @@ def test_examples_valid_passes_and_invalid_fails(name):
 # ── capabilities.request：schema 判定 == 服务端判定 ────────
 
 CAPS_POSITIVE: List[Tuple[str, Dict[str, Any]]] = [
-    ("minimal", {"mod": "m", "actions": [{"name": "cook", "desc": "做饭"}]}),
-    ("description_alias", {"mod": "m", "actions": [{"name": "cook", "description": "做饭"}]}),
-    ("both_desc_description", {"mod": "m", "actions": [
-        {"name": "cook", "desc": "旧", "description": "新"}]}),
-    ("description_wins_over_bad_desc", {"mod": "m", "actions": [
-        {"name": "cook", "desc": 5, "description": "好"}]}),
-    ("desc_wins_when_description_bad", {"mod": "m", "actions": [
-        {"name": "cook", "desc": "好", "description": 5}]}),
+    ("minimal", {"mod": "m", "actions": [{"name": "cook", "description": "做饭"}]}),
     ("params_null", {"mod": "m", "actions": [
-        {"name": "cook", "desc": "做饭", "params": None}]}),
+        {"name": "cook", "description": "做饭", "params": None}]}),
     ("param_object_full", {"mod": "m", "actions": [
-        {"name": "give", "desc": "给钱", "params": {"amount": {
+        {"name": "give", "description": "给钱", "params": {"amount": {
             "type": "integer", "description": "金额", "minimum": 1, "maximum": 99,
             "optional": True}}}]}),
     ("param_type_uppercase", {"mod": "m", "actions": [
-        {"name": "give", "desc": "给钱", "params": {"amount": {"type": "STRING"}}}]}),
+        {"name": "give", "description": "给钱", "params": {"amount": {"type": "STRING"}}}]}),
     ("param_type_null", {"mod": "m", "actions": [
-        {"name": "give", "desc": "给钱", "params": {"amount": {"type": None}}}]}),
+        {"name": "give", "description": "给钱", "params": {"amount": {"type": None}}}]}),
     ("param_bounds_null", {"mod": "m", "actions": [
-        {"name": "give", "desc": "给钱", "params": {"amount": {
+        {"name": "give", "description": "给钱", "params": {"amount": {
             "type": "integer", "minimum": None, "maximum": None}}}]}),
     ("param_optional_null", {"mod": "m", "actions": [
-        {"name": "give", "desc": "给钱", "params": {"amount": {
+        {"name": "give", "description": "给钱", "params": {"amount": {
             "type": "string", "optional": None}}}]}),
     ("param_unknown_key", {"mod": "m", "actions": [
-        {"name": "give", "desc": "给钱", "params": {"amount": {
+        {"name": "give", "description": "给钱", "params": {"amount": {
             "type": "string", "x-custom": True}}}]}),
     ("action_unknown_field", {"mod": "m", "actions": [
-        {"name": "cook", "desc": "做饭", "extra": 1}]}),          # K5：服务端忽略但放行
+        {"name": "cook", "description": "做饭", "extra": 1}]}),        # K5：服务端忽略但放行
     ("execute_url_http", {"mod": "m", "execute_url": "http://127.0.0.1:8766/execute",
-                          "actions": [{"name": "cook", "desc": "做饭"}]}),
+                          "actions": [{"name": "cook", "description": "做饭"}]}),
     ("execute_url_empty", {"mod": "m", "execute_url": "",
-                           "actions": [{"name": "cook", "desc": "做饭"}]}),
+                           "actions": [{"name": "cook", "description": "做饭"}]}),
     ("protocol_incompatible_still_200", {"mod": "m", "protocol_version": "2.0",
-                                         "actions": [{"name": "cook", "desc": "做饭"}]}),
+                                         "actions": [{"name": "cook", "description": "做饭"}]}),
     ("protocol_unparseable_still_200", {"mod": "m", "protocol_version": {"v": 1},
-                                        "actions": [{"name": "cook", "desc": "做饭"}]}),
+                                        "actions": [{"name": "cook", "description": "做饭"}]}),
 ]
 
 CAPS_NEGATIVE: List[Tuple[str, Dict[str, Any]]] = [
-    ("missing_mod", {"actions": [{"name": "cook", "desc": "做饭"}]}),
-    ("blank_mod", {"mod": "   ", "actions": [{"name": "cook", "desc": "做饭"}]}),
+    ("missing_mod", {"actions": [{"name": "cook", "description": "做饭"}]}),
+    ("blank_mod", {"mod": "   ", "actions": [{"name": "cook", "description": "做饭"}]}),
     ("missing_actions", {"mod": "m"}),
     ("actions_empty", {"mod": "m", "actions": []}),
     ("actions_not_array", {"mod": "m", "actions": "cook"}),
     ("action_not_object", {"mod": "m", "actions": ["cook"]}),
-    ("action_missing_name", {"mod": "m", "actions": [{"desc": "做饭"}]}),
-    ("action_blank_name", {"mod": "m", "actions": [{"name": "  ", "desc": "做饭"}]}),
-    ("action_missing_desc", {"mod": "m", "actions": [{"name": "cook"}]}),
-    ("action_blank_desc", {"mod": "m", "actions": [{"name": "cook", "desc": "  "}]}),
-    ("action_desc_number", {"mod": "m", "actions": [{"name": "cook", "desc": 5}]}),
+    ("action_missing_name", {"mod": "m", "actions": [{"description": "做饭"}]}),
+    ("action_blank_name", {"mod": "m", "actions": [{"name": "  ", "description": "做饭"}]}),
+    ("action_missing_description", {"mod": "m", "actions": [{"name": "cook"}]}),
+    ("action_blank_description", {"mod": "m", "actions": [
+        {"name": "cook", "description": "  "}]}),
     ("action_description_number", {"mod": "m", "actions": [
         {"name": "cook", "description": 5}]}),
-    ("action_desc_null", {"mod": "m", "actions": [{"name": "cook", "desc": None}]}),
+    ("action_description_null", {"mod": "m", "actions": [
+        {"name": "cook", "description": None}]}),
+    ("action_desc_alias_only", {"mod": "m", "actions": [
+        {"name": "cook", "desc": "做饭"}]}),
+    ("action_desc_alias_with_description", {"mod": "m", "actions": [
+        {"name": "cook", "desc": "旧", "description": "新"}]}),
     ("params_not_object", {"mod": "m", "actions": [
-        {"name": "cook", "desc": "做饭", "params": "x"}]}),
+        {"name": "cook", "description": "做饭", "params": "x"}]}),
     ("param_spec_string_legacy", {"mod": "m", "actions": [
-        {"name": "cook", "desc": "做饭", "params": {"dish": "菜名"}}]}),
+        {"name": "cook", "description": "做饭", "params": {"dish": "菜名"}}]}),
     ("param_spec_number", {"mod": "m", "actions": [
-        {"name": "cook", "desc": "做饭", "params": {"dish": 123}}]}),
+        {"name": "cook", "description": "做饭", "params": {"dish": 123}}]}),
     ("param_spec_null", {"mod": "m", "actions": [
-        {"name": "cook", "desc": "做饭", "params": {"dish": None}}]}),
+        {"name": "cook", "description": "做饭", "params": {"dish": None}}]}),
     ("param_type_invalid", {"mod": "m", "actions": [
-        {"name": "give", "desc": "给钱", "params": {"amount": {"type": "money"}}}]}),
+        {"name": "give", "description": "给钱", "params": {"amount": {"type": "money"}}}]}),
     ("param_enum_not_array", {"mod": "m", "actions": [
-        {"name": "give", "desc": "给钱", "params": {"amount": {"enum": "a"}}}]}),
-    ("param_desc_number", {"mod": "m", "actions": [
-        {"name": "give", "desc": "给钱", "params": {"amount": {"desc": 5}}}]}),
+        {"name": "give", "description": "给钱", "params": {"amount": {"enum": "a"}}}]}),
+    ("param_desc_alias_only", {"mod": "m", "actions": [
+        {"name": "give", "description": "给钱", "params": {"amount": {"desc": "金额"}}}]}),
+    ("param_desc_alias_with_description", {"mod": "m", "actions": [
+        {"name": "give", "description": "给钱", "params": {"amount": {
+            "desc": "旧", "description": "新"}}}]}),
     ("param_description_number", {"mod": "m", "actions": [
-        {"name": "give", "desc": "给钱", "params": {"amount": {"description": 5}}}]}),
+        {"name": "give", "description": "给钱", "params": {"amount": {"description": 5}}}]}),
     ("param_minimum_string", {"mod": "m", "actions": [
-        {"name": "give", "desc": "给钱", "params": {"amount": {"minimum": "1"}}}]}),
+        {"name": "give", "description": "给钱", "params": {"amount": {"minimum": "1"}}}]}),
     ("param_minimum_bool", {"mod": "m", "actions": [
-        {"name": "give", "desc": "给钱", "params": {"amount": {"minimum": True}}}]}),
+        {"name": "give", "description": "给钱", "params": {"amount": {"minimum": True}}}]}),
     ("param_optional_string", {"mod": "m", "actions": [
-        {"name": "give", "desc": "给钱", "params": {"amount": {"optional": "yes"}}}]}),
+        {"name": "give", "description": "给钱", "params": {"amount": {"optional": "yes"}}}]}),
     ("execute_url_file_scheme", {"mod": "m", "execute_url": "file:///etc/passwd",
-                                 "actions": [{"name": "cook", "desc": "做饭"}]}),
+                                 "actions": [{"name": "cook", "description": "做饭"}]}),
     ("execute_url_no_host", {"mod": "m", "execute_url": "http://",
-                             "actions": [{"name": "cook", "desc": "做饭"}]}),
+                             "actions": [{"name": "cook", "description": "做饭"}]}),
     ("execute_url_number", {"mod": "m", "execute_url": 5,
-                            "actions": [{"name": "cook", "desc": "做饭"}]}),
+                            "actions": [{"name": "cook", "description": "做饭"}]}),
 ]
 
 

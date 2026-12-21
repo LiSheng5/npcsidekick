@@ -81,7 +81,7 @@ def test_mock_capabilities_legacy_and_warnings(brain):
     _, base = brain()
     with httpx.Client(base_url=base, timeout=5) as client:
         legacy = client.post("/api/capabilities", json={
-            "mod": "old", "actions": [{"name": "cook", "desc": "做饭", "params": {}}]})
+            "mod": "old", "actions": [{"name": "cook", "description": "做饭", "params": {}}]})
         assert legacy.status_code == 200
         data = legacy.json()
         assert data["legacy"] is True and data["warnings"] == []
@@ -93,11 +93,22 @@ def test_mock_capabilities_legacy_and_warnings(brain):
         assert other["legacy"] is True
         assert [w["code"] for w in other["warnings"]] == ["protocol_version_incompatible"]
 
-        # 老字符串参数写法已移除：与真实大脑一致直接 400
+        # 老字符串参数写法 / desc 别名已移除：与真实大脑一致直接 400
         old_string = client.post("/api/capabilities", json={
-            "mod": "old", "actions": [{"name": "cook", "desc": "做饭",
+            "mod": "old", "actions": [{"name": "cook", "description": "做饭",
                                        "params": {"dish": "菜名"}}]})
         assert old_string.status_code == 400
+        assert "dish" in old_string.json()["detail"]
+
+        desc_alias = client.post("/api/capabilities", json={
+            "mod": "old", "actions": [{"name": "cook", "desc": "做饭", "params": {}}]})
+        assert desc_alias.status_code == 400
+        assert "description" in desc_alias.json()["detail"]
+        param_desc = client.post("/api/capabilities", json={
+            "mod": "old", "actions": [{"name": "cook", "description": "做饭",
+                                       "params": {"dish": {"type": "string", "desc": "菜名"}}}]})
+        assert param_desc.status_code == 400
+        assert "params.dish" in param_desc.json()["detail"] and "description" in param_desc.json()["detail"]
 
         assert client.post("/api/capabilities", json={"mod": "x", "actions": []}).status_code == 400
         assert client.post("/api/capabilities", json={"actions": NEW_ACTIONS}).status_code == 400

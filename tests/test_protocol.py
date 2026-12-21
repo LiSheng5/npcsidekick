@@ -14,7 +14,7 @@ from conftest import kinds
 
 
 # 对象参数声明（字符串参数写法已移除）
-NEW_ACTIONS = [{"name": "cook", "desc": "做饭",
+NEW_ACTIONS = [{"name": "cook", "description": "做饭",
                 "params": {"dish": {"type": "string", "description": "菜名"}}}]
 
 

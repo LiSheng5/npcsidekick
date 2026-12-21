@@ -395,7 +395,7 @@ def cmd_disconnect(args: argparse.Namespace) -> int:
             base = served.base_url
             _post_json(base + "/api/capabilities", {
                 "mod": "manual", "execute_url": execute_url,
-                "actions": [{"name": "cook", "desc": "做一道菜",
+                "actions": [{"name": "cook", "description": "做一道菜",
                              "params": {"dish": {"type": "string", "description": "菜名"}}}]})
 
             before_turns = chatlog.load_turns("cang", store_dir=paths.store_dir)
@@ -493,7 +493,7 @@ def cmd_uncertain(args: argparse.Namespace) -> int:
             base = served.base_url
             _post_json(base + "/api/capabilities", {
                 "mod": "manual", "execute_url": execute_url,
-                "actions": [{"name": "cook", "desc": "做一道菜",
+                "actions": [{"name": "cook", "description": "做一道菜",
                              "params": {"dish": {"type": "string", "description": "菜名"}}}]})
             for i in range(1, args.runs + 1):
                 result = stream_talk(base + "/api/talk",

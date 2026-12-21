@@ -35,16 +35,16 @@ def test_capabilities_ok(tmp_store, write_persona, make_app_client):
     assert client.get("/api/state").json()["mods"]["mygame"]["actions"] == 3
 
 
-# ── /api/capabilities：T2 动作描述别名 / 参数键 / 老写法移除 ──
+# ── /api/capabilities：T2 描述只认 description / 参数键 / 旧写法直接 400 ──
 
-def test_capabilities_action_description_alias(tmp_store, write_persona, make_app_client):
-    """动作级 desc / description 二选一（description 优先）；归一后写入注册表（desc 字段）。"""
+def test_capabilities_accepts_description_only(tmp_store, write_persona, make_app_client):
+    """只接受标准写法 description；归一后写入注册表（description 字段）。"""
     client = make_app_client()
     res = client.post("/api/capabilities", json={
         "mod": "mygame",
         "actions": [
             {"name": "cook", "description": "做饭", "params": {}},
-            {"name": "give", "desc": "旧描述", "description": "新描述", "params": {}},
+            {"name": "give", "description": "给钱", "params": {}},
         ]})
 
     assert res.status_code == 200
@@ -52,14 +52,40 @@ def test_capabilities_action_description_alias(tmp_store, write_persona, make_ap
     assert data["actions"] == ["cook", "give"]
     assert data["warnings"] == []                 # 标准写法不告警
     registered = client.get("/api/capabilities").json()["mods"]["mygame"]["actions"]
-    assert [a["desc"] for a in registered] == ["做饭", "新描述"]
+    assert [a["description"] for a in registered] == ["做饭", "给钱"]
+
+
+def test_capabilities_rejects_desc_alias_with_action_context(tmp_store, write_persona,
+                                                           make_app_client):
+    """动作级 desc 别名已移除：直接 400，报错含动作名/位置/改法示例。"""
+    client = make_app_client()
+    for action in ({"name": "cook", "desc": "做饭"},
+                   {"name": "cook", "desc": "旧描述", "description": "新描述"}):
+        res = client.post("/api/capabilities", json={"mod": "mygame", "actions": [action]})
+        assert res.status_code == 400
+        detail = res.json()["detail"]
+        assert "actions[0]" in detail and '"cook"' in detail
+        assert "desc" in detail and '"description": "做什么"' in detail
+    assert "mygame" not in client.get("/api/state").json()["mods"]
+
+
+def test_capabilities_missing_description_error_has_action_and_example(tmp_store, write_persona,
+                                                                      make_app_client):
+    """缺少 description 的 400 同样要点名动作并给出正确示例。"""
+    client = make_app_client()
+    res = client.post("/api/capabilities", json={
+        "mod": "mygame", "actions": [{"name": "cook", "params": {}}]})
+    assert res.status_code == 400
+    detail = res.json()["detail"]
+    assert "actions[0]" in detail and '"cook"' in detail
+    assert "description" in detail and '{"name": "cook", "description": "做什么"}' in detail
 
 
 def test_capabilities_accepts_new_param_keys(tmp_store, write_persona, make_app_client):
     """description / minimum / maximum 被接受且不触发告警（未知键继续放行）。"""
     client = make_app_client()
     res = client.post("/api/capabilities", json={
-        "mod": "mygame", "actions": [{"name": "give", "desc": "给钱", "params": {
+        "mod": "mygame", "actions": [{"name": "give", "description": "给钱", "params": {
             "amount": {"type": "integer", "description": "金额", "minimum": 1,
                        "maximum": 99, "x-custom": True}}}]})
 
@@ -68,28 +94,50 @@ def test_capabilities_accepts_new_param_keys(tmp_store, write_persona, make_app_
 
 
 def test_capabilities_rejects_bad_new_param_keys(tmp_store, write_persona, make_app_client):
-    """新键形态非法 → 400（与老键同样的响亮失败）。"""
+    """新键形态非法 → 400（与老键同样的响亮失败），并点名动作与参数。"""
     client = make_app_client()
     for spec in ({"type": "integer", "minimum": "1"},
                  {"type": "integer", "maximum": True},
                  {"type": "string", "description": 5}):
         res = client.post("/api/capabilities", json={
-            "mod": "mygame", "actions": [{"name": "give", "desc": "给钱",
+            "mod": "mygame", "actions": [{"name": "give", "description": "给钱",
                                           "params": {"amount": spec}}]})
         assert res.status_code == 400, spec
+        assert '"give"' in res.json()["detail"] and "params.amount" in res.json()["detail"]
+
+
+def test_capabilities_rejects_param_desc_alias(write_persona, make_app_client):
+    """参数级 desc 别名已移除：直接 400，报错含动作、参数名、应写成的对象示例。"""
+    client = make_app_client()
+    bad = {"mod": "mygame", "actions": [
+        {"name": "give", "description": "给钱", "params": {
+            "amount": {"type": "integer", "desc": "数量"}}}]}
+
+    res = client.post("/api/capabilities", json=bad)
+
+    assert res.status_code == 400
+    detail = res.json()["detail"]
+    assert "actions[0]" in detail and '"give"' in detail
+    assert "params.amount" in detail
+    assert "desc 别名已移除" in detail
+    assert '{"type": "integer", "description": "说明"}' in detail
+    assert "mygame" not in client.get("/api/state").json()["mods"]
 
 
 def test_capabilities_rejects_legacy_string_params(write_persona, make_app_client):
     """老字符串参数写法已移除：params 值必须是对象，传字符串直接 400 并提示改法。"""
     client = make_app_client()
     bad = {"mod": "mygame", "actions": [
-        {"name": "cook", "desc": "做饭", "params": {"dish": "菜名"}}]}
+        {"name": "cook", "description": "做饭", "params": {"dish": "菜名"}}]}
 
     res = client.post("/api/capabilities", json=bad)
 
     assert res.status_code == 400
-    assert "actions[0].params.dish" in res.json()["detail"]
-    assert "对象" in res.json()["detail"]
+    detail = res.json()["detail"]
+    assert "actions[0]" in detail and '"cook"' in detail
+    assert "params.dish" in detail
+    assert "对象" in detail
+    assert '{"type": "string", "description": "菜名"}' in detail
     assert "mygame" not in client.get("/api/state").json()["mods"]   # 没登记进注册表
     assert client.post("/api/capabilities", json=CAPS).status_code == 200
 
@@ -109,12 +157,12 @@ def test_capabilities_protocol_warning_alone(write_persona, make_app_client):
     {"mod": "", "actions": CAPS["actions"]},
     {"mod": "mygame", "actions": []},
     {"mod": "mygame", "actions": "不是数组"},
-    {"mod": "mygame", "actions": [{"desc": "缺名字"}]},
+    {"mod": "mygame", "actions": [{"description": "缺名字"}]},
     {"mod": "mygame", "actions": [{"name": "cook"}]},
-    {"mod": "mygame", "actions": [{"name": "cook", "desc": "  "}]},
-    {"mod": "mygame", "actions": [{"name": "cook", "desc": 5}]},
+    {"mod": "mygame", "actions": [{"name": "cook", "desc": "旧别名"}]},
+    {"mod": "mygame", "actions": [{"name": "cook", "description": "  "}]},
     {"mod": "mygame", "actions": [{"name": "cook", "description": 5}]},
-    {"mod": "mygame", "actions": [{"name": "cook", "desc": "x", "params": "不是对象"}]},
+    {"mod": "mygame", "actions": [{"name": "cook", "description": "x", "params": "不是对象"}]},
 ])
 def test_capabilities_invalid_400(tmp_store, write_persona, make_app_client, bad):
     client = make_app_client()

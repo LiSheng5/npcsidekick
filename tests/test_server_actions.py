@@ -484,17 +484,17 @@ def test_registry_execute_url_semantics():
     import server
 
     reg = server.Registry(timeout=60.0)
-    reg.declare("mygame", [{"name": "cook", "desc": "做饭", "params": {}}],
+    reg.declare("mygame", [{"name": "cook", "description": "做饭", "params": {}}],
                 execute_url="http://127.0.0.1:8766/execute")
     assert reg.execute_url("mygame") == "http://127.0.0.1:8766/execute"
     assert reg.execute_url(None) == "http://127.0.0.1:8766/execute"   # 只有一个在线 mod → 用它
 
-    reg.declare("other", [{"name": "x", "desc": "y", "params": {}}])  # 没给执行接口
+    reg.declare("other", [{"name": "x", "description": "y", "params": {}}])  # 没给执行接口
     assert reg.execute_url(None) is None                              # 两个在线 → 不猜
     assert reg.execute_url("other") is None
 
     offline = server.Registry(timeout=0.0)
-    offline.declare("mygame", [{"name": "cook", "desc": "做饭", "params": {}}],
+    offline.declare("mygame", [{"name": "cook", "description": "做饭", "params": {}}],
                     execute_url="http://127.0.0.1:8766/execute")
     assert offline.execute_url("mygame") is None                       # 离线 → 不调动作
 
@@ -502,12 +502,12 @@ def test_registry_actions_empty_when_offline():
     import server
 
     reg = server.Registry(timeout=0.0)
-    reg.declare("mygame", [{"name": "cook", "desc": "做饭", "params": {}}])
+    reg.declare("mygame", [{"name": "cook", "description": "做饭", "params": {}}])
     assert reg.actions("mygame") == []
     assert reg.actions(None) == []
 
     reg2 = server.Registry(timeout=60.0)
-    reg2.declare("mygame", [{"name": "cook", "desc": "做饭", "params": {}}])
+    reg2.declare("mygame", [{"name": "cook", "description": "做饭", "params": {}}])
     assert reg2.actions("mygame")[0]["name"] == "cook"
     assert reg2.actions(None)[0]["name"] == "cook"          # 只有一个在线 mod → 用它
 
@@ -595,9 +595,9 @@ def test_capabilities_rejects_bad_param_spec(tmp_store, write_persona, make_app_
     """params 值形态非法 → 报到 400（别让 LLM 看到一份坏 schema）。"""
     client = make_app_client()
     bad_type = {"mod": "mygame", "execute_url": "http://127.0.0.1:8766/execute",
-                "actions": [{"name": "give", "desc": "给钱",
+                "actions": [{"name": "give", "description": "给钱",
                              "params": {"amount": {"type": "money"}}}]}
-    bad_shape = {"mod": "mygame", "actions": [{"name": "give", "desc": "给钱",
+    bad_shape = {"mod": "mygame", "actions": [{"name": "give", "description": "给钱",
                                                "params": {"amount": 123}}]}
     assert client.post("/api/capabilities", json=bad_type).status_code == 400
     assert client.post("/api/capabilities", json=bad_shape).status_code == 400
@@ -646,7 +646,7 @@ def test_out_of_range_action_arg_blocked_before_mod(tmp_store, write_persona, ma
     client = make_app_client(provider=provider, executor=executor)
     client.post("/api/capabilities", json={
         "mod": "mygame", "execute_url": "http://127.0.0.1:8766/execute",
-        "actions": [{"name": "give", "desc": "给钱", "params": {
+        "actions": [{"name": "give", "description": "给钱", "params": {
             "amount": {"type": "integer", "description": "金额",
                        "minimum": 1, "maximum": 10}}}]})
 
@@ -690,8 +690,8 @@ def test_object_params_converted_before_execute(tmp_store, write_persona, make_a
     client = make_app_client(provider=provider, executor=executor)
     client.post("/api/capabilities", json={
         "mod": "mygame", "execute_url": "http://127.0.0.1:8766/execute",
-        "actions": [{"name": "give", "desc": "给钱", "params": {
-            "amount": {"type": "integer", "desc": "金额"},
+        "actions": [{"name": "give", "description": "给钱", "params": {
+            "amount": {"type": "integer", "description": "金额"},
             "kind": {"type": "string", "enum": ["coin", "gem"], "optional": True},
             "note": {"type": "string", "optional": True}}}]})
 

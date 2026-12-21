@@ -12,9 +12,9 @@
 - **协议版本与能力协商**：新增 `core/protocol.py`（`PROTOCOL_VERSION = "1.0-draft"`、`parse_major()`）；
   `POST /api/capabilities` 接受可选 `protocol_version`，响应新增 `protocol_version`、`legacy`、`warnings`；
   版本不兼容 / 解析不出时告警 + `warnings` 但仍放行；`POST /api/talk` 响应头新增 `X-Protocol-Version`。
-- **动作参数 JSON Schema 子集**：动作级 `desc` / `description` 归一（`tools.action_desc`，`description` 优先）；
+- **动作参数 JSON Schema 子集**：动作级只认 `description`（标准 JSON Schema 字段）；
   参数支持 `description`、`minimum`、`maximum`；`NPC_VALIDATE_ACTION_ARGS` 开启时对 `integer` / `number`
-  做 `minimum` / `maximum` 边界校验（越界不下发 mod）；工具定义快照测试锁定字节一致（旧写法）。
+  做 `minimum` / `maximum` 边界校验（越界不下发 mod）；工具定义快照测试锁定等价输入下与改动前逐字节一致。
 - **角色卡与记忆卡可选元字段**：角色卡支持 `schema_version` / `author` / `license` / `rating` / `tags` / `requires`
   （原样保存、读取容忍、不进提示词，控制台只读展示）；记忆条目支持只读 `origin`（`seed` / `player` / `imported`，
   `remember` 工具新增条目标 `player`，控制台新增留空，缺省不写键）；新增记忆种子分享包规范（只写规范，不实现导入导出）。
@@ -38,7 +38,10 @@
 ### Removed
 
 - **动作参数的老字符串写法已移除**：`POST /api/capabilities` 的 `params` 值必须是对象，字符串直接 400
-  （见 [docs/compat-policy.md](docs/compat-policy.md) §4）。此前该写法已标注为旧写法并告警。
+  （见 [docs/compat-policy.md](docs/compat-policy.md) §4）。
+- **`desc` 别名已移除**（T2 修订，v1 冻结前允许的破坏性变更）：动作级与参数级都只认标准写法 `description`，
+  任意位置出现 `desc` 一律 400（即使同时给了 `description`）；参数值也必须是对象（老字符串一并 400）。
+  400 报错会点名 `actions[i]`、动作名、参数名（如 `params.dish`），并给出应改成的正确示例。
 
 ### Documentation
 

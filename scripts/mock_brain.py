@@ -140,9 +140,16 @@ def _validate_capabilities(body: Dict[str, Any]
         name = action.get("name")
         if not isinstance(name, str) or not name.strip():
             return None, f"actions[{i}].name 必填"
+        action_name = name.strip()
+        if "desc" in action:
+            return None, (f'actions[{i}]（动作 "{action_name}"）使用了已移除的 desc 别名，'
+                          f'请改用 description（例如 {{"name": "{action_name}", '
+                          f'"description": "做什么"}}）')
         desc = tools.action_desc(action)
         if not desc.strip():
-            return None, f"actions[{i}].desc 必填"
+            return None, (f'actions[{i}]（动作 "{action_name}"）缺少 description：'
+                          f'必须提供非空字符串（例如 {{"name": "{action_name}", '
+                          f'"description": "做什么"}}）')
         params = action.get("params", {})
         if params is not None and not isinstance(params, dict):
             return None, f"actions[{i}].params 必须是对象"
@@ -150,8 +157,9 @@ def _validate_capabilities(body: Dict[str, Any]
         for key, spec in params.items():
             problem = tools.param_spec_error(spec)
             if problem:
-                return None, f"actions[{i}].params.{key} {problem}"
-        clean.append({"name": name.strip(), "desc": desc.strip(), "params": params})
+                return None, (f'actions[{i}]（动作 "{action_name}"）的 '
+                              f"params.{key}：{problem}")
+        clean.append({"name": action_name, "description": desc.strip(), "params": params})
     legacy, warnings = _protocol_warnings(body.get("protocol_version"))
     return {
         "ok": True, "mod": mod, "actions": [a["name"] for a in clean],

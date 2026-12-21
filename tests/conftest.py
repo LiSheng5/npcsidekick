@@ -153,11 +153,11 @@ class BoomProvider(FakeProvider):
 
 # mod 报上来的动作声明（cook / goto / chat）与标准 capabilities 载荷
 ACTIONS: List[Dict[str, Any]] = [
-    {"name": "cook", "desc": "用厨房做饭",
+    {"name": "cook", "description": "用厨房做饭",
      "params": {"dish": {"type": "string", "description": "菜名"}}},
-    {"name": "goto", "desc": "走到某地",
+    {"name": "goto", "description": "走到某地",
      "params": {"place": {"type": "string", "description": "地点名"}}},
-    {"name": "chat", "desc": "主动找某人说话",
+    {"name": "chat", "description": "主动找某人说话",
      "params": {"target": {"type": "string", "description": "对象名"},
                 "topic": {"type": "string", "description": "话题"}}},
 ]

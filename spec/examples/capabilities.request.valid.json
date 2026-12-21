@@ -15,11 +15,11 @@
     },
     {
       "name": "give",
-      "desc": "给东西",
+      "description": "给东西",
       "params": {
         "amount": {
           "type": "integer",
-          "desc": "数量",
+          "description": "数量",
           "minimum": 1,
           "maximum": 99,
           "optional": true

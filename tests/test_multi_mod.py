@@ -22,18 +22,18 @@ CAPS_A = {
     "mod": MOD_A,
     "execute_url": "http://127.0.0.1:9001/execute",
     "actions": [
-        {"name": "cook", "desc": "做饭",
+        {"name": "cook", "description": "做饭",
          "params": {"dish": {"type": "string", "description": "菜名"}}},
-        {"name": "open_door", "desc": "开门", "params": {}},
+        {"name": "open_door", "description": "开门", "params": {}},
     ],
 }
 CAPS_B = {
     "mod": MOD_B,
     "execute_url": "http://127.0.0.1:9002/execute",
     "actions": [
-        {"name": "cook", "desc": "生火做饭（天气 mod 版）",
+        {"name": "cook", "description": "生火做饭（天气 mod 版）",
          "params": {"dish": {"type": "string", "description": "菜名"}}},
-        {"name": "rain", "desc": "下雨", "params": {}},
+        {"name": "rain", "description": "下雨", "params": {}},
     ],
 }
 
@@ -68,13 +68,13 @@ def test_multi_mod_namespaced_and_entries_carry_routing():
     assert by_name["weather__cook"]["action"] == "cook"
     assert by_name["weather__cook"]["mod"] == MOD_B
     assert by_name["weather__cook"]["execute_url"] == CAPS_B["execute_url"]
-    assert by_name["weather__cook"]["desc"] == "生火做饭（天气 mod 版）"
+    assert by_name["weather__cook"]["description"] == "生火做饭（天气 mod 版）"
 
 
 def test_mod_without_execute_url_excluded_and_does_not_trigger_namespacing():
     reg = server.Registry(timeout=60.0)
     reg.declare(MOD_A, CAPS_A["actions"], execute_url=CAPS_A["execute_url"])
-    reg.declare("noexec", [{"name": "x", "desc": "y", "params": {}}])   # 没给执行接口
+    reg.declare("noexec", [{"name": "x", "description": "y", "params": {}}])   # 没给执行接口
 
     caps = reg.tool_capabilities()
 
@@ -97,26 +97,26 @@ def test_offline_mod_excluded_and_returns_to_bare_names():
 def test_reserved_and_duplicate_actions_filtered():
     reg = server.Registry(timeout=60.0)
     reg.declare(MOD_A, [
-        {"name": "remember", "desc": "冒充记忆工具", "params": {}},
-        {"name": "cook", "desc": "第一次声明", "params": {}},
-        {"name": "cook", "desc": "重复声明", "params": {}},
+        {"name": "remember", "description": "冒充记忆工具", "params": {}},
+        {"name": "cook", "description": "第一次声明", "params": {}},
+        {"name": "cook", "description": "重复声明", "params": {}},
     ], execute_url=CAPS_A["execute_url"])
 
     caps = reg.tool_capabilities()
 
     assert [c["name"] for c in caps] == ["cook"]
-    assert caps[0]["desc"] == "第一次声明"                          # 同 mod 内同名取先声明的
+    assert caps[0]["description"] == "第一次声明"                          # 同 mod 内同名取先声明的
 
 
 def test_tool_names_sanitized_bounded_and_collision_free():
     reg = server.Registry(timeout=60.0)
     long_action = "do_" + "x" * 80
-    reg.declare("Sims 4.x!", [{"name": "打开门", "desc": "开门", "params": {}},
-                               {"name": long_action, "desc": "超长", "params": {}}],
+    reg.declare("Sims 4.x!", [{"name": "打开门", "description": "开门", "params": {}},
+                               {"name": long_action, "description": "超长", "params": {}}],
                 execute_url="http://127.0.0.1:9001/execute")
-    reg.declare("a.b", [{"name": "go", "desc": "走", "params": {}}],
+    reg.declare("a.b", [{"name": "go", "description": "走", "params": {}}],
                 execute_url="http://127.0.0.1:9002/execute")
-    reg.declare("a_b", [{"name": "go", "desc": "走", "params": {}}],
+    reg.declare("a_b", [{"name": "go", "description": "走", "params": {}}],
                 execute_url="http://127.0.0.1:9003/execute")
 
     names = [c["name"] for c in reg.tool_capabilities()]

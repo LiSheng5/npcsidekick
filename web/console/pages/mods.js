@@ -14,7 +14,7 @@ async function renderMods(view) {
   })
   const actionsJson = h('textarea', {
     class: 'input', rows: '6',
-    placeholder: '[\n  {"name":"cook","desc":"用厨房做饭","params":{"dish":"菜名(字符串)"}}\n]',
+    placeholder: '[\n  {"name":"cook","description":"用厨房做饭","params":{"dish":{"type":"string","description":"菜名"}}}\n]',
   })
   const compose = h('div', { class: 'mem-compose' },
     h('div', { class: 'fld-row' },
@@ -51,7 +51,7 @@ async function renderMods(view) {
         h('div', { class: 'chips' }, (m.actions || []).map((a) => h('span', { class: 'chip', text: a.name }))),
         ...(m.actions || []).map((a) => h('div', { class: 'kv' },
           h('span', { class: 'k', text: a.name }),
-          h('span', { class: 'v', text: `${a.desc || ''}${a.params && Object.keys(a.params).length ? `　参数：${Object.entries(a.params).map(([k, v]) => `${k}=${v}`).join('，')}` : ''}` })))))
+          h('span', { class: 'v', text: `${a.description || ''}${a.params && Object.keys(a.params).length ? `　参数：${Object.entries(a.params).map(([k, v]) => `${k}=${typeof v === 'object' && v !== null ? JSON.stringify(v) : v}`).join('，')}` : ''}` })))))
         : [card(
             h('div', { class: 'hint', text: `还没有 mod 报到（心跳超时 ${data.heartbeat_timeout_s}s）。上面表单可以模拟一次报到。` }))]))
   } catch (e) {

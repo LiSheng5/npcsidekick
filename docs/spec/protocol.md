@@ -113,7 +113,7 @@
 | 字段 | 必填 | 说明 |
 |---|---|---|
 | `name` | 是 | 动作的**原始动作名**（非空白字符串）。按 mod 自己命名，不要带命名空间；保留字 `remember` / `recall` / `check_player_log` 可以声明，但永远会被过滤掉、不会成为工具 |
-| `desc` / `description` | 至少一个 | 动作级描述。两者可任给其一，MUST 至少有一个非空白字符串，否则 400；同时给出时 `description` 优先，`description` 不可用（缺失/空白/非字符串）时回落到 `desc`。归一结果填入响应的 `actions[]` 与 LLM 工具描述 |
+| `description` | 是 | 动作描述（JSON Schema 标准字段）：MUST 是非空白字符串，否则 400。归一结果填入响应的 `actions[]` 与 LLM 工具描述。`desc` 别名已移除（出现即 400，即使同时给了 `description`） |
 | `params` | 否 | 参数声明对象（缺省 / `null` 视为 `{}`）；不是对象 → 400。每个键是参数名，每个值 MUST 是**对象**（见下） |
 
 **`params` 值对象**（JSON Schema 子集，schema：`#/$defs/paramSpec`）：
@@ -121,14 +121,16 @@
 | 键 | 说明 |
 |---|---|
 | `type` | `string` / `integer` / `number` / `boolean`（大小写与首尾空白不敏感；缺省 / `null` → `string`；其它取值 → 400） |
-| `description` / `desc` | 参数说明，互为别名；同时给出时 `description` 优先。类型须是字符串（或 `null`）；空白视为未给 |
+| `description` | 参数说明（JSON Schema 标准字段）。类型须是字符串（或 `null`）；空白视为未给。`desc` 别名已移除（出现即 400） |
 | `enum` | 可选取值白名单，须是数组（或 `null`）；空数组视为未声明 |
 | `minimum` / `maximum` | 数值边界，须是有限数值（拒收布尔与非有限数，否则 400）。只在运行时对 `integer` / `number` 生效，见 [配置参考](../reference/config.md) 的 `NPC_VALIDATE_ACTION_ARGS` |
 | `optional` | 布尔值（或 `null`），`true` 表示该参数不进 `required`；缺省为必填。非布尔 → 400 |
 
 - **老字符串参数写法已移除**：`params` 的每个值都必须是对象；写成字符串/数字/数组等一律 400。
+- **`desc` 别名已移除**：动作级与参数级都只认 `description`；任何位置出现 `desc` 一律 400（即使同时给了 `description`）。
+- **400 报错口径**：报错信息 MUST 点名 `actions[i]`、动作名与参数名（如 `params.dish`），并给出应改成的正确示例（标准写法对象/字段）。
 - 未在表中的 param 级未知键：服务端放行并忽略（归一进工具定义时不保留）。
-- 未在表中的 action 级未知字段：服务端放行但**静默丢弃**（响应只重建 `{name, desc, params}`，见已知差异 K5）。
+- 未在表中的 action 级未知字段：服务端放行但**静默丢弃**（响应只重建 `{name, description, params}`，见已知差异 K5）。
 
 **成功响应**（200）：
 

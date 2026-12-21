@@ -138,13 +138,13 @@ def test_turn_trace_tools_tokens_follow_changed_params(tmp_store, write_persona,
     client = make_app_client(provider=make_provider(turns=[{"text": "嗯。"}, {"text": "嗯。"}]),
                              executor=FakeExecutor())
 
-    brief = {"name": "cook", "desc": "做饭",
+    brief = {"name": "cook", "description": "做饭",
              "params": {"dish": {"type": "string", "description": "菜名"}}}
-    verbose = {"name": "cook", "desc": "用厨房里的锅做一道菜，做完端到桌上",
+    verbose = {"name": "cook", "description": "用厨房里的锅做一道菜，做完端到桌上",
                "params": {"dish": {"type": "string",
-                                   "desc": "菜名（写全，例如西红柿炒蛋、牛肉面）"},
+                                   "description": "菜名（写全，例如西红柿炒蛋、牛肉面）"},
                           "note": {"type": "string",
-                                   "desc": "备注：口味轻重、忌口、要不要加辣",
+                                   "description": "备注：口味轻重、忌口、要不要加辣",
                                    "optional": True}}}
     client.post("/api/capabilities", json={"mod": "mygame",
                                            "execute_url": CAPS["execute_url"],

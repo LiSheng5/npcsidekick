@@ -282,11 +282,11 @@ def cmd_run(args: argparse.Namespace) -> int:
             mc._post_json(base + "/api/capabilities", {
                 "mod": "manual", "execute_url": execute_url,
                 "actions": [
-                    {"name": "cook", "desc": "做一道菜",
+                    {"name": "cook", "description": "做一道菜",
                      "params": {"dish": {"type": "string", "description": "菜名"}}},
-                    {"name": "give_money", "desc": "给玩家钱",
+                    {"name": "give_money", "description": "给玩家钱",
                      "params": {"amount": {"type": "integer", "description": "金额"}}},
-                    {"name": "go_to", "desc": "去某个地点",
+                    {"name": "go_to", "description": "去某个地点",
                      "params": {"place": {"type": "string", "description": "地点"}}},
                 ]})
             t_all = time.perf_counter()

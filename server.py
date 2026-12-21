@@ -312,23 +312,36 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
             name = action.get("name")
             if not isinstance(name, str) or not name.strip():
                 raise HTTPException(status_code=400, detail=f"actions[{i}].name 必填")
-            # 动作级描述：desc 或 description 至少一个非空字符串（description 优先；
-            # 归一单一来源 tools.action_desc）；未知动作级字段照旧丢弃（K5）
+            # 动作级描述：只认标准写法 description（desc 别名已移除，出现即 400）；
+            # 未知动作级字段照旧丢弃（K5）
+            action_name = name.strip()
+            if "desc" in action:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(f'actions[{i}]（动作 "{action_name}"）使用了已移除的 desc 别名，'
+                            f'请改用 description（例如 {{"name": "{action_name}", '
+                            f'"description": "做什么"}}）'))
             desc = tools.action_desc(action)
             if not desc.strip():
-                raise HTTPException(status_code=400, detail=f"actions[{i}].desc 必填")
+                raise HTTPException(
+                    status_code=400,
+                    detail=(f'actions[{i}]（动作 "{action_name}"）缺少 description：'
+                            f'必须提供非空字符串（例如 {{"name": "{action_name}", '
+                            f'"description": "做什么"}}）'))
             params = action.get("params", {})
             if params is not None and not isinstance(params, dict):
                 raise HTTPException(status_code=400, detail=f"actions[{i}].params 必须是对象")
             for key, spec in (params or {}).items():
-                # params 值只认对象 {type, enum, desc|description, minimum, maximum,
+                # params 值只认对象 {type, description, enum, minimum, maximum,
                 # optional}；形态非法当场 400，别等 LLM 看到一份坏 schema
                 problem = tools.param_spec_error(spec)
                 if problem:
                     raise HTTPException(
                         status_code=400,
-                        detail=f"actions[{i}].params.{key} {problem}")
-            clean.append({"name": name.strip(), "desc": desc.strip(), "params": params or {}})
+                        detail=(f'actions[{i}]（动作 "{action_name}"）的 '
+                                f"params.{key}：{problem}"))
+            clean.append({"name": action_name, "description": desc.strip(),
+                          "params": params or {}})
 
         # 协议版本协商：protocol_version 可选。缺省 → legacy（老 mod 老行为）；
         # 给出但解析不出 / 主版本不兼容 → 告警 + 响应 warnings，仍放行（不拒绝，本阶段只警告）。
