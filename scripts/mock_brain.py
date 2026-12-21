@@ -289,6 +289,20 @@ class _Handler(BaseHTTPRequestHandler):
         message = (body or {}).get("message")
         if not isinstance(message, str) or not message.strip():
             return self._bad("字段 message 必填且必须是非空字符串")
+        # 可选字段与真实大脑同口径：不写用默认；写了必须是标准类型
+        data = body or {}
+        if "mod" in data and not isinstance(data["mod"], str):
+            return self._bad("字段 mod 必须是字符串（不写表示不带 mod）")
+        if "save_id" in data:
+            save_id = data["save_id"]
+            if not isinstance(save_id, str) or not events_mod.valid_save_id(save_id.strip()):
+                return self._bad("字段 save_id 必须是合法字符串（不写使用 default）")
+        if "channel" in data:
+            channel = data["channel"]
+            if not isinstance(channel, str) or channel not in ("main", "play"):
+                return self._bad("channel 只能是 main / play")
+        if "voice" in data and not isinstance(data["voice"], bool):
+            return self._bad("字段 voice 必须是布尔值（true / false）")
 
         state = self.state
         self.send_response(200)

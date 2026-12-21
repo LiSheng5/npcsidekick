@@ -399,28 +399,49 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
         npc_id = _require_npc_id(_require_text(body, "npc_id"))
         message = _require_text(body, "message")
         observation = body.get("observation")
-        mod = body.get("mod")
-        if isinstance(mod, str) and mod.strip():
-            ctx.registry.touch(mod.strip())
-            mod = mod.strip()
-        else:
-            mod = None
+        # mod：可选；不写 = 不带；写了必须是字符串（null / 数字等 → 400）；空白视为未带
+        mod = None
+        if "mod" in body:
+            raw_mod = body["mod"]
+            if not isinstance(raw_mod, str):
+                raise HTTPException(status_code=400,
+                                    detail="字段 mod 必须是字符串（不写表示不带 mod）")
+            mod = raw_mod.strip() or None
+            if mod:
+                ctx.registry.touch(mod)
 
         persona = load_persona(ctx.persona_dir, npc_id)
-        save_id = _parse_save_id(body.get("save_id"))
-        # 对话通道：缺省 main（游戏内 mod 老客户端不受影响）；play = 控制台试对话独立窗口
-        raw_channel = body.get("channel", chatlog.CHANNEL_MAIN)
-        if not isinstance(raw_channel, str) or raw_channel not in chatlog.CHANNELS:
-            raise HTTPException(status_code=400,
-                                detail=f"channel 只能是 {' / '.join(chatlog.CHANNELS)}")
-        channel = raw_channel
+        # save_id：可选；不写缺省 default；写了必须是字符串（null / 非字符串 → 400），再按 id 规则校验
+        if "save_id" in body:
+            raw_save_id = body["save_id"]
+            if not isinstance(raw_save_id, str):
+                raise HTTPException(status_code=400,
+                                    detail="字段 save_id 必须是字符串（不写使用 default）")
+            save_id = _parse_save_id(raw_save_id)
+        else:
+            save_id = events.DEFAULT_SAVE_ID
+        # 对话通道：缺省 main；写了只能是 main（主对话）或 play（控制台试对话独立窗口）
+        if "channel" in body:
+            channel = body["channel"]
+            if not isinstance(channel, str) or channel not in chatlog.CHANNELS:
+                raise HTTPException(status_code=400,
+                                    detail=f"channel 只能是 {' / '.join(chatlog.CHANNELS)}")
+        else:
+            channel = chatlog.CHANNEL_MAIN
+        # voice：可选布尔；不写 = false；不再按真值强转（字符串 / 数字 / null 一律 400）
+        if "voice" in body:
+            wants_voice = body["voice"]
+            if not isinstance(wants_voice, bool):
+                raise HTTPException(status_code=400,
+                                    detail="字段 voice 必须是布尔值（true / false）")
+        else:
+            wants_voice = False
         # 动作要"能执行"才进 LLM 的工具定义：合并所有在线 + 给了执行接口的 mod。
         # 单 mod → 裸动作名（兼容）；多 mod → `mod__action`，每条动作自带 execute_url / mod
         # 由 turn 按条目路由（协议 §1/§3）。请求里的 mod 只用于心跳与事件按 game 过滤。
         capabilities = ctx.registry.tool_capabilities()
         llm = ctx.llm_holder["client"]     # 页面换过脑就拿到新的
         timeout = ctx.registry.timeout()
-        wants_voice = bool(body.get("voice"))        # 按需输出通道：默认纯文本
         await ctx.expire_pending_actions()  # 每轮对话开始顺手清理过期待定动作（§4）
 
         return StreamingResponse(

@@ -46,7 +46,8 @@
 | 动作级未知字段 | **已移除** | 见 §4：未知字段直接 400（K5 随之关闭） |
 | `params` / `type` / 边界 / `optional` 的 `null`、大小写与空白宽容写法 | **已移除** | 见 §4：只接受不写或标准形态（`type` 精确小写、不写 `null`） |
 | `execute_url` 传 `null` / 空串 / 空白串视为没给 | **已移除** | 见 §4：只接受不写或合法 `http(s)` URL |
-| `/api/talk` 不带 `channel` / `save_id` / `voice` | 兼容保留 | 缺省 `main` / `default` / 不合成语音（属于默认语义，不是旧写法） |
+| `/api/talk` 不带 `channel` / `save_id` / `voice` | 兼容保留 | 缺省 `main` / `default` / 不合成语音（属于默认语义，不是旧写法）；写了必须写对，见下一行 |
+| `/api/talk` 的 `mod` / `save_id` / `channel` / `voice` 传 `null` 或错误类型 | **已移除** | 见 §4：不写仍走缺省；写了必须是字符串 / 合法 save_id / `main`\|`play` / 布尔（`voice` 不再按真值强转） |
 | `/api/action_result` 不带 `call_id` | **已移除** | 见 §4：`call_id` 必填；FIFO 兜底已删除 |
 | `/api/action_result` 的 `note` 字段与响应里的 `entry: null` | **已移除** | 见 §4：`note` 不再定义（服务端忽略未知字段）；响应固定为 `{ok, npc_id, call_id, matched}` |
 
@@ -70,6 +71,11 @@
   `desc`，一律 400（即使同时给了 `description`）。400 报错会点名 `actions[i]`、动作名、参数名并给出正确示例。
   **取舍理由**：维护者会直接重写 mod，不需要为旧写法背兼容包袱；角色卡、记忆卡等本地数据以及 §3.2 表中的兼容读取不受影响。
   `spec/schemas/capabilities.request.json` 与 `tests/` 已按标准写法对齐。
+- **对话端点可选字段严格化**：`/api/talk` 的 `save_id` / `channel` / `voice` / `mod` 不写仍按缺省
+  （`default` / `main` / `false` / 不带），写了必须是标准类型：`save_id` 为合法字符串、`channel` 为 `main` / `play`、
+  `voice` 为布尔值、`mod` 为字符串；`null`、数字、`"true"` / `"false"` 字符串等一律 400。
+  **取舍理由**：可选字段有默认值不是旧写法，但宽容强转（尤其 `voice` 按真值判断会把 `"false"` 当成开）容易埋错，
+  统一为「不写或写对」。`scripts/mock_brain.py` 同口径。
 - **能力协商与动作回报收紧（第一批）**：同样由维护者主动移除、不设弃用期，与 mod 重写同步修改。
   - `/api/capabilities`：`protocol_version` 改为**必填**且主版本须兼容（缺省 / `null` / 解析不出 / 主版本不兼容 → 400）；
     `execute_url` 只接受不写或合法 `http(s)` URL（`null` / 空串 / 空白串 → 400）；动作级只允许

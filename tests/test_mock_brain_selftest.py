@@ -198,6 +198,15 @@ def test_mock_talk_validation(brain):
         assert client.post("/api/talk", json={"message": "hi"}).status_code == 400
         assert client.post("/api/talk", content=b"{bad",
                            headers={"Content-Type": "application/json"}).status_code == 400
+        # 可选字段与真实大脑同口径：写了必须是标准类型
+        for extra in ({"mod": 123}, {"save_id": None}, {"save_id": "bad/存档"},
+                      {"channel": "x"}, {"channel": None}, {"voice": "false"},
+                      {"voice": 1}, {"voice": None}):
+            assert client.post("/api/talk", json={
+                "npc_id": "cang", "message": "hi", **extra}).status_code == 400, extra
+        assert client.post("/api/talk", json={
+            "npc_id": "cang", "message": "hi", "voice": False,
+            "channel": "play", "save_id": "slot1"}).status_code == 200
 
 
 def test_mock_action_result_and_events(brain):

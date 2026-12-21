@@ -114,9 +114,12 @@ python scripts/mod_selftest.py --brain http://127.0.0.1:8765 \
 {"npc_id": "cang", "message": "你能帮我做顿饭吗", "mod": "sims4"}
 ```
 
-可选字段：`observation`（游戏观测，任意 JSON，进【当前情况】资料块）、`save_id`（存档隔离，缺省 `default`）、
-`channel`（`main` 缺省；`play` 仅控制台试对话用）、`voice`（`true` 才尝试合成语音，需装 `edge-tts`）。
-`mod` **不限定动作范围**（动作工具始终合并所有在线且给了执行接口的 mod），只用于心跳与事件按游戏过滤。
+可选字段（**不写用缺省，写了必须写对**）：`observation`（游戏观测，任意 JSON，进【当前情况】资料块）、
+`save_id`（存档隔离，缺省 `default`，写了必须是合法字符串）、`channel`（缺省 `main`，只能是 `main` / `play`，
+`play` 仅控制台试对话用）、`voice`（缺省 `false`，必须是布尔值，`true` 才尝试合成语音，需装 `edge-tts`）、
+`mod`（不写 / 空白表示不带，写了必须是字符串）。
+`null` 或错类型（例如 `voice: "true"`、`save_id: null`）一律 400。`mod` **不限定动作范围**
+（动作工具始终合并所有在线且给了执行接口的 mod），只用于心跳与事件按游戏过滤。
 
 成功返回 `text/event-stream`。每帧一行 `data: <JSON>` 加空行，**没有 `event:` 名**：
 

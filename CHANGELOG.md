@@ -41,7 +41,8 @@
   动作级只允许 `name` / `description` / `params`、参数级只允许 `type` / `description` / `enum` /
   `minimum` / `maximum` / `optional`（未知键 400）；`params` 及参数键的 `null`、`type` 大写/空白宽容写法改为 400；
   响应移除 `legacy`（`warnings` 保留且当前恒为空数组）。`/api/action_result` 要求 `call_id` 必填，
-  响应改为 `{ok, npc_id, call_id, matched}`。`mock_brain.py` / `mod_selftest.py` / 控制台「模拟报到」同步。
+  响应改为 `{ok, npc_id, call_id, matched}`；`/api/talk` 的 `save_id` / `channel` / `voice` / `mod` 不写仍用缺省，
+  写了必须是标准类型（`null` / 错类型 400，`voice` 不再按真值强转）。`mock_brain.py` / `mod_selftest.py` / 控制台「模拟报到」同步。
 
 ### Removed
 

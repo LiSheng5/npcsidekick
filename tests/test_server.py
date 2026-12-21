@@ -362,6 +362,23 @@ def test_talk_missing_fields_400(tmp_store, write_persona, make_app_client):
     assert client.post("/api/talk", json={"npc_id": "cang"}).status_code == 400
     assert client.post("/api/talk", json={"npc_id": "cang", "message": "  "}).status_code == 400
 
+def test_talk_optional_field_types_strict(tmp_store, write_persona, make_app_client):
+    """可选字段不写用缺省；写了必须写对：null / 错类型一律 400（voice 不再真值强转）。"""
+    write_persona("cang")
+    client = make_app_client()
+    for extra in ({"save_id": None}, {"save_id": 123},
+                  {"channel": None}, {"channel": 5}, {"channel": "unknown"},
+                  {"voice": None}, {"voice": 1}, {"voice": "true"}, {"voice": "false"},
+                  {"mod": None}, {"mod": 123}):
+        res = client.post("/api/talk", json={"npc_id": "cang", "message": "在吗", **extra})
+        assert res.status_code == 400, extra
+    # 不写或写对仍 200（默认语义保留；空白 mod 视为未带）
+    for extra in ({}, {"voice": False}, {"save_id": "slot1"}, {"channel": "main"},
+                  {"mod": "   "}):
+        res = client.post("/api/talk", json={"npc_id": "cang", "message": "在吗", **extra})
+        assert res.status_code == 200, extra
+
+
 def test_talk_unknown_npc_400(tmp_store, write_persona, make_app_client):
     client = make_app_client()
     res = client.post("/api/talk", json={"npc_id": "nobody", "message": "在吗"})
