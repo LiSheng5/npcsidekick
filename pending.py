@@ -5,8 +5,8 @@
   · 同步等待超时（不知道 mod 到底做没做）→ 登记，等回报；TTL 到点还没回报就只告警并移除登记
 
 关联规则（协议 §4）：
-  · 回报带 `call_id` → 精确取出（同一 NPC 同名动作并发也不会串）
-  · 旧 mod 不带 `call_id` → 按 `(npc_id, action)` 取**最早**一条（FIFO），旧 mod 的回报不能丢
+  · 回报必须带 `call_id` → 精确取出（同一 NPC 同名动作并发也不会串）
+  · 不再提供「按 `(npc_id, action)` 取最早一条」的 FIFO 兜底（旧 mod 兼容路径已移除）
 
 存活上限用 `NPC_PENDING_TTL`（秒，默认 120，现读可热切）。纯内存、无锁：
 只在事件循环里同步改，方法内不留 `await`（同一实例挂在 `app.state.pending`）。
@@ -116,19 +116,6 @@ class PendingActions:
     def resolve(self, call_id: str) -> Optional[Dict[str, Any]]:
         """按 `call_id` 精确取出并移除（取不到 = 重复回报 / 已过期 / 未知）。"""
         return self._items.pop(call_id, None)
-
-    def resolve_legacy(self, npc_id: str, action: str,
-                       mod: Optional[str] = None) -> Optional[Dict[str, Any]]:
-        """旧 mod（回报不带 `call_id`）：按 `(npc_id, action)` 取最早一条并移除（FIFO）。
-
-        给了 `mod` 就只在同一 mod 的登记里取（多 mod 同名动作不串账）；不给按老口径。
-        """
-        for call_id, info in self._items.items():
-            if (info["npc_id"] == npc_id and info["action"] == action
-                    and (mod is None or info.get("mod") == mod)):
-                del self._items[call_id]
-                return info
-        return None
 
     def expire(self, now: Optional[float] = None) -> List[Dict[str, Any]]:
         """取出并移除超过 TTL 的条目（按登记序返回）；调用方只记告警。"""

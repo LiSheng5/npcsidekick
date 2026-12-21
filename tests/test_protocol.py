@@ -1,11 +1,8 @@
 """协议版本与能力协商（T1）—— PROTOCOL_VERSION / parse_major / capabilities / talk 响应头。
 
-这些用例用对象参数声明动作（字符串参数写法已移除，报到校验不会改动 warnings，
-这里只断言协议版本相关的告警）。
+报到时 `protocol_version` 必填；缺省 / 解析不出 / 主版本不兼容一律 400。
 """
 from __future__ import annotations
-
-import logging
 
 import pytest
 
@@ -24,10 +21,6 @@ def _caps(version="__absent__", actions=None):
     if version != "__absent__":
         payload["protocol_version"] = version
     return payload
-
-
-def _codes(data):
-    return [w["code"] for w in data["warnings"]]
 
 
 # ── 常量与版本号解析 ─────────────────────────────────────
@@ -57,7 +50,7 @@ def test_parse_major(raw, expected):
     assert protocol.parse_major(raw) is expected
 
 
-# ── /api/capabilities：版本协商 ──────────────────────────
+# ── /api/capabilities：版本协商（必填，不兼容直接 400）────────
 
 def test_capabilities_with_compatible_version(write_persona, make_app_client):
     client = make_app_client()
@@ -66,76 +59,60 @@ def test_capabilities_with_compatible_version(write_persona, make_app_client):
 
     assert res.status_code == 200
     data = res.json()
+    assert data["ok"] is True and data["mod"] == "mygame"
     assert data["protocol_version"] == protocol.PROTOCOL_VERSION   # 大脑的版本
-    assert data["legacy"] is False
     assert data["warnings"] == []
+    assert "legacy" not in data
+    assert client.get("/api/state").json()["mods"]["mygame"]["actions"] == 1
 
 
 def test_capabilities_same_major_other_minor_is_compatible(write_persona, make_app_client):
     """主版本相同即兼容（1.7 与 1.0-draft 同一主版本）。"""
     client = make_app_client()
 
-    data = client.post("/api/capabilities", json=_caps("1.7")).json()
-
-    assert data["legacy"] is False
-    assert data["warnings"] == []
-
-
-def test_capabilities_without_version_is_legacy(write_persona, make_app_client):
-    client = make_app_client()
-
-    res = client.post("/api/capabilities", json=_caps())
+    res = client.post("/api/capabilities", json=_caps("1.7"))
 
     assert res.status_code == 200
-    data = res.json()
-    assert data["legacy"] is True
-    assert data["warnings"] == []                 # 老 mod 缺省不告警
+    assert res.json()["warnings"] == []
 
 
-def test_capabilities_null_version_is_legacy(write_persona, make_app_client):
+@pytest.mark.parametrize("version", ["__absent__", None])
+def test_capabilities_missing_or_null_version_400(write_persona, make_app_client, version):
+    """protocol_version 必填：不传或传 null → 400，并提示当前大脑版本。"""
     client = make_app_client()
 
-    data = client.post("/api/capabilities", json=_caps(None)).json()
+    res = client.post("/api/capabilities", json=_caps(version))
 
-    assert data["legacy"] is True
-    assert data["warnings"] == []
+    assert res.status_code == 400
+    detail = res.json()["detail"]
+    assert "protocol_version" in detail and protocol.PROTOCOL_VERSION in detail
+    assert "mygame" not in client.get("/api/state").json()["mods"]
 
 
-def test_capabilities_incompatible_major_warns_but_accepts(write_persona, make_app_client,
-                                                           caplog):
-    """主版本不兼容：仍 200 放行（本阶段只警告），warnings 带不兼容提示 + 告警日志。"""
-    caplog.set_level(logging.WARNING)
+def test_capabilities_incompatible_major_400(write_persona, make_app_client):
+    """主版本不兼容 → 直接 400，不登记能力清单。"""
     client = make_app_client()
 
     res = client.post("/api/capabilities", json=_caps("2.0"))
 
-    assert res.status_code == 200
-    data = res.json()
-    assert data["legacy"] is True                 # 不兼容 → 按 legacy 口径处理
-    assert _codes(data) == ["protocol_version_incompatible"]
-    message = data["warnings"][0]["message"]
-    assert "2" in message and "1" in message
-    assert "protocol_version_incompatible" in caplog.text
-    # 真放行了：能力清单已登记
-    assert client.get("/api/state").json()["mods"]["mygame"]["actions"] == 1
+    assert res.status_code == 400
+    detail = res.json()["detail"]
+    assert "2" in detail and str(protocol.PROTOCOL_MAJOR) in detail
+    assert protocol.PROTOCOL_VERSION in detail
+    assert "mygame" not in client.get("/api/state").json()["mods"]
 
 
-@pytest.mark.parametrize("bad", ["abc", "", "v1.0", 1, {"v": 1}, ["1.0"]])
-def test_capabilities_unparseable_version_warns_but_accepts(write_persona, make_app_client,
-                                                            caplog, bad):
-    """版本解析不出：告警 + warnings，仍按 legacy 放行（不 400）。"""
-    caplog.set_level(logging.WARNING)
+@pytest.mark.parametrize("bad", ["abc", "", "v1.0", 1, {"v": 1}, ["1.0"], True])
+def test_capabilities_unparseable_version_400(write_persona, make_app_client, bad):
+    """版本解析不出（非字符串 / 空串 / 带前缀等）→ 400。"""
     client = make_app_client()
 
     res = client.post("/api/capabilities", json=_caps(bad))
 
-    assert res.status_code == 200
-    data = res.json()
-    assert data["legacy"] is True
-    assert _codes(data) == ["protocol_version_unparseable"]
-    assert "protocol_version_unparseable" in caplog.text
-    assert data["protocol_version"] == protocol.PROTOCOL_VERSION
-    assert client.get("/api/state").json()["mods"]["mygame"]["actions"] == 1
+    assert res.status_code == 400
+    detail = res.json()["detail"]
+    assert "protocol_version" in detail and protocol.PROTOCOL_VERSION in detail
+    assert "mygame" not in client.get("/api/state").json()["mods"]
 
 
 # ── /api/talk：响应头带协议版本 ──────────────────────────

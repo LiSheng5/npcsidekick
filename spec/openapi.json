@@ -64,7 +64,7 @@
   "paths": {
     "/api/action_result": {
       "post": {
-        "description": "长动作回报（协议 §3.4）：**只销账，不写记忆卡**（完整约定见 docs/spec/protocol.md）。\n\n回报只是把 pending 里那条销掉，让它离开近况层的「进行中 / 待确认」。\n1. 带 `call_id` 且命中登记 → 销账，`matched=true`\n2. 带 `call_id` 但没命中（重复回报 / 未知 / 已被 TTL 清掉）→ 仍返回 200，`matched=false`\n3. 不带 `call_id`（旧 mod）→ 按 `(npc_id, action)` 取最早的登记（FIFO）",
+        "description": "长动作回报（协议 §3.4）：**只销账，不写记忆卡**（完整约定见 docs/spec/protocol.md）。\n\n回报只是把 pending 里那条销掉，让它离开近况层的「进行中 / 待确认」。\n1. `call_id` 必填（非空字符串）；命中登记 → 销账，`matched=true`\n2. 没命中（重复回报 / 未知 / 已被 TTL 清掉）→ 仍返回 200，`matched=false`",
         "operationId": "action_result_api_action_result_post",
         "responses": {
           "200": {

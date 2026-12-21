@@ -36,16 +36,19 @@
 
 | 写法 / 行为 | 状态 | 说明 |
 |---|---|---|
-| `/api/capabilities` 不带 `protocol_version` | 兼容保留 | `legacy: true`，按老行为处理，无 warning；mod 重写时可改为要求必带 |
-| `protocol_version` 解析不出 / 主版本不兼容 | 兼容保留（只警告） | 返回 `warnings`（`protocol_version_unparseable` / `protocol_version_incompatible`）+ 告警日志，**仍 200 放行**；可随时收紧为拒绝 |
+| `/api/capabilities` 不带 `protocol_version` | **已移除** | 见 §4：`protocol_version` 必填；缺省 / `null` → 400 |
+| `protocol_version` 解析不出 / 主版本不兼容 | **已移除** | 见 §4：不再只告警放行，直接 400 |
+| `/api/capabilities` 响应的 `legacy` 字段 | **已移除** | 见 §4：响应不再含 `legacy`；`warnings` 保留（当前恒为 `[]`） |
 | 动作级用 `desc` 代替 `description` | **已移除** | 见 §4：只认 `description`，出现 `desc` 直接 400 |
 | 参数声明用 `desc` 代替 `description` | **已移除** | 见 §4：只认 `description`，出现 `desc` 直接 400 |
 | 参数声明值用**老字符串写法**（如 `"dish": "菜名"`） | **已移除** | 见 §4：报到直接 400；必须写对象 `{"type": "string", "description": "菜名"}` |
-| 参数级未知键 | 放行并忽略 | 不引入新的 400，但不保留进工具定义；不要依赖 |
-| 动作级未知字段 | 放行但丢弃 | 已知差异 K5；保留它们列入「后续」，本步不做 |
-| `/api/talk` 不带 `channel` / `save_id` / `voice` | 兼容保留 | 缺省 `main` / `default` / 不合成语音 |
-| `/api/action_result` 不带 `call_id` | 兼容保留 | 按 `(npc_id, action)` 取最早登记（FIFO）；带 `mod` 时只销该 mod 的登记 |
-| `/api/action_result` 带 `note` | 兼容保留 | 仍接受（字符串），但不参与销账匹配 |
+| 参数级未知键 | **已移除** | 见 §4：未知键直接 400（列出允许的键） |
+| 动作级未知字段 | **已移除** | 见 §4：未知字段直接 400（K5 随之关闭） |
+| `params` / `type` / 边界 / `optional` 的 `null`、大小写与空白宽容写法 | **已移除** | 见 §4：只接受不写或标准形态（`type` 精确小写、不写 `null`） |
+| `execute_url` 传 `null` / 空串 / 空白串视为没给 | **已移除** | 见 §4：只接受不写或合法 `http(s)` URL |
+| `/api/talk` 不带 `channel` / `save_id` / `voice` | 兼容保留 | 缺省 `main` / `default` / 不合成语音（属于默认语义，不是旧写法） |
+| `/api/action_result` 不带 `call_id` | **已移除** | 见 §4：`call_id` 必填；FIFO 兜底已删除 |
+| `/api/action_result` 的 `note` 字段与响应里的 `entry: null` | **已移除** | 见 §4：`note` 不再定义（服务端忽略未知字段）；响应固定为 `{ok, npc_id, call_id, matched}` |
 
 ### 3.2 用户本地数据（保留兼容读取）
 
@@ -67,11 +70,23 @@
   `desc`，一律 400（即使同时给了 `description`）。400 报错会点名 `actions[i]`、动作名、参数名并给出正确示例。
   **取舍理由**：维护者会直接重写 mod，不需要为旧写法背兼容包袱；角色卡、记忆卡等本地数据以及 §3.2 表中的兼容读取不受影响。
   `spec/schemas/capabilities.request.json` 与 `tests/` 已按标准写法对齐。
+- **能力协商与动作回报收紧（第一批）**：同样由维护者主动移除、不设弃用期，与 mod 重写同步修改。
+  - `/api/capabilities`：`protocol_version` 改为**必填**且主版本须兼容（缺省 / `null` / 解析不出 / 主版本不兼容 → 400）；
+    `execute_url` 只接受不写或合法 `http(s)` URL（`null` / 空串 / 空白串 → 400）；动作级只允许
+    `name` / `description` / `params`（未知字段 → 400，已知差异 K5 随之关闭）；参数级只允许
+    `type` / `description` / `enum` / `minimum` / `maximum` / `optional`（未知键 → 400）；`params: null`、
+    `type` 大小写/空白宽容、`type: null`、`description`/`enum`/`minimum`/`maximum`/`optional` 为 `null`
+    全部改为 400；响应移除 `legacy` 字段（`warnings` 保留，当前恒为 `[]`）。
+  - `/api/action_result`：`call_id` 改为**必填**非空字符串（删除按 `(npc_id, action)` 的 FIFO 兜底）；
+    移除 `note` 字段与响应里的 `entry: null`，响应固定为 `{ok, npc_id, call_id, matched}`。
+  - **取舍理由**：唯一调用方是维护者自己的 mod，收紧后拼错的键名、不兼容版本与缺失的 `call_id` 会在第一时间 400，
+    而不是被静默忽略或按旧行为兜底；本地数据（§3.2）不受影响。
+  - `spec/schemas/capabilities.request.json`、`scripts/mock_brain.py`、`scripts/mod_selftest.py`、`tests/` 与协议规范已同步。
 
 ## 5. 给 mod / 工具作者的建议
 
-- 报到时带上 `protocol_version`，并检查响应里的 `legacy` 与 `warnings`；
-- 忽略响应中不认识的字段；不要依赖「动作级未知字段会被保留」（K5）；
+- 报到时 MUST 带当前 `protocol_version`；响应里的 `warnings` 仍应检查（当前恒为空数组，留给后续扩展）；
+- 忽略响应中不认识的字段；按严格标准形态写请求（不写 `null`、`type` 精确小写、不传未知键、`execute_url` 不写或写合法 `http(s)` URL）；
 - 动作与参数一律写 `description`（`desc` 已移除，直接 400）；参数值一律写对象；数值参数写 `minimum` / `maximum`；
-- 长动作回 `running` 并保存 `call_id`，完成时用 `/api/action_result` 带回；
+- 长动作回 `running` 并保存 `call_id`，完成时用 `/api/action_result` 带回同一个 `call_id`（必填）；
 - 事件上报遵守「先事件、后 talk」串行约定与「只报实测白名单、只到开始为止」的语义边界（见 [mod 作者指南](mod-guide.md)）。

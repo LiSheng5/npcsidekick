@@ -39,7 +39,7 @@ python scripts/mod_selftest.py --brain http://127.0.0.1:8765 \
   `--reply`（固定台词）、`--execute-timeout`。它的 `/api/talk` 对任意 `npc_id` 放行（真实大脑缺角色卡会回 400），
   台词固定、不会调用动作逻辑；这些差异在 `--help` 里写明。
 - `scripts/mod_selftest.py` 做四步检查并输出通过/失败清单与对应规范条目（`docs/spec/protocol.md §2.1 / §3.1 / §4.1`）：
-  - (a) 向大脑报到并校验响应（含 `protocol_version` / `legacy` / `warnings`）；
+  - (a) 向大脑报到并校验响应（含 `protocol_version` / `warnings`）；
   - (b) 向 `execute_url` 发一个样例执行请求（`{npc_id, action, params, mod, call_id}`），校验回应只含合法
     `status`（`done` / `running` / `failed`），并检查超时行为；
   - (c) 构造一批合法 events 与一批非法 events 调 `POST /api/events`；
@@ -79,24 +79,28 @@ python scripts/mod_selftest.py --brain http://127.0.0.1:8765 \
 
 要点（详见 [协议规范 §2.1](spec/protocol.md#21-能力协商)）：
 
-- `mod`、`actions`（非空数组）必填；`execute_url` 不填 = 该 mod **没有可执行动作**（不贡献工具）。
-- `execute_url` 必须是可以用的 `http(s)` URL；`file://` 等其它 scheme 会 400。
+- `mod`、`protocol_version`、`actions`（非空数组）必填；`execute_url` 不填 = 该 mod **没有可执行动作**（不贡献工具）。
+- `protocol_version` 必须带当前版本 `"1.0-draft"`（或同主版本号，如 `"1.7"`）；缺省 / `null` / 解析不出 / 主版本不兼容一律 400。
+- `execute_url` 不写，或写成可以用 `http(s)` URL；`null`、空串、空白串、`file://` 等其它 scheme 都会 400。
 - 动作名 `actions[].name` 按你自己的原始名声明，**不要**带命名空间。
 - 动作描述只认 `description`（必填、非空白字符串）；`desc` 别名已移除，写了直接 400。
+- 动作条目**只允许** `name` / `description` / `params`；其它字段（如 `cooldown`、`tags`）一律 400。
 - `params` 的每个值必须是**对象**；老字符串写法与 `desc` 别名均已移除（直接 400）。
-  对象可用键：`type`（`string` / `integer` / `number` / `boolean`，缺省 `string`）、`description`、
-  `enum`、`minimum` / `maximum`、`optional`。`optional: true` 的参数不进 `required`。
-- 400 报错会点名 `actions[i]` / 动作名 / 参数名（如 `params.dish`），并给出应改成的正确示例，照着改即可。
+  对象只允许 6 个键：`type`、`description`、`enum`、`minimum` / `maximum`、`optional`（未知键一律 400）。
+  `type` 必须精确小写（`string` / `integer` / `number` / `boolean`，不写默认 `string`）；
+  不再接受 `null` 宽容写法（`params` / `type` / `description` / `enum` / `minimum` / `maximum` / `optional` 都只能不写或写对）。
+  `optional: true` 的参数不进 `required`。
+- 400 报错会点名 `actions[i]` / 动作名 / 参数名（如 `params.dish`）与未知键名，并给出应改成的正确示例，照着改即可。
 - 保留字 `remember` / `recall` / `check_player_log` 即使声明也会被过滤。
-- 可选 `protocol_version`：建议带当前版本 `"1.0-draft"`。响应会告诉你大脑的 `protocol_version`、`legacy`
-  与 `warnings`（不兼容或解析不出只告警、不拒绝，见 [协议规范 §1.2](spec/protocol.md#12-协商规则本阶段只警告不拒绝)）。
 
 响应示例：
 
 ```json
 {"ok": true, "mod": "sims4", "actions": ["cook", "give"],
- "protocol_version": "1.0-draft", "legacy": false, "warnings": []}
+ "protocol_version": "1.0-draft", "warnings": []}
 ```
+
+- 响应不再含 `legacy` 字段；`warnings` 为告警数组（当前恒为空数组 `[]`，留给后续扩展）。
 
 **心跳**：报到、`/api/talk`、`/api/action_result`、`/api/events` 带 `mod` 都会刷新心跳；超过 `NPC_MOD_HEARTBEAT_TIMEOUT`
 （默认 60 秒）没刷新即视为离线，离线 mod 的动作不会进 LLM 工具。`/api/talk` 响应头 `X-Mod-Heartbeat-Timeout`
@@ -158,7 +162,7 @@ data: {"type": "done"}
   它**不推断没做成**。预计耗时超过上限的动作，请先立刻回 `{"ok": true, "status": "running", "note": "已经开工"}`，
   做完后再调 `POST /api/action_result`（带回同一个 `call_id`）销账。
 - 重复动作保护：同 NPC、同 mod、同名、同参数的动作还在 `running` / `unknown` 时，大脑不会再次调用你（内部记 `deduped`）。
-- 模块侧不要改 `call_id`；回报时原样带回。老 mod 不带 `call_id` 也能被识别（按 `(npc_id, action)` 取最早登记），但新代码请带。
+- 模块侧不要改 `call_id`；回报时必须原样带回（`call_id` 必填，缺省 / 空白 / 非字符串 → 400；不再有按动作名 FIFO 兜底的兼容路径）。
 
 ## 6. 玩家行为事件（Sims 4 约定）
 
@@ -216,11 +220,15 @@ data: {"type": "done"}
 | `player_event_act_affordances` | `by_player` 白名单：玩家对物体/其他市民的行为 → 事件映射：`{"Object_Stove_Cook": {"type": "cook_started", "label": "开始做饭", "summary": "玩家开始做饭", "severity": 1}}` | `{}` |
 | `player_event_witness_distance` | `by_player` 目击者距离阈值（米） | `10.0` |
 
-## 7. 兼容与调试清单
+## 7. 严格校验与调试清单
 
-- **旧版 mod 兼容**：不传 `protocol_version` 仍可报到（`legacy: true`）；动作参数用对象写法（老字符串与 `desc` 别名均已移除，报 400）；
-  动作名用裸名；`/api/action_result` 不带 `call_id` 按 FIFO 销账；角色卡 / 记忆卡的新字段全部可选。
-- **常见 400**：缺 `description` 或用了 `desc` 别名、`actions` 为空、`params` 值写成字符串、`execute_url` 不是 `http(s)`、`type` 写了未知值、`minimum`/`maximum` 写了布尔或非数字、
+- **协议已全面收紧（无旧版 mod 兼容路径）**：`protocol_version` 必填且主版本须兼容；`execute_url` 只接受不写或合法 `http(s)` URL；
+  动作级只允许 `name` / `description` / `params`；参数级只允许 6 个标准键；不写 `null`、`type` 精确小写；
+  `/api/action_result` 必须带 `call_id`，响应为 `{ok, npc_id, call_id, matched}`（不再有 `note` / `entry`）。
+  角色卡 / 记忆卡等本地数据字段仍全部可选。
+- **常见 400**：缺或无法解析 / 不兼容的 `protocol_version`、缺 `description` 或用 `desc` 别名、动作级或参数级未知键、
+  `actions` 为空、`params` 值写成字符串或 `null`、`execute_url` 为空串 / `null` / 非 `http(s)`、`type` 大写或写了未知值、
+  `minimum`/`maximum` 写了布尔或非数字、`action_result` 缺 `call_id`、
   `label` / `summary` 超长、`detail` 序列化后超过 4096 字节、`severity` 是布尔或越界、缺角色卡（真实大脑）。
 - 遇到协议字段不确定时，先看 `spec/schemas/*.json` 和对应 `spec/examples/*.valid.json` / `*.invalid.json`，
   再跑 `python scripts/mod_selftest.py --help` 看参数；规范条文见 [协议规范](spec/protocol.md)。

@@ -41,6 +41,7 @@ for p in (str(ROOT), str(ROOT / "scripts")):
         sys.path.insert(0, p)
 
 import manual_checks as mc                     # noqa: E402  进程内服务 / SSE / mock Mod 助手
+from core import protocol                      # noqa: E402
 
 # ── 固定脚本：37 轮，类别交错，remember 在前、recall 随后 ──────────────
 # kind 只用于人工归类与汇总，不进服务端；混合用例追加在尾部，
@@ -281,6 +282,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             base = served.base_url
             mc._post_json(base + "/api/capabilities", {
                 "mod": "manual", "execute_url": execute_url,
+                "protocol_version": protocol.PROTOCOL_VERSION,
                 "actions": [
                     {"name": "cook", "description": "做一道菜",
                      "params": {"dish": {"type": "string", "description": "菜名"}}},

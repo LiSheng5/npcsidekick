@@ -92,11 +92,14 @@ _SILENT_TOOLS = frozenset({TOOL_REMEMBER})
 
 # 动作参数的声明形态（mod 报到的 params 值必须是对象）：
 #   · 对象写法：{type, description, enum, minimum, maximum, optional}
-#     type ∈ string / integer / number / boolean；只认 description（desc 别名已移除）
+#     type ∈ string / integer / number / boolean（精确小写，缺省 string；写 null 不再接受）
+#     只认 description（desc 别名已移除）；其它键一律 400
 #     optional 真 = 不进 required
 #   归一为 JSON Schema 子集：type → description → enum → minimum → maximum
 #   （不加 additionalProperties，个别网关不认）
 _PARAM_TYPES = frozenset({"string", "integer", "number", "boolean"})
+PARAM_SPEC_KEYS = frozenset({"type", "description", "enum", "minimum", "maximum", "optional"})
+_PARAM_KEYS_TEXT = " / ".join(sorted(PARAM_SPEC_KEYS))
 
 # 下面三个工具描述是喂给模型的规则（不是普通注释）：改措辞属于行为变更，
 # 必须跑 scripts/prompt_compare.py 做 A/B 回归（回复长度 / 句数 / 工具调用率），
@@ -186,12 +189,12 @@ def action_desc(action: Any) -> str:
 def param_spec_error(value: Any) -> Optional[str]:
     """params 值的形态校验（报到端点用）→ 非法原因文本；None = 合法。
 
-    校验的键（未知键继续放行，不引入新的 400）：
-      · type：string / integer / number / boolean
+    严格白名单（未知键一律 400，不再放行忽略）：
+      · type：精确小写 string / integer / number / boolean；缺省 string，不接受 null
       · enum：数组
       · description：字符串（仅认标准写法；desc 别名已移除，出现即 400）
-      · minimum / maximum：数值（拒收 bool 与非有限数）
-      · optional：布尔值
+      · minimum / maximum：有限数值（拒收 bool 与非有限数，不接受 null）
+      · optional：布尔值（不接受 null）
     """
     if isinstance(value, str):
         return ("老字符串写法已移除，请改为对象（例如 "
@@ -200,27 +203,29 @@ def param_spec_error(value: Any) -> Optional[str]:
     if not isinstance(value, dict):
         return '必须是对象（例如 {"type": "string", "description": "说明"}）'
     if "desc" in value:
-        ptype = str(value.get("type") or "string").strip().lower()
-        if ptype not in _PARAM_TYPES:
+        ptype = value.get("type")
+        if not isinstance(ptype, str) or ptype not in _PARAM_TYPES:
             ptype = "string"
         return ("desc 别名已移除，请改用 description（例如 "
                 + json.dumps({"type": ptype, "description": "说明"},
                              ensure_ascii=False) + "）")
-    ptype = value.get("type")
-    if ptype is not None and (not isinstance(ptype, str)
-                              or ptype.strip().lower() not in _PARAM_TYPES):
-        return "type 必须是 string / integer / number / boolean"
-    if value.get("enum") is not None and not isinstance(value.get("enum"), list):
+    unknown = sorted(set(value) - PARAM_SPEC_KEYS)
+    if unknown:
+        return (f"包含未知键 {'、'.join(unknown)}（允许的键：{_PARAM_KEYS_TEXT}）")
+    if "type" in value and (not isinstance(value["type"], str)
+                            or value["type"] not in _PARAM_TYPES):
+        return "type 必须是 string / integer / number / boolean（小写；不写默认 string）"
+    if "enum" in value and not isinstance(value["enum"], list):
         return "enum 必须是数组"
-    if value.get("description") is not None and not isinstance(value.get("description"), str):
+    if "description" in value and not isinstance(value["description"], str):
         return "description 必须是字符串"
     for key in ("minimum", "maximum"):
-        bound = value.get(key)
-        if bound is not None and (isinstance(bound, bool)
-                                  or not isinstance(bound, (int, float))
-                                  or not math.isfinite(bound)):
-            return f"{key} 必须是数值"
-    if value.get("optional") is not None and not isinstance(value.get("optional"), bool):
+        if key in value:
+            bound = value[key]
+            if (isinstance(bound, bool) or not isinstance(bound, (int, float))
+                    or not math.isfinite(bound)):
+                return f"{key} 必须是数值"
+    if "optional" in value and not isinstance(value["optional"], bool):
         return "optional 必须是布尔值"
     return None
 
@@ -236,8 +241,8 @@ def _parse_param_spec(value: Any) -> Tuple[Dict[str, Any], bool]:
     """
     if not isinstance(value, dict):
         value = {}
-    ptype = str(value.get("type") or "string").strip().lower()
-    if ptype not in _PARAM_TYPES:
+    ptype = value.get("type", "string")
+    if not isinstance(ptype, str) or ptype not in _PARAM_TYPES:
         ptype = "string"
     prop: Dict[str, Any] = {"type": ptype}
     desc = value.get("description")

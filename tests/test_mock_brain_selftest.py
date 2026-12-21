@@ -74,50 +74,85 @@ def test_mock_capabilities_protocol_fields(brain):
     assert data["ok"] is True and data["mod"] == "mygame"
     assert data["actions"] == ["cook"]
     assert data["protocol_version"] == protocol.PROTOCOL_VERSION
-    assert data["legacy"] is False and data["warnings"] == []
+    assert data["warnings"] == [] and "legacy" not in data
 
 
-def test_mock_capabilities_legacy_and_warnings(brain):
+def test_mock_capabilities_strict_validation(brain):
+    """mock 大脑与真实大脑同口径：协议版本必填、不兼容 400、未知键/宽松写法 400。"""
     _, base = brain()
     with httpx.Client(base_url=base, timeout=5) as client:
-        legacy = client.post("/api/capabilities", json={
+        missing_version = client.post("/api/capabilities", json={
             "mod": "old", "actions": [{"name": "cook", "description": "做饭", "params": {}}]})
-        assert legacy.status_code == 200
-        data = legacy.json()
-        assert data["legacy"] is True and data["warnings"] == []
+        assert missing_version.status_code == 400
+        assert "protocol_version" in missing_version.json()["detail"]
 
         incompatible = client.post("/api/capabilities", json={
             "mod": "future", "protocol_version": "2.0", "actions": NEW_ACTIONS})
-        assert incompatible.status_code == 200
-        other = incompatible.json()
-        assert other["legacy"] is True
-        assert [w["code"] for w in other["warnings"]] == ["protocol_version_incompatible"]
+        assert incompatible.status_code == 400
+        assert "2" in incompatible.json()["detail"]
+
+        unparseable = client.post("/api/capabilities", json={
+            "mod": "future", "protocol_version": "abc", "actions": NEW_ACTIONS})
+        assert unparseable.status_code == 400
+        assert "protocol_version" in unparseable.json()["detail"]
 
         # 老字符串参数写法 / desc 别名已移除：与真实大脑一致直接 400
         old_string = client.post("/api/capabilities", json={
-            "mod": "old", "actions": [{"name": "cook", "description": "做饭",
-                                       "params": {"dish": "菜名"}}]})
+            "mod": "old", "protocol_version": protocol.PROTOCOL_VERSION,
+            "actions": [{"name": "cook", "description": "做饭",
+                         "params": {"dish": "菜名"}}]})
         assert old_string.status_code == 400
         assert "dish" in old_string.json()["detail"]
 
         desc_alias = client.post("/api/capabilities", json={
-            "mod": "old", "actions": [{"name": "cook", "desc": "做饭", "params": {}}]})
+            "mod": "old", "protocol_version": protocol.PROTOCOL_VERSION,
+            "actions": [{"name": "cook", "desc": "做饭", "params": {}}]})
         assert desc_alias.status_code == 400
         assert "description" in desc_alias.json()["detail"]
         param_desc = client.post("/api/capabilities", json={
-            "mod": "old", "actions": [{"name": "cook", "description": "做饭",
-                                       "params": {"dish": {"type": "string", "desc": "菜名"}}}]})
+            "mod": "old", "protocol_version": protocol.PROTOCOL_VERSION,
+            "actions": [{"name": "cook", "description": "做饭",
+                         "params": {"dish": {"type": "string", "desc": "菜名"}}}]})
         assert param_desc.status_code == 400
         assert "params.dish" in param_desc.json()["detail"] and "description" in param_desc.json()["detail"]
 
-        assert client.post("/api/capabilities", json={"mod": "x", "actions": []}).status_code == 400
-        assert client.post("/api/capabilities", json={"actions": NEW_ACTIONS}).status_code == 400
+        unknown_action_key = client.post("/api/capabilities", json={
+            "mod": "old", "protocol_version": protocol.PROTOCOL_VERSION,
+            "actions": [{"name": "cook", "description": "做饭", "cooldown": 30}]})
+        assert unknown_action_key.status_code == 400
+        assert "cooldown" in unknown_action_key.json()["detail"]
+
+        unknown_param_key = client.post("/api/capabilities", json={
+            "mod": "old", "protocol_version": protocol.PROTOCOL_VERSION,
+            "actions": [{"name": "cook", "description": "做饭",
+                         "params": {"dish": {"type": "string", "x-custom": True}}}]})
+        assert unknown_param_key.status_code == 400
+        assert "x-custom" in unknown_param_key.json()["detail"]
+
+        null_params = client.post("/api/capabilities", json={
+            "mod": "old", "protocol_version": protocol.PROTOCOL_VERSION,
+            "actions": [{"name": "cook", "description": "做饭", "params": None}]})
+        assert null_params.status_code == 400
+
+        empty_url = client.post("/api/capabilities", json={
+            "mod": "old", "protocol_version": protocol.PROTOCOL_VERSION,
+            "execute_url": "", "actions": NEW_ACTIONS})
+        assert empty_url.status_code == 400
+
+        assert client.post("/api/capabilities", json={
+            "mod": "x", "protocol_version": protocol.PROTOCOL_VERSION,
+            "actions": []}).status_code == 400
+        assert client.post("/api/capabilities", json={
+            "protocol_version": protocol.PROTOCOL_VERSION,
+            "actions": NEW_ACTIONS}).status_code == 400
 
 
 def test_mock_talk_sse_frames_without_audio(brain):
     _, base = brain()
     with httpx.Client(base_url=base, timeout=5) as client:
-        client.post("/api/capabilities", json={"mod": "mygame", "actions": NEW_ACTIONS})
+        client.post("/api/capabilities", json={
+            "mod": "mygame", "protocol_version": protocol.PROTOCOL_VERSION,
+            "actions": NEW_ACTIONS})
         # 任意 npc_id 都放行（不查角色卡；真实大脑缺卡会回 400）
         res = client.post("/api/talk", json={"npc_id": "nobody_at_all", "message": "在吗"})
 
@@ -143,7 +178,9 @@ def test_mock_talk_sse_frames_without_audio(brain):
 def test_mock_talk_audio_flag_emits_placeholder_frame(brain):
     _, base = brain(audio=True)
     with httpx.Client(base_url=base, timeout=5) as client:
-        client.post("/api/capabilities", json={"mod": "mygame", "actions": NEW_ACTIONS})
+        client.post("/api/capabilities", json={
+            "mod": "mygame", "protocol_version": protocol.PROTOCOL_VERSION,
+            "actions": NEW_ACTIONS})
         res = client.post("/api/talk", json={"npc_id": "cang", "message": "在吗"})
 
     frames = _frames(res.text)
@@ -169,9 +206,13 @@ def test_mock_action_result_and_events(brain):
         res = client.post("/api/action_result", json={
             "npc_id": "cang", "action": "cook", "ok": True, "call_id": "abc"})
         assert res.status_code == 200
-        assert res.json() == {"ok": True, "npc_id": "cang", "entry": None, "matched": False}
+        assert res.json() == {"ok": True, "npc_id": "cang", "call_id": "abc",
+                              "matched": False}
         assert client.post("/api/action_result", json={
-            "npc_id": "cang", "action": "cook", "ok": "yes"}).status_code == 400
+            "npc_id": "cang", "action": "cook", "ok": True}).status_code == 400   # 缺 call_id
+        assert client.post("/api/action_result", json={
+            "npc_id": "cang", "action": "cook", "ok": "yes", "call_id": "abc"}
+        ).status_code == 400
 
         valid = client.post("/api/events", json={"mod": "mygame", "events": [
             {"kind": "to_npc", "npc_id": "cang", "type": "hug", "summary": "玩家拥抱了你"},
@@ -217,7 +258,9 @@ def test_mock_call_execute_triggers_mod_once(brain):
     try:
         _, base = brain(call_execute=True, execute_timeout=2.0)
         with httpx.Client(base_url=base, timeout=5) as client:
-            caps = {"mod": "mygame", "execute_url": mod_url, "actions": NEW_ACTIONS}
+            caps = {"mod": "mygame", "execute_url": mod_url,
+                    "protocol_version": protocol.PROTOCOL_VERSION,
+                    "actions": NEW_ACTIONS}
             assert client.post("/api/capabilities", json=caps).status_code == 200
             assert got_call.wait(3.0), "mock 大脑没有对 execute_url 发起调用"
             time.sleep(0.2)

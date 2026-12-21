@@ -148,10 +148,12 @@ def test_turn_trace_tools_tokens_follow_changed_params(tmp_store, write_persona,
                                    "optional": True}}}
     client.post("/api/capabilities", json={"mod": "mygame",
                                            "execute_url": CAPS["execute_url"],
+                                           "protocol_version": CAPS["protocol_version"],
                                            "actions": [brief]})
     client.post("/api/talk", json={"npc_id": "cang", "message": "在吗"})
     client.post("/api/capabilities", json={"mod": "mygame",
                                            "execute_url": CAPS["execute_url"],
+                                           "protocol_version": CAPS["protocol_version"],
                                            "actions": [verbose]})
     client.post("/api/talk", json={"npc_id": "cang", "message": "在吗"})
 

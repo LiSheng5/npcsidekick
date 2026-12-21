@@ -73,28 +73,37 @@ def test_action_tool_schema_string_params_not_legacy():
 
 
 def test_param_spec_error_shape():
-    """报到端点的形态校验：只认对象，字符串/其它类型 → 400 原因。"""
+    """报到端点的形态校验：只认对象与精确小写 type；字符串/其它类型/大写 → 400 原因。"""
     assert tools.param_spec_error({"type": "integer", "description": "x", "optional": True}) is None
-    assert tools.param_spec_error({"type": "STRING", "enum": ["a"]}) is None
+    assert tools.param_spec_error({"type": "STRING", "enum": ["a"]}) is not None
+    assert tools.param_spec_error({"type": "string "}) is not None
+    assert tools.param_spec_error({"type": None}) is not None
     assert tools.param_spec_error("菜名") is not None
     assert tools.param_spec_error(123) is not None
     assert tools.param_spec_error(None) is not None
     assert tools.param_spec_error({"type": "money"}) is not None
     assert tools.param_spec_error({"enum": "不是数组"}) is not None
+    assert tools.param_spec_error({"enum": None}) is not None
     assert tools.param_spec_error({"description": 5}) is not None
+    assert tools.param_spec_error({"description": None}) is not None
     assert tools.param_spec_error({"optional": "yes"}) is not None
+    assert tools.param_spec_error({"optional": None}) is not None
 
 
 def test_param_spec_error_new_keys():
-    """T2 新键：description / minimum / maximum 校验；未知键继续放行。"""
+    """description / minimum / maximum 校验；未知键一律 400 并列出允许的键。"""
     assert tools.param_spec_error({"type": "string", "description": "菜名"}) is None
+    assert tools.param_spec_error({"description": "金额"}) is None              # type 缺省 string
     assert tools.param_spec_error({"description": 5}) is not None
     assert tools.param_spec_error({"type": "integer", "minimum": 0, "maximum": 10.5}) is None
     assert tools.param_spec_error({"minimum": "1"}) is not None
+    assert tools.param_spec_error({"minimum": None}) is not None
     assert tools.param_spec_error({"maximum": True}) is not None               # bool 不是数值
     assert tools.param_spec_error({"minimum": float("nan")}) is not None
     assert tools.param_spec_error({"maximum": float("inf")}) is not None
-    assert tools.param_spec_error({"unknown_key": [1, 2]}) is None            # 未知键照旧放行
+    unknown = tools.param_spec_error({"unknown_key": [1, 2]})
+    assert unknown is not None and "未知键 unknown_key" in unknown
+    assert "允许的键" in unknown
 
 
 def test_param_spec_error_removed_aliases_are_rejected():

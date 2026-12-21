@@ -21,6 +21,7 @@ MOD_B = "weather"
 CAPS_A = {
     "mod": MOD_A,
     "execute_url": "http://127.0.0.1:9001/execute",
+    "protocol_version": "1.0-draft",
     "actions": [
         {"name": "cook", "description": "做饭",
          "params": {"dish": {"type": "string", "description": "菜名"}}},
@@ -30,6 +31,7 @@ CAPS_A = {
 CAPS_B = {
     "mod": MOD_B,
     "execute_url": "http://127.0.0.1:9002/execute",
+    "protocol_version": "1.0-draft",
     "actions": [
         {"name": "cook", "description": "生火做饭（天气 mod 版）",
          "params": {"dish": {"type": "string", "description": "菜名"}}},
@@ -241,22 +243,6 @@ def test_dedupe_isolated_by_mod_and_still_blocks_same_mod(tmp_store, write_perso
     assert [(r["name"], r["mod"]) for r in records] == [("weather__cook", MOD_B)]
     tool_msg = provider.stream_calls[-1]["messages"][-1]
     assert "没有重复下达" in tool_msg["content"]
-
-
-def test_legacy_action_result_with_mod_settles_only_that_mod(tmp_store, write_persona,
-                                                             make_app_client):
-    """旧 mod 不带 call_id 回报：带 mod 时只销该 mod 的登记，不串到另一个 mod 的同名动作。"""
-    write_persona("cang")
-    client = make_app_client()
-    table = client.app.state.pending
-    table.register("a1", "cang", "cook", {"dish": "面"}, MOD_A, state="running")
-    table.register("b1", "cang", "cook", {"dish": "面"}, MOD_B, state="running")
-
-    res = client.post("/api/action_result", json={
-        "npc_id": "cang", "action": "cook", "ok": True, "mod": MOD_B})
-
-    assert res.json()["matched"] is True
-    assert [info["call_id"] for info in table.alive("cang")] == ["a1"]   # sims4 那条还在
 
 
 def test_pending_find_in_flight_mod_filter_unit():

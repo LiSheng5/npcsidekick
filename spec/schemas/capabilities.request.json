@@ -1,25 +1,24 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "POST /api/capabilities 请求体",
-  "description": "mod 报到：声明能力清单（白名单唯一闸门）、执行接口与协议版本。校验口径与 server.py 的 capabilities 端点对齐（精选用例矩阵见 tests/test_spec_schemas.py）。动作级只认 description（desc 别名与老字符串参数写法均已移除，出现即 400）；其它未知的顶层 / 动作级 / 参数级字段服务端放行或忽略（动作级未知字段会被丢弃，见已知差异 K5，本步不改）。",
+  "description": "mod 报到：声明能力清单（白名单唯一闸门）、执行接口与协议版本。校验口径与 server.py 的 capabilities 端点对齐（精选用例矩阵见 tests/test_spec_schemas.py）。严格模式：protocol_version 必填且主版本须兼容；execute_url 只接受不写或合法 http(s) URL；动作级只允许 name / description / params；参数级只允许 type / description / enum / minimum / maximum / optional；任何未知键、null 宽容值、desc 别名或老字符串参数写法一律 400。",
   "type": "object",
-  "required": ["mod", "actions"],
+  "required": ["mod", "protocol_version", "actions"],
   "properties": {
     "mod": {
       "type": "string",
       "pattern": "\\S",
       "description": "mod 标识（非空字符串；首尾空白会被去掉）"
     },
-    "execute_url": {
-      "description": "动作执行接口：可选；空串 / 空白 = 没给；给了必须是 http(s) URL（SSRF 面收紧）",
-      "anyOf": [
-        {"type": "null"},
-        {"type": "string", "pattern": "^\\s*$"},
-        {"type": "string", "pattern": "^\\s*https?://[^/\\s]+"}
-      ]
-    },
     "protocol_version": {
-      "description": "协议版本（可选）。缺省 → legacy；主版本不兼容或解析不出 → 仍放行（legacy）+ 响应 warnings，不拒绝。接受任意 JSON 值（服务端只做解析与告警）。"
+      "type": "string",
+      "pattern": "^\\s*1(?:\\.\\S*)?\\s*$",
+      "description": "协议版本（必填）：字符串；当前只接受主版本 1（解析不出或主版本不兼容 → 400）"
+    },
+    "execute_url": {
+      "type": "string",
+      "pattern": "^\\s*https?://[^/\\s]+\\S*\\s*$",
+      "description": "动作执行接口：可选；不写 = 没有可执行动作；写了必须是 http(s) URL（null / 空串 / 其它 scheme 一律 400）"
     },
     "actions": {
       "type": "array",
@@ -32,6 +31,7 @@
     "action": {
       "type": "object",
       "required": ["name", "description"],
+      "additionalProperties": false,
       "properties": {
         "name": {
           "type": "string",
@@ -40,32 +40,31 @@
         },
         "description": {"$ref": "#/$defs/text"},
         "params": {
-          "type": ["object", "null"],
+          "type": "object",
           "additionalProperties": {"$ref": "#/$defs/paramSpec"}
         }
       },
-      "not": {"required": ["desc"]},
-      "description": "动作声明：name 与 description 必填（description 须为非空字符串）；desc 别名已移除，出现即 400；其它未知动作级字段服务端丢弃（K5）。"
+      "description": "动作声明：只允许 name / description / params 三个键（未知字段一律 400）；description 须为非空字符串，desc 别名已移除。"
     },
     "paramSpec": {
-      "description": "参数声明值（必须是对象）：JSON Schema 子集 {type, description, enum, minimum, maximum, optional}；老字符串写法与 desc 别名均已移除（报 400），其它未知键放行",
+      "description": "参数声明值（必须是对象）：JSON Schema 子集 {type, description, enum, minimum, maximum, optional}；未知键、desc 别名与老字符串写法一律 400",
       "$ref": "#/$defs/paramObject"
     },
     "paramObject": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "type": {
-          "type": ["string", "null"],
-          "pattern": "^\\s*(?i:string|integer|number|boolean)\\s*$",
-          "description": "string / integer / number / boolean（大小写不敏感）"
+          "type": "string",
+          "enum": ["string", "integer", "number", "boolean"],
+          "description": "精确小写 string / integer / number / boolean；不写默认 string"
         },
-        "description": {"type": ["string", "null"]},
-        "enum": {"type": ["array", "null"]},
-        "minimum": {"type": ["number", "null"]},
-        "maximum": {"type": ["number", "null"]},
-        "optional": {"type": ["boolean", "null"]}
-      },
-      "not": {"required": ["desc"]}
+        "description": {"type": "string"},
+        "enum": {"type": "array"},
+        "minimum": {"type": "number"},
+        "maximum": {"type": "number"},
+        "optional": {"type": "boolean"}
+      }
     }
   }
 }

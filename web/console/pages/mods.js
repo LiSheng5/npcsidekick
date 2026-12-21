@@ -24,7 +24,9 @@ async function renderMods(view) {
         onclick: async (ev) => {
           try {
             const actions = JSON.parse(actionsJson.value || '[]')
-            const body = { mod: modName.value.trim(), actions }
+            const info = await api('/api/capabilities')
+            const body = { mod: modName.value.trim(),
+                           protocol_version: info.protocol_version, actions }
             if (executeUrl.value.trim()) body.execute_url = executeUrl.value.trim()
             const r = await api('/api/capabilities', { method: 'POST', body })
             // 走全局 flash + route()：直接 bannerFlash(box) 会被下面整页重渲染冲掉

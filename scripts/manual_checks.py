@@ -43,6 +43,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from core import protocol                           # noqa: E402
 from core.client import LLMClient, LLMResponse       # noqa: E402
 from core.paths import Paths                        # noqa: E402
 from core.types import StreamChunk                  # noqa: E402
@@ -395,6 +396,7 @@ def cmd_disconnect(args: argparse.Namespace) -> int:
             base = served.base_url
             _post_json(base + "/api/capabilities", {
                 "mod": "manual", "execute_url": execute_url,
+                "protocol_version": protocol.PROTOCOL_VERSION,
                 "actions": [{"name": "cook", "description": "做一道菜",
                              "params": {"dish": {"type": "string", "description": "菜名"}}}]})
 
@@ -493,6 +495,7 @@ def cmd_uncertain(args: argparse.Namespace) -> int:
             base = served.base_url
             _post_json(base + "/api/capabilities", {
                 "mod": "manual", "execute_url": execute_url,
+                "protocol_version": protocol.PROTOCOL_VERSION,
                 "actions": [{"name": "cook", "description": "做一道菜",
                              "params": {"dish": {"type": "string", "description": "菜名"}}}]})
             for i in range(1, args.runs + 1):

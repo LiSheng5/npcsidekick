@@ -36,21 +36,6 @@ def test_register_copies_params_and_tolerates_bad_params():
     assert table.register("c2", "cang", "cook", None)["params"] == {}
 
 
-def test_resolve_legacy_takes_earliest_by_npc_and_action():
-    table = pending.PendingActions()
-    table.register("c1", "cang", "cook", {"dish": "面"})
-    table.register("c2", "ali", "cook", {"dish": "汤"})
-    table.register("c3", "cang", "cook", {"dish": "粥"})
-
-    info = table.resolve_legacy("cang", "cook")         # 同名动作有多条 → 最早的先销账
-
-    assert info["call_id"] == "c1"
-    assert table.resolve_legacy("cang", "cook")["call_id"] == "c3"
-    assert table.resolve_legacy("cang", "cook") is None
-    assert table.resolve_legacy("cang", "goto") is None
-    assert len(table) == 1                              # ali 那条不受影响
-
-
 def test_find_in_flight_matches_name_and_normalized_params():
     """重复动作保护：名 + 参（规范化 JSON，键序无关）都相同才算在途重复。"""
     table = pending.PendingActions()

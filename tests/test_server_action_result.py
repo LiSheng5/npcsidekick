@@ -1,8 +1,8 @@
-"""server.py 测试 —— /api/action_result（协议 §4）：call_id 精确销账、旧 mod FIFO、
-TTL 过期、非法入参 400。
+"""server.py 测试 —— /api/action_result（协议 §3.4）：call_id 精确销账、TTL 过期、非法入参 400。
 
 动作结果**不写记忆卡**（2026-12-14 用户拍板「全不记」）：回报只把 pending 里那条销掉，
 让它离开近况层的「进行中 / 待确认」。
+`call_id` 必填（非空字符串），旧 mod 的 FIFO 兜底与 `note` 兼容路径均已移除。
 """
 
 from __future__ import annotations
@@ -19,46 +19,57 @@ def test_action_result_does_not_write_memory(tmp_store, write_persona, make_app_
     client = make_app_client()
 
     res = client.post("/api/action_result", json={
-        "npc_id": "cang", "action": "cook", "ok": True, "note": "面煮好了，玩家吃了说不错"})
+        "npc_id": "cang", "action": "cook", "ok": True, "call_id": "call-x"})
 
     assert res.status_code == 200
-    assert res.json()["ok"] is True and res.json()["entry"] is None
+    assert res.json() == {"ok": True, "npc_id": "cang", "call_id": "call-x",
+                          "matched": False}
     assert memory.load_card("cang", store_dir=tmp_store) == []
+
 
 def test_action_result_failure_is_not_recorded_either(tmp_store, write_persona, make_app_client):
     write_persona("cang")
     client = make_app_client()
 
-    client.post("/api/action_result", json={"npc_id": "cang", "action": "goto", "ok": False})
-
-    assert memory.load_card("cang", store_dir=tmp_store) == []
-
-def test_action_result_unknown_call_id_is_not_matched(tmp_store, write_persona, make_app_client):
-    """未知 / 重复 / 已过期的 call_id：不销账，仍返回 200。"""
-    write_persona("cang")
-    client = make_app_client()
-
     res = client.post("/api/action_result", json={
-        "npc_id": "cang", "action": "cook", "ok": True, "note": "面好了",
-        "call_id": "查无此id"})
+        "npc_id": "cang", "action": "goto", "ok": False, "call_id": "call-y"})
 
     assert res.status_code == 200
-    assert res.json()["matched"] is False and res.json()["entry"] is None
     assert memory.load_card("cang", store_dir=tmp_store) == []
 
-def test_action_result_bad_call_id_type_400(tmp_store, write_persona, make_app_client):
+
+def test_action_result_unknown_call_id_is_not_matched(tmp_store, write_persona, make_app_client):
+    """未知 / 重复 / 已过期的 call_id：不销账，仍返回 200，并回显 call_id。"""
     write_persona("cang")
     client = make_app_client()
+
     res = client.post("/api/action_result", json={
-        "npc_id": "cang", "action": "cook", "ok": True, "call_id": 42})
-    assert res.status_code == 400
+        "npc_id": "cang", "action": "cook", "ok": True, "call_id": "查无此id"})
+
+    assert res.status_code == 200
+    assert res.json() == {"ok": True, "npc_id": "cang", "call_id": "查无此id",
+                          "matched": False}
+    assert memory.load_card("cang", store_dir=tmp_store) == []
+
+
+def test_action_result_missing_call_id_400(tmp_store, write_persona, make_app_client):
+    """call_id 必填：缺省 / null / 空白串 / 非字符串一律 400（不再走 FIFO 兜底）。"""
+    write_persona("cang")
+    client = make_app_client()
+    for bad in ({}, {"call_id": None}, {"call_id": ""}, {"call_id": "   "},
+                {"call_id": 42}):
+        payload = {"npc_id": "cang", "action": "cook", "ok": True, **bad}
+        res = client.post("/api/action_result", json=payload)
+        assert res.status_code == 400, bad
+        assert "call_id" in res.json()["detail"]
+
 
 @pytest.mark.parametrize("bad", [
     {},
     {"npc_id": "cang"},
     {"npc_id": "cang", "action": "cook"},
     {"npc_id": "cang", "action": "cook", "ok": "true"},
-    {"npc_id": "cang", "action": "cook", "ok": True, "note": 5},
+    {"npc_id": "cang", "action": "cook", "ok": True},
 ])
 def test_action_result_invalid_400(tmp_store, write_persona, make_app_client, bad):
     write_persona("cang")
@@ -66,42 +77,11 @@ def test_action_result_invalid_400(tmp_store, write_persona, make_app_client, ba
     assert client.post("/api/action_result", json=bad).status_code == 400
 
 
-# ── pending 对账（call_id 精确销账 / 旧 mod FIFO / TTL 过期）──
-
-def test_action_result_legacy_without_call_id_clears_pending_fifo(
-        tmp_store, write_persona, make_app_client, make_provider):
-    """旧 mod（回报不带 call_id）：按 FIFO 销掉**最早**那条登记；不写卡。"""
-    write_persona("cang")
-    provider = make_provider(turns=[
-        {"text": "", "tool_calls": [{"name": "cook", "arguments": {"dish": "面"}}]},
-        {"text": "行。"},
-        {"text": "", "tool_calls": [{"name": "cook", "arguments": {"dish": "汤"}}]},
-        {"text": "行。"},
-    ])
-    executor = FakeExecutor(result={"ok": False, "status": "running", "note": ""})
-    client = make_app_client(provider=provider, executor=executor)
-    client.post("/api/capabilities", json=CAPS)
-
-    for message in ("做点面", "再弄碗汤"):
-        client.post("/api/talk", json={"npc_id": "cang", "message": message, "mod": "mygame"})
-
-    pending = client.app.state.pending
-    assert len(pending) == 2
-
-    res = client.post("/api/action_result", json={"npc_id": "cang", "action": "cook", "ok": True})
-
-    assert res.json()["matched"] is True                       # 命中登记 → matched=true
-    assert res.json()["entry"] is None                         # 不写卡
-    assert len(pending) == 1
-
-    client.post("/api/action_result", json={"npc_id": "cang", "action": "cook", "ok": False})
-
-    assert memory.load_card("cang", store_dir=tmp_store) == []
-    assert len(pending) == 0
+# ── pending 对账（call_id 精确销账 / TTL 过期）──
 
 def test_action_result_call_id_match_does_not_mix_same_action(tmp_store, write_persona,
                                                              make_app_client, make_provider):
-    """同一 NPC 连开两个同名动作：按 call_id 精确销账，互不串（不走 FIFO）。"""
+    """同一 NPC 连开两个同名动作：按 call_id 精确销账，互不串。"""
     write_persona("cang")
     provider = make_provider(turns=[
         {"text": "", "tool_calls": [{"name": "cook", "arguments": {"dish": "面"}}]},
@@ -124,14 +104,16 @@ def test_action_result_call_id_match_does_not_mix_same_action(tmp_store, write_p
     # 先回报**后**开的那条：销掉的必须是它自己，剩下的是先开那条
     res = client.post("/api/action_result", json={
         "npc_id": "cang", "action": "cook", "ok": True, "call_id": second_id})
-    assert res.json()["matched"] is True and res.json()["entry"] is None
+    assert res.json() == {"ok": True, "npc_id": "cang", "call_id": second_id,
+                          "matched": True}
     assert [info["call_id"] for info in pending.alive("cang")] == [first_id]
 
     res = client.post("/api/action_result", json={
         "npc_id": "cang", "action": "cook", "ok": True, "call_id": first_id})
-    assert res.json()["matched"] is True
+    assert res.json()["matched"] is True and res.json()["call_id"] == first_id
     assert len(pending) == 0
     assert memory.load_card("cang", store_dir=tmp_store) == []
+
 
 def test_pending_ttl_expiry_clears_without_card(tmp_store, write_persona, make_app_client,
                                                make_provider, monkeypatch):
@@ -158,11 +140,11 @@ def test_pending_ttl_expiry_clears_without_card(tmp_store, write_persona, make_a
     assert memory.load_card("cang", store_dir=tmp_store) == []      # 过期不写卡
 
     late = client.post("/api/action_result", json={
-        "npc_id": "cang", "action": "cook", "ok": True, "note": "其实做成了",
-        "call_id": call_id})
+        "npc_id": "cang", "action": "cook", "ok": True, "call_id": call_id})
 
     assert late.json()["matched"] is False                     # 已被 TTL 清掉 → 对不上账
     assert memory.load_card("cang", store_dir=tmp_store) == []
+
 
 def test_action_result_at_ttl_boundary_still_matches(tmp_store, write_persona,
                                                      make_app_client, make_provider,
@@ -182,10 +164,11 @@ def test_action_result_at_ttl_boundary_still_matches(tmp_store, write_persona,
     call_id = executor.calls[0]["payload"]["call_id"]
 
     res = client.post("/api/action_result", json={
-        "npc_id": "cang", "action": "cook", "ok": True, "note": "其实煮好了", "call_id": call_id})
+        "npc_id": "cang", "action": "cook", "ok": True, "call_id": call_id})
 
     assert res.json()["matched"] is True
     assert memory.load_card("cang", store_dir=tmp_store) == []
+
 
 def test_action_result_with_mod_refreshes_heartbeat(tmp_store, write_persona, make_app_client):
     """回报结果时捎带 mod 也算一次心跳（协议 §1 / 简报 §3）。
@@ -205,13 +188,13 @@ def test_action_result_with_mod_refreshes_heartbeat(tmp_store, write_persona, ma
     assert online() is False
 
     res = client.post("/api/action_result", json={
-        "npc_id": "cang", "action": "cook", "ok": True, "note": "面好了", "mod": "mygame"})
+        "npc_id": "cang", "action": "cook", "ok": True, "call_id": "c1", "mod": "mygame"})
 
     assert res.status_code == 200
     assert online() is True                               # 回报捎带 mod → 心跳刷新、重新在线
 
     registry._mods["mygame"]["last_seen"] = 0.0
     client.post("/api/action_result", json={
-        "npc_id": "cang", "action": "cook", "ok": True, "note": "面好了"})   # 不带 mod
+        "npc_id": "cang", "action": "cook", "ok": True, "call_id": "c2"})   # 不带 mod
 
     assert online() is False                              # 不带 mod 不刷新（不猜是哪个 mod）

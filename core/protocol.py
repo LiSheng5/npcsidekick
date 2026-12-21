@@ -6,7 +6,7 @@
   · `parse_major()` —— 版本号取主版本；`1.0-draft` 这类非严格 semver 也能解析
 
 版本策略（语义化版本、什么算破坏性变更）与协商规则见 `docs/spec/protocol.md`。
-本阶段（v1 冻结前）对版本不兼容 / 解析不出的 mod 只告警、不拒绝。
+报到时 `protocol_version` 必填；解析不出或主版本不兼容由报到端点直接 400 拒绝。
 """
 from __future__ import annotations
 

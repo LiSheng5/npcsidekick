@@ -116,7 +116,7 @@ def test_talk_action_timeout_late_report_clears_pending(tmp_store, write_persona
     call_id = executor.calls[0]["payload"]["call_id"]
 
     res = client.post("/api/action_result", json={
-        "npc_id": "cang", "action": "cook", "ok": True, "note": "其实煮好了",
+        "npc_id": "cang", "action": "cook", "ok": True,
         "call_id": call_id, "mod": "mygame"})
 
     assert res.json()["matched"] is True
@@ -190,7 +190,7 @@ def test_talk_running_action_registers_pending_then_report_clears_it(tmp_store, 
     assert memory.load_card("cang", store_dir=tmp_store) == []  # 还没定论就不写卡
 
     first = client.post("/api/action_result", json={
-        "npc_id": "cang", "action": "cook", "ok": True, "note": "面煮好了",
+        "npc_id": "cang", "action": "cook", "ok": True,
         "call_id": call_id, "mod": "mygame"})
 
     assert first.status_code == 200 and first.json()["matched"] is True
@@ -198,7 +198,7 @@ def test_talk_running_action_registers_pending_then_report_clears_it(tmp_store, 
     assert len(pending) == 0                                   # 精确销账
 
     again = client.post("/api/action_result", json={
-        "npc_id": "cang", "action": "cook", "ok": True, "note": "面煮好了", "call_id": call_id})
+        "npc_id": "cang", "action": "cook", "ok": True, "call_id": call_id})
 
     assert again.status_code == 200 and again.json()["matched"] is False
     assert memory.load_card("cang", store_dir=tmp_store) == []      # 重复回报照样不写
@@ -272,7 +272,7 @@ def test_talk_chat_action_roundtrip_with_report(tmp_store, write_persona,
 
     # 带 call_id 回报 → 精确销账（动作结果不写卡）
     report = client.post("/api/action_result", json={
-        "npc_id": "cang", "action": "chat", "ok": True, "note": "聊过了，她说想喝汤",
+        "npc_id": "cang", "action": "chat", "ok": True,
         "call_id": call["payload"]["call_id"], "mod": "mygame"})
 
     assert report.json()["matched"] is True
@@ -289,7 +289,7 @@ def test_talk_two_action_rounds_emit_two_frames(tmp_store, write_persona, make_a
         {"text": "做好了，我端过去。"},
     ])
     executor = FakeExecutor(results=[
-        {"ok": True, "status": "done", "note": "面煮好了"},
+        {"ok": True, "status": "done"},
         {"ok": True, "status": "done", "note": "走到厨房了"},
     ])
     client = make_app_client(provider=provider, executor=executor)
@@ -313,7 +313,7 @@ def test_talk_tool_budget_exhausted_still_speaks(tmp_store, write_persona, make_
                                      "arguments": {"content": "玩家要一碗面", "importance": 5}}]},
         {"text": "都办好了，趁热吃。"},
     ])
-    executor = FakeExecutor(results=[{"ok": True, "status": "done", "note": "面煮好了"},
+    executor = FakeExecutor(results=[{"ok": True, "status": "done"},
                                      {"ok": True, "status": "done", "note": "走到厨房了"}])
     client = make_app_client(provider=provider, executor=executor)
     client.post("/api/capabilities", json=CAPS)
@@ -341,7 +341,7 @@ def test_talk_closing_round_without_tools_forces_text(tmp_store, write_persona, 
         # 收尾轮：模型仍然"想"调工具（假 provider 不看 tools，照吐调用）——必须被忽略
         {"text": "都办好了，趁热吃。", "tool_calls": [{"name": "cook", "arguments": {"dish": "汤"}}]},
     ])
-    executor = FakeExecutor(results=[{"ok": True, "status": "done", "note": "面煮好了"},
+    executor = FakeExecutor(results=[{"ok": True, "status": "done"},
                                      {"ok": True, "status": "done", "note": "走到厨房了"}])
     client = make_app_client(provider=provider, executor=executor)
     client.post("/api/capabilities", json=CAPS)
@@ -406,7 +406,9 @@ def test_talk_without_execute_url_gets_no_action_tools(tmp_store, write_persona,
     provider = make_provider(turns=[{"text": "嗯。"}])
     executor = FakeExecutor()
     client = make_app_client(provider=provider, executor=executor)
-    client.post("/api/capabilities", json={"mod": "mygame", "actions": CAPS["actions"]})
+    client.post("/api/capabilities", json={
+        "mod": "mygame", "protocol_version": CAPS["protocol_version"],
+        "actions": CAPS["actions"]})
 
     client.post("/api/talk", json={"npc_id": "cang", "message": "做顿饭", "mod": "mygame"})
 
@@ -533,7 +535,7 @@ def test_http_execute_real_roundtrip():
         def do_POST(self):
             length = int(self.headers.get("Content-Length") or 0)
             seen["payload"] = json.loads(self.rfile.read(length).decode("utf-8"))
-            body = json.dumps({"ok": True, "status": "done", "note": "面煮好了"},
+            body = json.dumps({"ok": True, "status": "done"},
                               ensure_ascii=False).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -554,7 +556,7 @@ def test_http_execute_real_roundtrip():
         httpd.server_close()
         thread.join(timeout=2)
 
-    assert result == {"ok": True, "status": "done", "note": "面煮好了"}
+    assert result == {"ok": True, "status": "done"}
     assert seen["payload"]["action"] == "cook"
 
 def test_tool_call_buffer_reassembles_split_chunks():
@@ -595,10 +597,12 @@ def test_capabilities_rejects_bad_param_spec(tmp_store, write_persona, make_app_
     """params 值形态非法 → 报到 400（别让 LLM 看到一份坏 schema）。"""
     client = make_app_client()
     bad_type = {"mod": "mygame", "execute_url": "http://127.0.0.1:8766/execute",
+                "protocol_version": CAPS["protocol_version"],
                 "actions": [{"name": "give", "description": "给钱",
                              "params": {"amount": {"type": "money"}}}]}
-    bad_shape = {"mod": "mygame", "actions": [{"name": "give", "description": "给钱",
-                                               "params": {"amount": 123}}]}
+    bad_shape = {"mod": "mygame", "protocol_version": CAPS["protocol_version"],
+                 "actions": [{"name": "give", "description": "给钱",
+                              "params": {"amount": 123}}]}
     assert client.post("/api/capabilities", json=bad_type).status_code == 400
     assert client.post("/api/capabilities", json=bad_shape).status_code == 400
 
@@ -646,6 +650,7 @@ def test_out_of_range_action_arg_blocked_before_mod(tmp_store, write_persona, ma
     client = make_app_client(provider=provider, executor=executor)
     client.post("/api/capabilities", json={
         "mod": "mygame", "execute_url": "http://127.0.0.1:8766/execute",
+        "protocol_version": CAPS["protocol_version"],
         "actions": [{"name": "give", "description": "给钱", "params": {
             "amount": {"type": "integer", "description": "金额",
                        "minimum": 1, "maximum": 10}}}]})
@@ -690,6 +695,7 @@ def test_object_params_converted_before_execute(tmp_store, write_persona, make_a
     client = make_app_client(provider=provider, executor=executor)
     client.post("/api/capabilities", json={
         "mod": "mygame", "execute_url": "http://127.0.0.1:8766/execute",
+        "protocol_version": CAPS["protocol_version"],
         "actions": [{"name": "give", "description": "给钱", "params": {
             "amount": {"type": "integer", "description": "金额"},
             "kind": {"type": "string", "enum": ["coin", "gem"], "optional": True},

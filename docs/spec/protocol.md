@@ -23,7 +23,7 @@
 数据流（两条通道严格分离）：
 
 ```
-游戏 mod ──POST /api/capabilities──▶ 报到：能力白名单 + 可选执行接口 + 可选协议版本
+游戏 mod ──POST /api/capabilities──▶ 报到：能力白名单 + 可选执行接口 + 必填协议版本
          ──POST /api/talk────────▶ 对话：SSE（delta / action / audio / done）
          ◀──POST execute_url─────  动作执行请求（大脑同步调 mod，结果作为工具消息回上下文）
          ──POST /api/action_result▶ 长动作结果回报（可选通道，只销账，按 call_id 对账）
@@ -52,20 +52,20 @@
 - 协议版本采用**语义化版本** `MAJOR.MINOR.PATCH`；冻结前允许带草案后缀（当前为 `"1.0-draft"`）。
 - **主版本（MAJOR）** 决定兼容性：`parse_major()` 取版本号字符串第一个 `.` 之前的整数（`"1.0-draft"` → `1`、`"1.7"` → `1`、`"2.3.4"` → `2`）。非字符串、空串、带前缀（如 `v1.0`）、负数等解析不出 → 视为无法判定。
 - 大脑在 `POST /api/capabilities` 的响应里 MUST 返回自己的 `protocol_version`；在 `POST /api/talk` 的响应头里 MUST 返回 `X-Protocol-Version`（值为当前 `PROTOCOL_VERSION`）。
-- mod MAY 在 `POST /api/capabilities` 请求中带可选字段 `protocol_version`（字符串建议值，如 `"1.0-draft"`）。
+- mod MUST 在 `POST /api/capabilities` 请求中带 `protocol_version`（字符串，例如当前版本 `"1.0-draft"`）。
 
-### 1.2 协商规则（本阶段只警告、不拒绝）
+### 1.2 协商规则（必填，不兼容直接 400）
 
-| mod 的 `protocol_version` | `legacy` | `warnings` | 服务端行为 |
-|---|---|---|---|
-| 缺省 / `null` | `true` | 空数组 | 按 legacy 处理；行为与老 mod 一致 |
-| 主版本 == 大脑主版本（如 `1.7`、`1.0-draft`） | `false` | 空数组 | 正常协商成功 |
-| 解析不出主版本（非字符串 / 空串 / `abc` / `v1.0` 等） | `true` | `protocol_version_unparseable` | 告警日志 + 响应 `warnings`，**仍放行**，不拒绝 |
-| 主版本 != 大脑主版本（如 `2.0`） | `true` | `protocol_version_incompatible` | 告警日志 + 响应 `warnings`，**仍放行**，不拒绝 |
+| mod 的 `protocol_version` | 服务端行为 |
+|---|---|
+| 缺省 / `null` | **400**：字段必填；提示当前大脑协议版本 |
+| 非字符串 / 解析不出主版本（空串 / `abc` / `v1.0` 等） | **400**：无法解析出主版本号 |
+| 主版本 != 大脑主版本（如 `2.0`） | **400**：主版本不兼容 |
+| 主版本 == 大脑主版本（如 `1.7`、`1.0-draft`） | 200：协商成功，正常登记能力清单 |
 
-- 本草案阶段，服务端 MUST NOT 因版本不兼容或解析不出而拒绝报到；MUST 在响应 `warnings` 里给出告警（元素形状 `{"code": "...", "message": "..."}`），并记录 warning 日志。
-- 业务行为按 `legacy` 处理（不会因为写了未来主版本而启用新行为）。
-- 后续主版本可以在协商阶段直接拒绝不兼容 mod；届时属于破坏性变更，按 §1.3 与 §1.4 处理。
+- 报到校验失败时必须返回 **400 JSON**（`{"detail": "..."}`），且 MUST NOT 登记该 mod 的能力清单与心跳。
+- 响应里的 `warnings` 字段保留（当前恒为空数组 `[]`，留给后续扩展）；不再有 `legacy` 字段。
+- 本草案阶段已经收紧为「不兼容即拒绝」；未来主版本策略变化属于破坏性变更，按 §1.3 与 §1.4 处理。
 
 ### 1.3 什么算破坏性变更
 
@@ -104,9 +104,9 @@
 | 字段 | 必填 | 类型 | 说明 |
 |---|---|---|---|
 | `mod` | 是 | string（非空白） | mod 标识；首尾空白会去掉 |
+| `protocol_version` | 是 | string | 协议版本协商，见 §1.2；缺省 / `null` / 非字符串 / 解析不出 / 主版本不兼容 → 400 |
 | `actions` | 是 | array（至少 1 项） | 动作声明列表；空数组或非数组 → 400 |
-| `execute_url` | 否 | string | 动作执行接口。缺省 / `null` / 空白串 = 该 mod **没有可执行动作**（不贡献动作工具）；非空时 MUST 是 `http(s)` URL（否则 400） |
-| `protocol_version` | 否 | 任意 JSON | 协议版本协商，见 §1.2；服务端只解析与告警，不因类型/取值拒绝 |
+| `execute_url` | 否 | string | 动作执行接口。不写 = 该 mod **没有可执行动作**（不贡献动作工具）；写了 MUST 是 `http(s)` URL 字符串（`null` / 空串 / 空白串 / 其它 scheme 一律 400） |
 
 **`actions[]` 条目**：
 
@@ -114,23 +114,25 @@
 |---|---|---|
 | `name` | 是 | 动作的**原始动作名**（非空白字符串）。按 mod 自己命名，不要带命名空间；保留字 `remember` / `recall` / `check_player_log` 可以声明，但永远会被过滤掉、不会成为工具 |
 | `description` | 是 | 动作描述（JSON Schema 标准字段）：MUST 是非空白字符串，否则 400。归一结果填入响应的 `actions[]` 与 LLM 工具描述。`desc` 别名已移除（出现即 400，即使同时给了 `description`） |
-| `params` | 否 | 参数声明对象（缺省 / `null` 视为 `{}`）；不是对象 → 400。每个键是参数名，每个值 MUST 是**对象**（见下） |
+| `params` | 否 | 参数声明对象（不写视为 `{}`）；不是对象（含 `null` / 数组）→ 400。每个键是参数名，每个值 MUST 是**对象**（见下） |
 
-**`params` 值对象**（JSON Schema 子集，schema：`#/$defs/paramSpec`）：
+- `actions[]` 条目**只允许** `name` / `description` / `params` 三个键；出现任何未知字段（包括 `desc`、`cooldown`、`tags` 等）一律 400，报错列出允许的字段（已知差异 K5 已随收紧关闭）。
+
+**`params` 值对象**（JSON Schema 子集，schema：`#/$defs/paramSpec`；**只允许**下列 6 个键，未知键 → 400）：
 
 | 键 | 说明 |
 |---|---|
-| `type` | `string` / `integer` / `number` / `boolean`（大小写与首尾空白不敏感；缺省 / `null` → `string`；其它取值 → 400） |
-| `description` | 参数说明（JSON Schema 标准字段）。类型须是字符串（或 `null`）；空白视为未给。`desc` 别名已移除（出现即 400） |
-| `enum` | 可选取值白名单，须是数组（或 `null`）；空数组视为未声明 |
-| `minimum` / `maximum` | 数值边界，须是有限数值（拒收布尔与非有限数，否则 400）。只在运行时对 `integer` / `number` 生效，见 [配置参考](../reference/config.md) 的 `NPC_VALIDATE_ACTION_ARGS` |
-| `optional` | 布尔值（或 `null`），`true` 表示该参数不进 `required`；缺省为必填。非布尔 → 400 |
+| `type` | 精确小写 `string` / `integer` / `number` / `boolean`；不写默认 `string`；其它取值（含大写、空白、`null`）→ 400 |
+| `description` | 参数说明（JSON Schema 标准字段）。类型须是字符串（不写 = 无说明；`null` 或非字符串 → 400）。`desc` 别名已移除（出现即 400） |
+| `enum` | 可选取值白名单，须是数组（不写 = 不限制；`null` 或非数组 → 400）；空数组视为未声明 |
+| `minimum` / `maximum` | 数值边界，须是有限数值（不写 = 无边界；`null` / 布尔 / 字符串 / 非有限数 → 400）。只在运行时对 `integer` / `number` 生效，见 [配置参考](../reference/config.md) 的 `NPC_VALIDATE_ACTION_ARGS` |
+| `optional` | 布尔值；`true` 表示该参数不进 `required`；缺省 `false`；`null` 或非布尔 → 400 |
 
 - **老字符串参数写法已移除**：`params` 的每个值都必须是对象；写成字符串/数字/数组等一律 400。
 - **`desc` 别名已移除**：动作级与参数级都只认 `description`；任何位置出现 `desc` 一律 400（即使同时给了 `description`）。
+- **严格形态**：不再接受 `null` 宽容值（`params` / `type` / `description` / `enum` / `minimum` / `maximum` / `optional` / `execute_url` 都是「要么不写，要么写对」）；`type` 必须精确小写；`execute_url` 只接受不写或合法 `http(s)` URL。
+- **未知键一律 400**：参数级未知键、动作级未知字段、拼错的键名都会当场 400，不再静默忽略或丢弃。
 - **400 报错口径**：报错信息 MUST 点名 `actions[i]`、动作名与参数名（如 `params.dish`），并给出应改成的正确示例（标准写法对象/字段）。
-- 未在表中的 param 级未知键：服务端放行并忽略（归一进工具定义时不保留）。
-- 未在表中的 action 级未知字段：服务端放行但**静默丢弃**（响应只重建 `{name, description, params}`，见已知差异 K5）。
 
 **成功响应**（200）：
 
@@ -140,13 +142,12 @@
   "mod": "sims4",
   "actions": ["cook", "give_money"],
   "protocol_version": "1.0-draft",
-  "legacy": false,
   "warnings": []
 }
 ```
 
 - `ok` MUST 为 `true`；`mod` MUST 为去空白后的 mod 标识；`actions` MUST 是按请求顺序列出的动作名数组（保留字也照列）。
-- `protocol_version` MUST 为大脑当前协议版本；`legacy`、`warnings` 口径见 §1.2。
+- `protocol_version` MUST 为大脑当前协议版本；`warnings` 为告警数组（元素形状 `{"code": "...", "message": "..."}`，当前恒为空数组，预留给后续扩展）；响应不再包含 `legacy`。
 - 响应 MAY 在后续版本新增字段；mod SHOULD 忽略不认识的响应字段。
 
 **报到副作用**：服务端登记该 mod 的能力清单、`execute_url` 与心跳时间（每次报到覆盖旧登记）。同一 mod 内重名的动作，进工具定义时取**先声明**的那一条。
@@ -270,9 +271,9 @@
 **`call_id` 规则（规范性）**：
 
 - 每个动作调用的 `call_id` 由大脑生成，格式为 `uuid4().hex`（32 位小写十六进制）；它 MUST 同时出现在发给 mod 的 `execute_url` 请求体（除非被 `deduped`，此时未下发）与 SSE `action` 帧对应记录里。
-- mod 回报 `POST /api/action_result` 时 SHOULD 原样带回 `call_id`；大脑 MUST 按 `call_id` 精确销账，不得按动作名误销其它调用。
-- 不带 `call_id` 的老 mod 回报（兼容路径）：大脑按 `(npc_id, action)` 取**最早**一条登记（FIFO）；若带 `mod`，只在该 mod 的登记里取，多 mod 同名动作不串账。
+- mod 回报 `POST /api/action_result` 时 MUST 原样带回 `call_id`；大脑 MUST 按 `call_id` 精确销账，不得按动作名误销其它调用。
 - `call_id` 不复用 LLM 的 `tool_call_id`（那个由模型侧生成，不保证唯一）。
+- 不再提供「不带 `call_id` 时按 `(npc_id, action)` 取最早登记（FIFO）」的兜底路径。
 
 **待定动作存活**：
 
@@ -286,12 +287,11 @@
 {"npc_id": "cang", "action": "cook", "ok": true, "call_id": "9f2c5d1e4b8a4f0f9c0d1e2f3a4b5c6d", "mod": "sims4"}
 ```
 
-- `npc_id`、`action` 必填非空（`npc_id` 须合法）；`ok` 必填布尔；`call_id` 可选字符串（`null` 视为未给）；`note` 可传（字符串，旧 mod 兼容）但不参与销账匹配；`mod` 可选字符串，带非空白值即刷新心跳，并在不带 `call_id` 时限定只销该 mod 的登记。
+- `npc_id`、`action` 必填非空（`npc_id` 须合法）；`ok` 必填布尔；`call_id` **必填**非空字符串（缺省 / `null` / 空白串 / 非字符串 → 400）；`mod` 可选字符串，带非空白值即刷新心跳；`note` 不再是协议字段（传了也不参与任何处理，服务端忽略未知字段）。
 - 匹配规则：
-  1. 带 `call_id` 且命中登记 → 销账，`matched=true`；
-  2. 带 `call_id` 但没命中（重复回报 / 未知 / 已被 TTL 清掉）→ **仍返回 200**，`matched=false`；
-  3. 不带 `call_id`（旧 mod）→ 按上条兼容规则取最早登记，命中与否都返回 200，`matched` 表示是否销掉了登记。
-- 成功响应恒为 `{"ok": true, "npc_id": "...", "entry": null, "matched": true|false}`；`entry` 恒为 `null`（保留字段兼容）。
+  1. `call_id` 命中登记 → 销账，`matched=true`；
+  2. `call_id` 没命中（重复回报 / 未知 / 已被 TTL 清掉）→ **仍返回 200**，`matched=false`。
+- 成功响应恒为 `{"ok": true, "npc_id": "...", "call_id": "...", "matched": true|false}`；不再返回 `entry` 字段。
 - 请求字段非法 → 400 JSON。
 
 ### 3.5 SSE 帧
@@ -451,4 +451,4 @@
   - `detail` 的 4096 字节上限是服务端附加约束；
   - `type` / `npc_id` / `save_id` 的 `\w` 在服务端为 Python Unicode 口径（中文放行），JSON Schema 规范文本的 ECMA-262 `\w` 只认 ASCII；以项目使用的 Python `jsonschema` 校验器结果为准；
   - `severity` 拒收布尔、`witnesses` 去重、`label` 宽容处理由服务端行为（及测试断言）保证；
-  - 动作级未知字段被丢弃（K5），schema 不禁止但也不表示会保留。
+  - `protocol_version` 的主版本兼容：schema 用 `pattern` 限定当前只接受主版本 `1`；解析细节（如首尾空白）由服务端处理，精选用例矩阵已对齐。

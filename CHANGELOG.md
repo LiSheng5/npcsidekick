@@ -10,8 +10,8 @@
 ### Added
 
 - **协议版本与能力协商**：新增 `core/protocol.py`（`PROTOCOL_VERSION = "1.0-draft"`、`parse_major()`）；
-  `POST /api/capabilities` 接受可选 `protocol_version`，响应新增 `protocol_version`、`legacy`、`warnings`；
-  版本不兼容 / 解析不出时告警 + `warnings` 但仍放行；`POST /api/talk` 响应头新增 `X-Protocol-Version`。
+  `POST /api/capabilities` 要求 `protocol_version` 必填（缺省 / 解析不出 / 主版本不兼容 → 400），
+  响应新增 `protocol_version`、`warnings`（当前恒为空数组）；`POST /api/talk` 响应头新增 `X-Protocol-Version`。
 - **动作参数 JSON Schema 子集**：动作级只认 `description`（标准 JSON Schema 字段）；
   参数支持 `description`、`minimum`、`maximum`；`NPC_VALIDATE_ACTION_ARGS` 开启时对 `integer` / `number`
   做 `minimum` / `maximum` 边界校验（越界不下发 mod）；工具定义快照测试锁定等价输入下与改动前逐字节一致。
@@ -30,10 +30,17 @@
 
 ### Changed
 
-- **能力协商**：`/api/capabilities` 响应在原有 `ok` / `mod` / `actions` 基础上只增字段；旧 mod 行为不变。
+- **能力协商**：`/api/capabilities` 响应在原有 `ok` / `mod` / `actions` 基础上新增 `protocol_version` / `warnings`；
+  随后第一批收紧移除 `legacy` 字段并改为严格校验（见下方「协议全面收紧」与 Removed）。
 - **动作参数工具定义**：`description` / `minimum` / `maximum` 现在会进入 LLM 工具定义（此前被静默忽略）；
-  参数级未知键仍放行并忽略；动作级未知字段仍丢弃（已知差异 K5，待后续决定）。
+  参数级未知键与动作级未知字段先按原状放行/丢弃，随后第一批收紧改为直接 400（K5 关闭，见 Removed）。
 - **`NPC_VALIDATE_ACTION_ARGS`**：开启时数值边界 `minimum` / `maximum` 参与执行前校验。
+- **协议全面收紧（第一批）**：`/api/capabilities` 要求 `protocol_version` 必填且主版本兼容
+  （缺省 / `null` / 解析不出 / 不兼容 → 400）；`execute_url` 只接受不写或合法 `http(s)` URL；
+  动作级只允许 `name` / `description` / `params`、参数级只允许 `type` / `description` / `enum` /
+  `minimum` / `maximum` / `optional`（未知键 400）；`params` 及参数键的 `null`、`type` 大写/空白宽容写法改为 400；
+  响应移除 `legacy`（`warnings` 保留且当前恒为空数组）。`/api/action_result` 要求 `call_id` 必填，
+  响应改为 `{ok, npc_id, call_id, matched}`。`mock_brain.py` / `mod_selftest.py` / 控制台「模拟报到」同步。
 
 ### Removed
 
@@ -42,6 +49,10 @@
 - **`desc` 别名已移除**（T2 修订，v1 冻结前允许的破坏性变更）：动作级与参数级都只认标准写法 `description`，
   任意位置出现 `desc` 一律 400（即使同时给了 `description`）；参数值也必须是对象（老字符串一并 400）。
   400 报错会点名 `actions[i]`、动作名、参数名（如 `params.dish`），并给出应改成的正确示例。
+- **旧 mod 兼容路径移除（第一批收紧）**：`/api/action_result` 不带 `call_id` 的 FIFO 兜底、`note` 字段与响应
+  `entry: null`；`/api/capabilities` 的 `legacy` 字段与版本告警放行（`protocol_version_unparseable` /
+  `protocol_version_incompatible`）；动作级/参数级未知键的静默忽略与丢弃（已知差异 K5 关闭）。
+  见 [docs/compat-policy.md](docs/compat-policy.md) §4。
 
 ### Documentation
 

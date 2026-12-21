@@ -257,5 +257,6 @@ def test_game_endpoints_unaffected_by_tts(tmp_store, write_persona, make_app_cli
     client.post("/api/capabilities", json=CAPS)
 
     assert client.post("/api/action_result",
-                       json={"npc_id": "cang", "action": "cook", "ok": True}).status_code == 200
+                       json={"npc_id": "cang", "action": "cook", "ok": True,
+                             "call_id": "call-1"}).status_code == 200
     assert kinds(client.post("/api/talk", json={"npc_id": "cang", "message": "在吗"}))[-1] == "done"

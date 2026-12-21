@@ -1,9 +1,9 @@
 """Mock 大脑 —— 不依赖 LLM 的最小协议对端，供 mod 作者本地联调 / 自测。
 
 实现 mod 面的四个端点（行为与真实大脑同口径，但**不调用任何 LLM**）：
-  POST /api/capabilities   报到：记录能力清单 / execute_url，做协议版本协商（T1 字段齐全）
+  POST /api/capabilities   报到：记录能力清单 / execute_url，按严格口径校验协议版本与动作声明
   POST /api/talk           对话：SSE 四类帧（delta / action / audio / done），台词固定
-  POST /api/action_result  动作结果回报：接受并回 `{ok, npc_id, entry: null, matched: false}`
+  POST /api/action_result  动作结果回报：按 call_id 接受并回 `{ok, npc_id, call_id, matched: false}`
   POST /api/events         玩家行为库写入：复用 events.validate_events 校验，整批原子
 附带 GET /api/state（调试 / 就绪探测用）。
 
@@ -92,27 +92,25 @@ class MockBrainState:
                   flush=True)
 
 
-def _protocol_warnings(raw_version: Any) -> Tuple[bool, List[Dict[str, str]]]:
-    """协议版本协商（与真实大脑 server.py 同口径）→ (legacy, warnings)。"""
-    warnings: List[Dict[str, str]] = []
+def _protocol_version_error(raw_version: Any) -> Optional[str]:
+    """协议版本校验（与真实大脑 server.py 同口径）→ 错误文案；None = 通过。"""
     if raw_version is None:
-        return True, warnings
+        return (f'字段 protocol_version 必填（当前大脑协议版本为 '
+                f'{protocol.PROTOCOL_VERSION}，例如 '
+                f'"protocol_version": "{protocol.PROTOCOL_VERSION}"）')
+    if not isinstance(raw_version, str):
+        return (f'字段 protocol_version 必须是字符串（当前大脑协议版本为 '
+                f'{protocol.PROTOCOL_VERSION}）')
     mod_major = protocol.parse_major(raw_version)
     if mod_major is None:
-        warnings.append({
-            "code": "protocol_version_unparseable",
-            "message": (f"protocol_version 解析不出主版本号；本次按 legacy 放行，"
-                        f"当前大脑协议版本为 {protocol.PROTOCOL_VERSION}"),
-        })
-        return True, warnings
+        return (f'字段 protocol_version 无法解析出主版本号（收到 '
+                f'{raw_version[:80]!r}）；当前大脑协议版本为 '
+                f'{protocol.PROTOCOL_VERSION}')
     if mod_major != protocol.PROTOCOL_MAJOR:
-        warnings.append({
-            "code": "protocol_version_incompatible",
-            "message": (f"mod 声明的协议主版本 {mod_major} 与大脑的 "
-                        f"{protocol.PROTOCOL_MAJOR} 不兼容；本次仍按 legacy 放行"),
-        })
-        return True, warnings
-    return False, warnings
+        return (f'mod 声明的协议主版本 {mod_major} 与大脑的 '
+                f'{protocol.PROTOCOL_MAJOR} 不兼容（大脑协议版本为 '
+                f'{protocol.PROTOCOL_VERSION}）')
+    return None
 
 
 def _validate_capabilities(body: Dict[str, Any]
@@ -122,14 +120,21 @@ def _validate_capabilities(body: Dict[str, Any]
     if not isinstance(mod, str) or not mod.strip():
         return None, "字段 mod 必填且必须是非空字符串"
     mod = mod.strip()
+    version_problem = _protocol_version_error(body.get("protocol_version"))
+    if version_problem:
+        return None, version_problem
     execute_url = body.get("execute_url")
-    if execute_url is not None and not isinstance(execute_url, str):
-        return None, "字段 execute_url 必须是字符串"
-    url = execute_url.strip() if isinstance(execute_url, str) else ""
-    if url:
-        parsed = urlparse(url)
+    url: Optional[str] = None
+    if "execute_url" in body:
+        if not isinstance(execute_url, str):
+            return None, "字段 execute_url 必须是 http(s) URL 字符串（或不写）"
+        stripped = execute_url.strip()
+        if not stripped:
+            return None, "字段 execute_url 必须是 http(s) URL 字符串（或不写）"
+        parsed = urlparse(stripped)
         if parsed.scheme not in ("http", "https") or not parsed.netloc:
             return None, "字段 execute_url 必须是 http(s) URL"
+        url = stripped
     actions = body.get("actions")
     if not isinstance(actions, list) or not actions:
         return None, "字段 actions 必填且必须是非空数组"
@@ -145,26 +150,29 @@ def _validate_capabilities(body: Dict[str, Any]
             return None, (f'actions[{i}]（动作 "{action_name}"）使用了已移除的 desc 别名，'
                           f'请改用 description（例如 {{"name": "{action_name}", '
                           f'"description": "做什么"}}）')
+        unknown = sorted(set(action) - {"name", "description", "params"})
+        if unknown:
+            return None, (f'actions[{i}]（动作 "{action_name}"）包含未知字段 '
+                          + "、".join(unknown)
+                          + "（允许的字段：name / description / params）")
         desc = tools.action_desc(action)
         if not desc.strip():
             return None, (f'actions[{i}]（动作 "{action_name}"）缺少 description：'
                           f'必须提供非空字符串（例如 {{"name": "{action_name}", '
                           f'"description": "做什么"}}）')
         params = action.get("params", {})
-        if params is not None and not isinstance(params, dict):
-            return None, f"actions[{i}].params 必须是对象"
-        params = params or {}
+        if not isinstance(params, dict):
+            return None, (f'actions[{i}]（动作 "{action_name}"）的 params 必须是对象'
+                          f"（不写或写 {{}} 表示无参数）")
         for key, spec in params.items():
             problem = tools.param_spec_error(spec)
             if problem:
                 return None, (f'actions[{i}]（动作 "{action_name}"）的 '
                               f"params.{key}：{problem}")
         clean.append({"name": action_name, "description": desc.strip(), "params": params})
-    legacy, warnings = _protocol_warnings(body.get("protocol_version"))
     return {
         "ok": True, "mod": mod, "actions": [a["name"] for a in clean],
-        "protocol_version": protocol.PROTOCOL_VERSION, "legacy": legacy,
-        "warnings": warnings,
+        "protocol_version": protocol.PROTOCOL_VERSION, "warnings": [],
     }, None
 
 
@@ -253,7 +261,7 @@ class _Handler(BaseHTTPRequestHandler):
         state = self.state
         mod = result["mod"]
         raw_url = (body or {}).get("execute_url")
-        url = raw_url.strip() if isinstance(raw_url, str) and raw_url.strip() else None
+        url = raw_url.strip() if isinstance(raw_url, str) else None
         actions = [dict(a) for a in ((body or {}).get("actions") or [])]
         # 存档 / 同步状态（存进 state 供 talk 的 action 帧与 --call-execute 用）
         with state.lock:
@@ -328,15 +336,12 @@ class _Handler(BaseHTTPRequestHandler):
             return self._bad("字段 action 必填且必须是非空字符串")
         if not isinstance(data.get("ok"), bool):
             return self._bad("字段 ok 必填且必须是布尔值")
-        note = data.get("note", "")
-        if note is not None and not isinstance(note, str):
-            return self._bad("字段 note 必须是字符串")
         call_id = data.get("call_id")
-        if call_id is not None and not isinstance(call_id, str):
-            return self._bad("字段 call_id 必须是字符串")
+        if not isinstance(call_id, str) or not call_id.strip():
+            return self._bad("字段 call_id 必填且必须是非空字符串")
         # mock 不维护待定动作表：一律 matched=false（真实大脑按 call_id 销账，口径同形）
         self._send_json(200, {"ok": True, "npc_id": npc_id.strip(),
-                              "entry": None, "matched": False})
+                              "call_id": call_id.strip(), "matched": False})
 
     def _events(self) -> None:
         body, err = self._read_json()

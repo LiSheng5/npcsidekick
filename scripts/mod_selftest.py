@@ -2,7 +2,7 @@
 
 四步检查（每步对应规范条目，见输出里的「规范：」行）：
   (a) 能力协商：向大脑报到（POST /api/capabilities），校验响应形态
-      （含 T1 的 protocol_version / legacy / warnings）
+      （含 protocol_version / warnings）
   (b) 动作执行：向 mod 的 execute_url 发一个样例执行请求（execute.request 形状：
       {npc_id, action, params, mod, call_id}），校验回应只含合法 status
       （done / running / failed）并检查超时行为（超时 → 失败：真实大脑会判 unknown）
@@ -165,7 +165,7 @@ def _run_capabilities(brain: str, mod: str, action: str, execute_url: str,
         not problems, "；".join(problems) if problems else "ok",
     )]
 
-    # a2：T1 字段形状（protocol_version / legacy / warnings）
+    # a2：响应字段形状（protocol_version / warnings）
     problems = []
     if not data:
         problems.append("响应不是 JSON 对象")
@@ -173,9 +173,6 @@ def _run_capabilities(brain: str, mod: str, action: str, execute_url: str,
         pv = data.get("protocol_version")
         if not isinstance(pv, str) or not pv.strip():
             problems.append("缺少 protocol_version（应为非空字符串）")
-        legacy = data.get("legacy")
-        if not isinstance(legacy, bool):
-            problems.append("缺少 legacy（应为布尔）")
         warnings = data.get("warnings")
         if not isinstance(warnings, list):
             problems.append("缺少 warnings（应为数组）")
@@ -184,12 +181,8 @@ def _run_capabilities(brain: str, mod: str, action: str, execute_url: str,
                 if (not isinstance(w, dict) or not isinstance(w.get("code"), str)
                         or not isinstance(w.get("message"), str)):
                     problems.append(f"warnings[{i}] 应为 {{code, message}}")
-        expected_major = protocol.parse_major(protocol_version)
-        if (isinstance(legacy, bool) and expected_major is not None
-                and expected_major == protocol.PROTOCOL_MAJOR and legacy is not False):
-            problems.append("主版本兼容时 legacy 应为 false")
     checks.append(_check(
-        "a2", "能力协商：响应含 protocol_version / legacy / warnings（T1 字段形状）",
+        "a2", "能力协商：响应含 protocol_version / warnings",
         SPEC_CAPS, not problems, "；".join(problems) if problems else "ok",
     ))
     return checks

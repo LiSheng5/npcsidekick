@@ -1,4 +1,11 @@
 {
   "mod": "sims4",
-  "actions": []
+  "protocol_version": "1.0-draft",
+  "actions": [
+    {
+      "name": "cook",
+      "description": "用厨房做饭",
+      "cooldown": 30
+    }
+  ]
 }

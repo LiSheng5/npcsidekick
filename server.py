@@ -293,15 +293,53 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
     async def capabilities(request: Request):
         body = await json_body(request)
         mod = _require_text(body, "mod")
-        execute_url = body.get("execute_url")
-        if execute_url is not None and not isinstance(execute_url, str):
-            raise HTTPException(status_code=400, detail="字段 execute_url 必须是字符串")
-        if isinstance(execute_url, str) and execute_url.strip():
-            # 要 POST 的地址必须是 http(s) —— file:// 之类别的 scheme 一律不收（SSRF 面收紧）
-            parsed = urlparse(execute_url.strip())
+
+        # 协议版本必填：解析不出主版本 / 主版本不兼容 → 直接 400（v1 草案期已收紧）
+        raw_version = body.get("protocol_version")
+        if "protocol_version" not in body or raw_version is None:
+            raise HTTPException(
+                status_code=400,
+                detail=(f'字段 protocol_version 必填（当前大脑协议版本为 '
+                        f'{protocol.PROTOCOL_VERSION}，例如 '
+                        f'"protocol_version": "{protocol.PROTOCOL_VERSION}"）'))
+        if not isinstance(raw_version, str):
+            raise HTTPException(
+                status_code=400,
+                detail=(f"字段 protocol_version 必须是字符串（当前大脑协议版本为 "
+                        f"{protocol.PROTOCOL_VERSION}）"))
+        mod_major = protocol.parse_major(raw_version)
+        if mod_major is None:
+            raise HTTPException(
+                status_code=400,
+                detail=(f"字段 protocol_version 无法解析出主版本号（收到 "
+                        f"{raw_version[:80]!r}）；当前大脑协议版本为 "
+                        f"{protocol.PROTOCOL_VERSION}"))
+        if mod_major != protocol.PROTOCOL_MAJOR:
+            raise HTTPException(
+                status_code=400,
+                detail=(f"mod 声明的协议主版本 {mod_major} 与大脑的 "
+                        f"{protocol.PROTOCOL_MAJOR} 不兼容（大脑协议版本为 "
+                        f"{protocol.PROTOCOL_VERSION}）"))
+
+        # execute_url：只接受不写或合法 http(s) URL；null / 空串 / 非字符串一律 400
+        execute_url: Optional[str] = None
+        if "execute_url" in body:
+            raw_url = body.get("execute_url")
+            if not isinstance(raw_url, str):
+                raise HTTPException(
+                    status_code=400,
+                    detail="字段 execute_url 必须是 http(s) URL 字符串（或不写）")
+            stripped = raw_url.strip()
+            if not stripped:
+                raise HTTPException(
+                    status_code=400,
+                    detail="字段 execute_url 必须是 http(s) URL 字符串（或不写）")
+            parsed = urlparse(stripped)
             if parsed.scheme not in ("http", "https") or not parsed.netloc:
                 raise HTTPException(status_code=400,
                                     detail="字段 execute_url 必须是 http(s) URL")
+            execute_url = stripped
+
         actions = body.get("actions")
         if not isinstance(actions, list) or not actions:
             raise HTTPException(status_code=400, detail="字段 actions 必填且必须是非空数组")
@@ -312,8 +350,6 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
             name = action.get("name")
             if not isinstance(name, str) or not name.strip():
                 raise HTTPException(status_code=400, detail=f"actions[{i}].name 必填")
-            # 动作级描述：只认标准写法 description（desc 别名已移除，出现即 400）；
-            # 未知动作级字段照旧丢弃（K5）
             action_name = name.strip()
             if "desc" in action:
                 raise HTTPException(
@@ -321,6 +357,12 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
                     detail=(f'actions[{i}]（动作 "{action_name}"）使用了已移除的 desc 别名，'
                             f'请改用 description（例如 {{"name": "{action_name}", '
                             f'"description": "做什么"}}）'))
+            unknown = sorted(set(action) - {"name", "description", "params"})
+            if unknown:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(f'actions[{i}]（动作 "{action_name}"）包含未知字段 '
+                            f"{'、'.join(unknown)}（允许的字段：name / description / params）"))
             desc = tools.action_desc(action)
             if not desc.strip():
                 raise HTTPException(
@@ -329,11 +371,12 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
                             f'必须提供非空字符串（例如 {{"name": "{action_name}", '
                             f'"description": "做什么"}}）'))
             params = action.get("params", {})
-            if params is not None and not isinstance(params, dict):
-                raise HTTPException(status_code=400, detail=f"actions[{i}].params 必须是对象")
-            for key, spec in (params or {}).items():
-                # params 值只认对象 {type, description, enum, minimum, maximum,
-                # optional}；形态非法当场 400，别等 LLM 看到一份坏 schema
+            if not isinstance(params, dict):
+                raise HTTPException(
+                    status_code=400,
+                    detail=(f'actions[{i}]（动作 "{action_name}"）的 params 必须是对象'
+                            f"（不写或写 {{}} 表示无参数）"))
+            for key, spec in params.items():
                 problem = tools.param_spec_error(spec)
                 if problem:
                     raise HTTPException(
@@ -341,45 +384,14 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
                         detail=(f'actions[{i}]（动作 "{action_name}"）的 '
                                 f"params.{key}：{problem}"))
             clean.append({"name": action_name, "description": desc.strip(),
-                          "params": params or {}})
-
-        # 协议版本协商：protocol_version 可选。缺省 → legacy（老 mod 老行为）；
-        # 给出但解析不出 / 主版本不兼容 → 告警 + 响应 warnings，仍放行（不拒绝，本阶段只警告）。
-        warnings: List[Dict[str, str]] = []
-        raw_version = body.get("protocol_version")
-        if raw_version is None:
-            legacy = True
-        else:
-            mod_major = protocol.parse_major(raw_version)
-            if mod_major is None:
-                legacy = True
-                warnings.append({
-                    "code": "protocol_version_unparseable",
-                    "message": (f"protocol_version 解析不出主版本号；本次按 legacy 放行，"
-                                f"当前大脑协议版本为 {protocol.PROTOCOL_VERSION}"),
-                })
-                log.warning("protocol_version_unparseable", mod=mod,
-                            received=str(raw_version)[:80])
-            elif mod_major != protocol.PROTOCOL_MAJOR:
-                legacy = True
-                warnings.append({
-                    "code": "protocol_version_incompatible",
-                    "message": (f"mod 声明的协议主版本 {mod_major} 与大脑的 "
-                                f"{protocol.PROTOCOL_MAJOR} 不兼容；本次仍按 legacy 放行"),
-                })
-                log.warning("protocol_version_incompatible", mod=mod,
-                            mod_major=mod_major, brain_major=protocol.PROTOCOL_MAJOR,
-                            received=str(raw_version)[:80])
-            else:
-                legacy = False
+                          "params": params})
 
         ctx.registry.declare(mod, clean, execute_url=execute_url)
         log.info("capabilities_declared", mod=mod, actions=len(clean),
-                 execute_url=bool(str(execute_url or "").strip()))
+                 execute_url=bool(execute_url))
         return {"ok": True, "mod": mod, "actions": [a["name"] for a in clean],
                 "protocol_version": protocol.PROTOCOL_VERSION,
-                "legacy": legacy,
-                "warnings": warnings}
+                "warnings": []}
 
     @app.post("/api/talk")
     async def talk(request: Request):
@@ -430,9 +442,8 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
         """长动作回报（协议 §3.4）：**只销账，不写记忆卡**（完整约定见 docs/spec/protocol.md）。
 
         回报只是把 pending 里那条销掉，让它离开近况层的「进行中 / 待确认」。
-        1. 带 `call_id` 且命中登记 → 销账，`matched=true`
-        2. 带 `call_id` 但没命中（重复回报 / 未知 / 已被 TTL 清掉）→ 仍返回 200，`matched=false`
-        3. 不带 `call_id`（旧 mod）→ 按 `(npc_id, action)` 取最早的登记（FIFO）
+        1. `call_id` 必填（非空字符串）；命中登记 → 销账，`matched=true`
+        2. 没命中（重复回报 / 未知 / 已被 TTL 清掉）→ 仍返回 200，`matched=false`
         """
         body = await json_body(request)
         npc_id = _require_npc_id(_require_text(body, "npc_id"))
@@ -440,16 +451,11 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
         ok = body.get("ok")
         if not isinstance(ok, bool):
             raise HTTPException(status_code=400, detail="字段 ok 必填且必须是布尔值")
-        note = body.get("note", "")
-        if note is None:
-            note = ""
-        if not isinstance(note, str):
-            raise HTTPException(status_code=400, detail="字段 note 必须是字符串")
-
         raw_call_id = body.get("call_id")
-        if raw_call_id is not None and not isinstance(raw_call_id, str):
-            raise HTTPException(status_code=400, detail="字段 call_id 必须是字符串")
-        call_id = (raw_call_id or "").strip()
+        if not isinstance(raw_call_id, str) or not raw_call_id.strip():
+            raise HTTPException(status_code=400,
+                                detail="字段 call_id 必填且必须是非空字符串")
+        call_id = raw_call_id.strip()
 
         mod = body.get("mod")
         mod_value = mod.strip() if isinstance(mod, str) and mod.strip() else None
@@ -458,21 +464,15 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
             # 只刷新已报到过的 mod；不带 mod 就不猜是哪一个。
             ctx.registry.touch(mod_value)
 
-        if call_id:
-            matched = ctx.pending_actions.resolve(call_id) is not None
-            if not matched:
-                log.warning("action_result_unmatched", npc_id=npc_id, action=action,
-                            call_id=call_id)
-                return {"ok": True, "npc_id": npc_id, "entry": None, "matched": False}
-        else:
-            # 旧 mod 不带 call_id：带 mod 时只销该 mod 的登记（多 mod 同名动作不串账）
-            matched = ctx.pending_actions.resolve_legacy(
-                npc_id, action, mod=mod_value) is not None
+        matched = ctx.pending_actions.resolve(call_id) is not None
+        if not matched:
+            log.warning("action_result_unmatched", npc_id=npc_id, action=action,
+                        call_id=call_id)
 
         await ctx.expire_pending_actions()  # 每个回报到达顺手清理过期待定动作（§4）
         log.info("action_result_received", npc_id=npc_id, action=action, ok=ok,
-                 matched=matched, call_id=call_id or None)
-        return {"ok": True, "npc_id": npc_id, "entry": None, "matched": matched}
+                 matched=matched, call_id=call_id)
+        return {"ok": True, "npc_id": npc_id, "call_id": call_id, "matched": matched}
 
 
 def _routes_events(app: FastAPI, ctx: _GameCtx) -> None:

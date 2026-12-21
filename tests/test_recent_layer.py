@@ -87,7 +87,7 @@ def test_running_leaves_in_progress_after_report(tmp_store, write_persona,
 
     call_id = executor.calls[0]["payload"]["call_id"]
     client.post("/api/action_result", json={
-        "npc_id": "cang", "action": "cook", "ok": True, "note": "面煮好了",
+        "npc_id": "cang", "action": "cook", "ok": True,
         "call_id": call_id, "mod": "mygame"})
 
     res = client.post("/api/talk", json={"npc_id": "cang", "message": "成了吗"})

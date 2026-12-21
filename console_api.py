@@ -30,6 +30,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Request
 
+from core import protocol
 from core.logging_config import log
 from core.paths import resolve_store, valid_npc_id
 from core.personas import (PersonaError, persona_blurb, persona_files, persona_path,
@@ -165,7 +166,8 @@ def _routes_capabilities(router: APIRouter, ctx: _ConsoleCtx) -> None:
                 "actions": entry["actions"],
                 "execute_url": entry.get("execute_url"),
             }
-        return {"mods": mods, "heartbeat_timeout_s": ctx.registry.timeout()}
+        return {"mods": mods, "heartbeat_timeout_s": ctx.registry.timeout(),
+                "protocol_version": protocol.PROTOCOL_VERSION}
 
 
 def _routes_llm(router: APIRouter, ctx: _ConsoleCtx) -> None:

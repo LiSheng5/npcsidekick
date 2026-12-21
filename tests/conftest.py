@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from core import protocol                        # noqa: E402
 from core.base import ProviderProtocol          # noqa: E402
 from core.client import LLMClient, LLMResponse  # noqa: E402
 from core.types import StreamChunk, Usage       # noqa: E402
@@ -164,6 +165,7 @@ ACTIONS: List[Dict[str, Any]] = [
 CAPS: Dict[str, Any] = {
     "mod": "mygame",
     "execute_url": "http://127.0.0.1:8766/execute",
+    "protocol_version": protocol.PROTOCOL_VERSION,
     "actions": list(ACTIONS),
 }
 

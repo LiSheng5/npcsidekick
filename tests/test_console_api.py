@@ -628,7 +628,8 @@ def test_console_router_does_not_shadow_game_endpoints(tmp_store, write_persona,
 
     assert client.post("/api/capabilities", json=CAPS).status_code == 200
     assert client.post("/api/action_result",
-                       json={"npc_id": "cang", "action": "cook", "ok": True}).status_code == 200
+                       json={"npc_id": "cang", "action": "cook", "ok": True,
+                             "call_id": "call-1"}).status_code == 200
     assert client.post("/api/talk",
                        json={"npc_id": "cang", "message": "在吗"}).status_code == 200
     assert client.get("/api/state").status_code == 200

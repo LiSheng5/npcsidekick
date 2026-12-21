@@ -179,13 +179,16 @@ T6 拆分时按「**代码是真相**」把文档改成代码口径并在对应�
 | K2 | **`NPC_PROMPT_CACHE_TTL`**：旧 README 只写 `1h`，代码还认 `1hour` / `3600` | `core/anthropic_provider.py:885` | **已补全**于 [配置参考 §1](reference/config.md#1-环境变量全表) |
 | K3 | **记忆条目字段**：旧 README 写死 `{id, content, importance, category, created_at}`；实际 `_normalize_entry` **保留一切未知字段**、只丢 `pinned`（这是 T3 能安全加 `origin` 的前提） | `memory.py:182` 起（`_normalize_entry`） | **已写明**于 [卡片规范 §2.1](spec/cards.md#21-条目字段)「未知字段原样保留」 |
 | K4 | 旧 README 目录结构里 `core/` 只列 2 个文件，实际 19 个（`vendor.py` / `usage_ledger.py` / `paths.py` / `personas.py` / `tokens.py` 等未提） | 旧 `README.md` 目录结构节 | **已补全**于本文 §4 目录结构 |
-| K5 | `/api/capabilities` 会把动作**重建**成 `{name, description, params}`，mod 声明的其它动作级字段**被静默丢弃**（参数级未知键也忽略） | `server.py` capabilities 的 `clean.append(...)`（基线 `server.py:328`） | **保留现状并记录**于 [协议规范 §2.1](spec/protocol.md#21-能力协商) 与 `spec/README.md`；保留未知动作级字段列入「后续」，本步不做 |
+| K5 | `/api/capabilities` 会把动作**重建**成 `{name, description, params}`，mod 声明的其它动作级字段**被静默丢弃**（参数级未知键也忽略） | `server.py` capabilities 的 `clean.append(...)`（基线 `server.py:328`） | **已解决（改为 400 拒绝）**：动作级与参数级未知键现在直接 400 并列出允许的键，见 [协议规范 §2.1](spec/protocol.md#21-能力协商) 与 [兼容策略 §4](compat-policy.md#4-已发生的移除记录) |
 | K6 | 「缺角色卡 → 400」只在游戏面成立；控制台对缺卡回 404（坏了回 400），两套口径旧文档未区分 | 游戏面 `server.py` `load_persona`（基线 `:100-112`） vs 控制台 `console_api.py` `read_persona`（基线 `:98`） | **已分别写明**：[协议规范 §3.2](spec/protocol.md#32-对话端点-post-apitalk)（400 JSON）与 [使用指南 §3](user-guide.md#3-控制台端点调试面不属于-mod-契约)（404/400） |
 
 > 另注：动作参数的老字符串写法与 `desc` 别名均已由维护者主动移除（T2 修订；无固定保留期）：报到时只认标准写法
 > `description` 与对象参数，`desc` 或字符串直接 400。当前文档与 `spec/schemas` 均按此现状描述，兼容状态见 [兼容策略](compat-policy.md)。
 > 这是维护者主动移除，不属于「兼容保留」项；取舍理由：后续直接重写 mod，无需为旧写法维持兼容路径。
 > 角色卡、记忆卡等用户本地数据仍保留兼容读取，见 [兼容策略](compat-policy.md)。
+> 能力协商与动作回报的第一批收紧（`protocol_version` 必填、`execute_url`/参数/动作字段严格校验、
+> `call_id` 必填、移除 `note` / `entry` / `legacy` / FIFO 兜底）同属维护者主动移除，清单与取舍理由见
+> [兼容策略 §4](compat-policy.md#4-已发生的移除记录)。
 
 ## 7. 后续（本步骤明确不做）
 
@@ -198,5 +201,4 @@ T6 拆分时按「**代码是真相**」把文档改成代码口径并在对应�
 - 动作权限模型（哪些动作允许被调用、玩家授权等细粒度控制）；
 - 新增扩展点（新的 provider 能力、外部工具协议、插件机制）；
 - 适配新游戏（除 Sims 4 外的接入）；
-- 保留 mod 声明的未知动作级字段（K5）；
 - 规范英文优先版本（当前为中文正文 + 英文标识符，Q5 已定）。

@@ -17,6 +17,9 @@ from core import protocol
 
 # ── /api/capabilities（mod 报到：声明动作 + 心跳）─────────
 
+PROTO = CAPS["protocol_version"]
+
+
 def test_capabilities_ok(tmp_store, write_persona, make_app_client):
     client = make_app_client()
 
@@ -24,24 +27,22 @@ def test_capabilities_ok(tmp_store, write_persona, make_app_client):
 
     assert res.status_code == 200
     data = res.json()
-    # 原三字段仍在
     assert data["ok"] is True
     assert data["mod"] == "mygame"
     assert data["actions"] == ["cook", "goto", "chat"]
-    # 新增字段存在（D3：协议版本 / legacy / warnings）
     assert data["protocol_version"] == protocol.PROTOCOL_VERSION
-    assert data["legacy"] is True                     # 不带版本 → 老 mod
-    assert isinstance(data["warnings"], list)
+    assert data["warnings"] == []
+    assert "legacy" not in data
     assert client.get("/api/state").json()["mods"]["mygame"]["actions"] == 3
 
 
-# ── /api/capabilities：T2 描述只认 description / 参数键 / 旧写法直接 400 ──
+# ── /api/capabilities：严格校验（description 唯一 / 未知键 400 / 标准形态）──
 
 def test_capabilities_accepts_description_only(tmp_store, write_persona, make_app_client):
     """只接受标准写法 description；归一后写入注册表（description 字段）。"""
     client = make_app_client()
     res = client.post("/api/capabilities", json={
-        "mod": "mygame",
+        "mod": "mygame", "protocol_version": PROTO,
         "actions": [
             {"name": "cook", "description": "做饭", "params": {}},
             {"name": "give", "description": "给钱", "params": {}},
@@ -50,7 +51,7 @@ def test_capabilities_accepts_description_only(tmp_store, write_persona, make_ap
     assert res.status_code == 200
     data = res.json()
     assert data["actions"] == ["cook", "give"]
-    assert data["warnings"] == []                 # 标准写法不告警
+    assert data["warnings"] == []
     registered = client.get("/api/capabilities").json()["mods"]["mygame"]["actions"]
     assert [a["description"] for a in registered] == ["做饭", "给钱"]
 
@@ -61,11 +62,27 @@ def test_capabilities_rejects_desc_alias_with_action_context(tmp_store, write_pe
     client = make_app_client()
     for action in ({"name": "cook", "desc": "做饭"},
                    {"name": "cook", "desc": "旧描述", "description": "新描述"}):
-        res = client.post("/api/capabilities", json={"mod": "mygame", "actions": [action]})
+        res = client.post("/api/capabilities", json={
+            "mod": "mygame", "protocol_version": PROTO, "actions": [action]})
         assert res.status_code == 400
         detail = res.json()["detail"]
         assert "actions[0]" in detail and '"cook"' in detail
         assert "desc" in detail and '"description": "做什么"' in detail
+    assert "mygame" not in client.get("/api/state").json()["mods"]
+
+
+def test_capabilities_rejects_unknown_action_field(tmp_store, write_persona, make_app_client):
+    """动作级未知字段不再静默丢弃（K5 关闭）：直接 400 并列出允许字段。"""
+    client = make_app_client()
+    res = client.post("/api/capabilities", json={
+        "mod": "mygame", "protocol_version": PROTO,
+        "actions": [{"name": "cook", "description": "做饭", "cooldown": 30}]})
+
+    assert res.status_code == 400
+    detail = res.json()["detail"]
+    assert "actions[0]" in detail and '"cook"' in detail
+    assert "未知字段 cooldown" in detail
+    assert "name / description / params" in detail
     assert "mygame" not in client.get("/api/state").json()["mods"]
 
 
@@ -74,23 +91,41 @@ def test_capabilities_missing_description_error_has_action_and_example(tmp_store
     """缺少 description 的 400 同样要点名动作并给出正确示例。"""
     client = make_app_client()
     res = client.post("/api/capabilities", json={
-        "mod": "mygame", "actions": [{"name": "cook", "params": {}}]})
+        "mod": "mygame", "protocol_version": PROTO,
+        "actions": [{"name": "cook", "params": {}}]})
     assert res.status_code == 400
     detail = res.json()["detail"]
     assert "actions[0]" in detail and '"cook"' in detail
     assert "description" in detail and '{"name": "cook", "description": "做什么"}' in detail
 
 
-def test_capabilities_accepts_new_param_keys(tmp_store, write_persona, make_app_client):
-    """description / minimum / maximum 被接受且不触发告警（未知键继续放行）。"""
+def test_capabilities_accepts_standard_param_keys(tmp_store, write_persona, make_app_client):
+    """标准参数键（type / description / enum / minimum / maximum / optional）全部放行。"""
     client = make_app_client()
     res = client.post("/api/capabilities", json={
-        "mod": "mygame", "actions": [{"name": "give", "description": "给钱", "params": {
+        "mod": "mygame", "protocol_version": PROTO,
+        "actions": [{"name": "give", "description": "给钱", "params": {
             "amount": {"type": "integer", "description": "金额", "minimum": 1,
-                       "maximum": 99, "x-custom": True}}}]})
+                       "maximum": 99, "optional": True},
+            "kind": {"type": "string", "enum": ["coin", "gem"]}}}]})
 
     assert res.status_code == 200
     assert res.json()["warnings"] == []
+
+
+def test_capabilities_rejects_unknown_param_key(tmp_store, write_persona, make_app_client):
+    """参数级未知键不再放行并忽略：直接 400 并列出允许的键。"""
+    client = make_app_client()
+    res = client.post("/api/capabilities", json={
+        "mod": "mygame", "protocol_version": PROTO,
+        "actions": [{"name": "give", "description": "给钱", "params": {
+            "amount": {"type": "integer", "x-custom": True}}}]})
+
+    assert res.status_code == 400
+    detail = res.json()["detail"]
+    assert "params.amount" in detail and '"give"' in detail
+    assert "未知键 x-custom" in detail and "允许的键" in detail
+    assert "mygame" not in client.get("/api/state").json()["mods"]
 
 
 def test_capabilities_rejects_bad_new_param_keys(tmp_store, write_persona, make_app_client):
@@ -100,16 +135,38 @@ def test_capabilities_rejects_bad_new_param_keys(tmp_store, write_persona, make_
                  {"type": "integer", "maximum": True},
                  {"type": "string", "description": 5}):
         res = client.post("/api/capabilities", json={
-            "mod": "mygame", "actions": [{"name": "give", "description": "给钱",
-                                          "params": {"amount": spec}}]})
+            "mod": "mygame", "protocol_version": PROTO,
+            "actions": [{"name": "give", "description": "给钱",
+                         "params": {"amount": spec}}]})
         assert res.status_code == 400, spec
         assert '"give"' in res.json()["detail"] and "params.amount" in res.json()["detail"]
+
+
+@pytest.mark.parametrize("action", [
+    {"name": "cook", "description": "做饭", "params": None},
+    {"name": "cook", "description": "做饭", "params": []},
+    {"name": "cook", "description": "做饭", "params": {"dish": {"type": "STRING"}}},
+    {"name": "cook", "description": "做饭", "params": {"dish": {"type": None}}},
+    {"name": "cook", "description": "做饭", "params": {"dish": {"description": None}}},
+    {"name": "cook", "description": "做饭", "params": {"dish": {"enum": None}}},
+    {"name": "cook", "description": "做饭", "params": {"dish": {"minimum": None}}},
+    {"name": "cook", "description": "做饭", "params": {"dish": {"maximum": None}}},
+    {"name": "cook", "description": "做饭", "params": {"dish": {"optional": None}}},
+])
+def test_capabilities_rejects_lenient_shapes(tmp_store, write_persona, make_app_client,
+                                             action):
+    """宽容写法全部收紧：只接受缺省或标准形态（null / 大写 type / 非对象 params 一律 400）。"""
+    client = make_app_client()
+    res = client.post("/api/capabilities", json={
+        "mod": "mygame", "protocol_version": PROTO, "actions": [action]})
+    assert res.status_code == 400
+    assert "mygame" not in client.get("/api/state").json()["mods"]
 
 
 def test_capabilities_rejects_param_desc_alias(write_persona, make_app_client):
     """参数级 desc 别名已移除：直接 400，报错含动作、参数名、应写成的对象示例。"""
     client = make_app_client()
-    bad = {"mod": "mygame", "actions": [
+    bad = {"mod": "mygame", "protocol_version": PROTO, "actions": [
         {"name": "give", "description": "给钱", "params": {
             "amount": {"type": "integer", "desc": "数量"}}}]}
 
@@ -127,7 +184,7 @@ def test_capabilities_rejects_param_desc_alias(write_persona, make_app_client):
 def test_capabilities_rejects_legacy_string_params(write_persona, make_app_client):
     """老字符串参数写法已移除：params 值必须是对象，传字符串直接 400 并提示改法。"""
     client = make_app_client()
-    bad = {"mod": "mygame", "actions": [
+    bad = {"mod": "mygame", "protocol_version": PROTO, "actions": [
         {"name": "cook", "description": "做饭", "params": {"dish": "菜名"}}]}
 
     res = client.post("/api/capabilities", json=bad)
@@ -142,46 +199,44 @@ def test_capabilities_rejects_legacy_string_params(write_persona, make_app_clien
     assert client.post("/api/capabilities", json=CAPS).status_code == 200
 
 
-def test_capabilities_protocol_warning_alone(write_persona, make_app_client):
-    """标准对象参数报到不再有参数告警；只有协议版本告警进 warnings。"""
-    client = make_app_client()
-
-    data = client.post("/api/capabilities", json=dict(CAPS, protocol_version="2.0")).json()
-
-    assert [w["code"] for w in data["warnings"]] == ["protocol_version_incompatible"]
-
-
 @pytest.mark.parametrize("bad", [
     {},
-    {"mod": "mygame"},
-    {"mod": "", "actions": CAPS["actions"]},
-    {"mod": "mygame", "actions": []},
-    {"mod": "mygame", "actions": "不是数组"},
-    {"mod": "mygame", "actions": [{"description": "缺名字"}]},
-    {"mod": "mygame", "actions": [{"name": "cook"}]},
-    {"mod": "mygame", "actions": [{"name": "cook", "desc": "旧别名"}]},
-    {"mod": "mygame", "actions": [{"name": "cook", "description": "  "}]},
-    {"mod": "mygame", "actions": [{"name": "cook", "description": 5}]},
-    {"mod": "mygame", "actions": [{"name": "cook", "description": "x", "params": "不是对象"}]},
+    {"mod": "mygame", "protocol_version": PROTO},
+    {"mod": "", "protocol_version": PROTO, "actions": CAPS["actions"]},
+    {"mod": "mygame", "protocol_version": PROTO, "actions": []},
+    {"mod": "mygame", "protocol_version": PROTO, "actions": "不是数组"},
+    {"mod": "mygame", "protocol_version": PROTO, "actions": [{"description": "缺名字"}]},
+    {"mod": "mygame", "protocol_version": PROTO, "actions": [{"name": "cook"}]},
+    {"mod": "mygame", "protocol_version": PROTO,
+     "actions": [{"name": "cook", "desc": "旧别名"}]},
+    {"mod": "mygame", "protocol_version": PROTO,
+     "actions": [{"name": "cook", "description": "  "}]},
+    {"mod": "mygame", "protocol_version": PROTO,
+     "actions": [{"name": "cook", "description": 5}]},
+    {"mod": "mygame", "protocol_version": PROTO,
+     "actions": [{"name": "cook", "description": "x", "params": "不是对象"}]},
 ])
 def test_capabilities_invalid_400(tmp_store, write_persona, make_app_client, bad):
     client = make_app_client()
     assert client.post("/api/capabilities", json=bad).status_code == 400
 
+
 def test_capabilities_execute_url_must_be_http(tmp_store, write_persona, make_app_client):
-    """execute_url 是大脑要 POST 的地址：非 http(s) scheme 一律不收（SSRF 面收紧）。"""
+    """execute_url 只接受不写或合法 http(s) URL；空串 / null / 其它 scheme 一律 400。"""
     client = make_app_client()
-    for bad in ("file:///etc/passwd", "ftp://x/execute", "http://", "javascript:alert(1)"):
-        assert client.post("/api/capabilities",
-                           json=dict(CAPS, execute_url=bad)).status_code == 400, bad
+    for bad in ("file:///etc/passwd", "ftp://x/execute", "http://", "javascript:alert(1)",
+                "", "   ", None):
+        res = client.post("/api/capabilities", json=dict(CAPS, execute_url=bad))
+        assert res.status_code == 400, bad
     assert client.post("/api/capabilities",
                        json=dict(CAPS, execute_url="http://127.0.0.1:8766/execute")
                        ).status_code == 200
     assert client.post("/api/capabilities",
                        json=dict(CAPS, execute_url="https://mod.example/execute")
                        ).status_code == 200
-    assert client.post("/api/capabilities",
-                       json=dict(CAPS, execute_url="")).status_code == 200      # 空 = 没给
+    no_url = {k: v for k, v in CAPS.items() if k != "execute_url"}
+    assert client.post("/api/capabilities", json=no_url).status_code == 200
+
 
 def test_malformed_json_body_400(tmp_store, write_persona, make_app_client):
     client = make_app_client()
