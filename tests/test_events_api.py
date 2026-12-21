@@ -133,6 +133,40 @@ def test_post_events_warns_on_label_truncation_and_unknown_keys(tmp_store,
     assert rows[0]["label"] == "超过八个字符的名字"[:8]
 
 
+def test_post_events_phase_roundtrip_and_no_cross_phase_merge(tmp_store, make_app_client):
+    """phase 可写可读；同 type/merge_key 但 phase 不同 → 不合并。"""
+    client = make_app_client()
+    payload = {"mod": "sims4", "events": [
+        dict(hug_event(), type="hug", phase="started"),
+        dict(hug_event(), type="hug", phase="finished"),
+        dict(cook_event(), type="cook", phase="finished"),
+    ]}
+    res = client.post("/api/events", json=payload)
+
+    assert res.status_code == 200
+    assert res.json()["accepted"] == 3 and res.json()["merged"] == 0
+    rows = client.get("/api/events", params={"kind": "to_npc"}).json()["events"]
+    assert sorted(r["phase"] for r in rows) == ["finished", "started"]
+    assert all(r["count"] == 1 for r in rows)
+
+
+def test_post_events_phase_roundtrip_and_no_cross_phase_merge(tmp_store, make_app_client):
+    """phase 可写可读；同 type/merge_key 但 phase 不同 → 不合并。"""
+    client = make_app_client()
+    payload = {"mod": "sims4", "events": [
+        dict(hug_event(), type="hug", phase="started"),
+        dict(hug_event(), type="hug", phase="finished"),
+        dict(cook_event(), type="cook", phase="finished"),
+    ]}
+    res = client.post("/api/events", json=payload)
+
+    assert res.status_code == 200
+    assert res.json()["accepted"] == 3 and res.json()["merged"] == 0
+    rows = client.get("/api/events", params={"kind": "to_npc"}).json()["events"]
+    assert sorted(r["phase"] for r in rows) == ["finished", "started"]
+    assert all(r["count"] == 1 for r in rows)
+
+
 def test_post_events_db_error_returns_500(tmp_store, make_app_client, monkeypatch):
     """数据库异常 → 整批回滚 + 明确 5xx，不得假成功。"""
     client = make_app_client()

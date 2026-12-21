@@ -326,26 +326,28 @@
     {
       "kind": "to_npc",
       "npc_id": "cang",
-      "type": "hug_started",
+      "type": "hug",
+      "phase": "started",
       "label": "发起拥抱",
       "summary": "玩家对你发起了拥抱互动",
       "severity": 2,
       "merge_key": "sim_Hug:<玩家sim_id>:<目标sim_id>",
       "game_time": "16:25:11.040 day:0 week:1",
-      "detail": {"affordance": "sim_Hug", "phase": "started"}
+      "detail": {"affordance": "sim_Hug"}
     },
     {
       "kind": "by_player",
-      "type": "cook_started",
-      "label": "开始做饭",
-      "summary": "玩家开始做饭",
+      "type": "cook",
+      "phase": "finished",
+      "label": "做饭",
+      "summary": "玩家做好了饭",
       "severity": 1,
       "merge_key": "cook:<玩家sim_id>:<目标物体id>",
       "witnesses": ["cang"],
       "visibility": "witnessed",
       "location": "当前地段名",
       "game_time": "16:25:11.040 day:0 week:1",
-      "detail": {"affordance": "Object_Stove_Cook", "phase": "started"}
+      "detail": {"affordance": "Object_Stove_Cook"}
     }
   ]
 }
@@ -365,9 +367,10 @@
 |---|---|---|
 | `kind` | 是 | `to_npc`（玩家对这个 NPC 的互动）或 `by_player`（玩家做过的一般行为） |
 | `type` | 是 | 匹配 `^[\w.-]{1,40}$`（Python Unicode `\w`，中文放行）；命名规则见 [词表规范](vocab.md) |
+| `phase` | 否 | `started`（缺省）/ `finished` / `interrupted` / `failed`；适用于 `to_npc` 与 `by_player`；其它取值 → 400；`null` 视为未提供（`started`）。不同 `phase` 的事件互不合并 |
 | `summary` | 是 | 非空字符串，≤ 200 字符（首尾空白去掉后判空） |
-| `severity` | 否 | 整数 0–9，缺省 3；**拒收布尔值**；非整数 / 越界 → 400 |
-| `label` | 否 | 中文短名，≤ 8 字符；缺省 / 空白 / 非字符串按缺省处理（展示时回落 `type`） |
+| `severity` | 否 | 整数 0–9，缺省 3；**拒收布尔值**（`true` / `false` 的报错明确提示「不能是 true/false，必须是 0–9 的整数」）；非整数 / 越界 → 400 |
+| `label` | 否 | 中文短名，建议 ≤ 8 字符；超过 8 字符截断到 8 字符并告警 `label_truncated`（不再整批 400）；缺省 / 空白 / 非字符串按缺省处理（展示时回落 `type`） |
 | `visibility` | 否 | `witnessed`（缺省）或 `public`；其它 → 400 |
 | `game_time` | 否 | 字符串 ≤ 64 字符；空白视为未给 |
 | `merge_key` | 否 | 字符串 ≤ 128 字符；空白视为未给 |
@@ -376,11 +379,11 @@
 | `npc_id` | `to_npc` 时必填 | 合法 NPC id；`to_npc` 写入 `target_npc = npc_id` |
 | `witnesses` | 否 | 仅 `by_player` 有意义：合法 NPC id 数组（缺省 `[]`）；服务端按首次出现**去重**（保序）；非数组 / 元素非法 → 400。`by_player` 写入 `target_npc = NULL` |
 
-- 顶层 / 事件级的未知字段：服务端忽略（不入库）；不要依赖它们。
+- 顶层未知键：忽略 + 告警 `unknown_key`（`x-` 开头的键静默忽略）；事件级未知字段：服务端忽略（不入库）；不要依赖它们。
 - `actor` 目前恒写入 `player`（预留字段）。
 - **当前接口不承诺幂等**：结果不确定时（超时、断连）mod MUST NOT 自动重发；同一事件靠 `merge_key` + 合并窗口去重计数，不靠请求重试。
 - 只有实际捕获到白名单交互后才允许发送，MUST NOT 定时伪造事件。
-- 成功返回 `{"ok": true, "accepted": <输入条数>, "merged": <发生合并的条数>}`。
+- 成功返回 `{"ok": true, "accepted": <输入条数>, "merged": <发生合并的条数>, "warnings": [...]}`（无告警时 `warnings` 为空数组；元素形状见 §6）。
 
 ### 4.2 查询、合并、可见性与清理
 
@@ -404,18 +407,21 @@
 | 玩家**做了什么**（做饭、修理等） | `target_npc IS NULL` | **拉取**：AI 自己决定是否用 `check_player_log` 工具查询 |
 
 - 推送语义：未送达的新事按 `severity` 降序最多 `NPC_EVENT_PUSH_MAX` 条逐条展示、行首标 `[新]`，超出折叠成一行；已送达且在 `NPC_EVENT_RECENT_MINUTES` 窗口内的近事标 `[之前]` 最多 `NPC_EVENT_RECENT_MAX` 条。推送只取 `target_npc = 当前 NPC` 的事件；按 `save_id` 过滤，请求带 `mod` 时再按 `game` 过滤（含 `default`）。
+- 阶段标记（展示层最小方案）：`phase` 不是 `started` 时，在事件行的 `summary` 之后、`×n` 之前加阶段标记——`finished` → `〔已结束〕`、`interrupted` → `〔被打断〕`、`failed` → `〔失败〕`；`started` 行文本与旧写法逐字一致。推送行与 `check_player_log` 查询行同口径，上下文渲染代码不变。
 - 已读标记：只有完整走完 LLM/工具循环的回合才把实际送进提示词的新事标已读（按装配时保存的 `(id, last_ts)` 版本化条件更新）；被预算砍掉、折叠行未保留、异常/降级回合中的新事保持未读，下回合重推。
 - `check_player_log` 工具：参数 `keyword`（匹配 type/label/summary 子串）/ `minutes`（时间窗）/ `limit`（默认 8、上限 20）；`game` / `save_id` 由服务端传入、不让模型填；只读、不改状态；占用工具轮数；服务端保留工具，mod 声明同名动作不能遮蔽。该 NPC 在 `NPC_PLAYER_LOG_DIGEST_MINUTES` 窗口内有可见行为时才进工具定义，同时提示词资料块加一行【玩家行为记录】目录；总开关关闭或工具未提供时，模型硬调用只记账忽略 / 返回明确错误，绝不绕过开关查库。
 
 **合并**（写入时，时间窗 `NPC_EVENT_MERGE_SECONDS` 默认 60 秒）：
 
-- `to_npc` 合并键 `(game, save_id, target_npc, type, merge_key)`；`by_player` 合并键 `(game, save_id, type, merge_key, location)`。
+- `to_npc` 合并键 `(game, save_id, target_npc, type, phase, merge_key)`；`by_player` 合并键 `(game, save_id, type, phase, merge_key, location)`。**不同 `phase` 的事件互不合并。**
 - 窗口内同键：`count + 1`、字段取最新；`to_npc` 合并后 `delivered_at` 复位（重新变新事）；`by_player` 目击者并集、公开性只升不降。
 
 **可见性（AI 不能全知）**：
 
 - `by_player` 只能查到 `target_npc IS NULL` 且（`visibility='public'` 或自己在 `event_witnesses` 中）的行为；过滤在 SQL 层完成。
-- Sims 4 初版只生成 `witnessed`（需明确目击判定），空目击者不误标 `public`；没有可靠目击者时 `witnesses=[]` 是合法结果。
+- `witnessed`（缺省）：只对 `witnesses` 名单里的 NPC 可见；`public`：对所有 NPC 可见。`witnesses=[]` 是合法结果（`witnessed` 时即无人可见，`public` 时所有 NPC 可见）。
+- `to_npc` 事件按目标 NPC 推送，不走可见性过滤。
+- 协议只定义上述两种可见性语义；某游戏应默认上报哪种、目击者怎么判定，属于各 mod 自己的约定（Sims 4 的约定见 [mod 作者指南](../mod-guide.md)）。
 
 **清理**（写入时顺手执行，每库每分钟最多一次）：
 
@@ -428,10 +434,10 @@
 
 ### 4.3 mod 侧义务（规范性摘要）
 
-- 必须遵守「先事件、后 talk」串行约定（需要影响紧接对话时）以及事件语义边界，详见 [mod 作者指南 · Sims 4 约定](../mod-guide.md)。
-- 事件类型只到「交互开始」为止：统一 `*_started`、文案用「发起/开始」，不得写成「完成/成功」，不得伪造送礼成功、物品转移或攻击命中。
+- 必须遵守「先事件、后 talk」串行约定（需要影响紧接对话时），详见 [mod 作者指南](../mod-guide.md)。
+- 事件必须是游戏侧实际观察到的事实，不得伪造结果；`type` + `phase` 描述事实与阶段（见 [词表规范](vocab.md)）。
 - 白名单 affordance 名与玩家操作来源 MUST 以当前游戏版本运行时实测为准；未经实测不得上报。
-- 目击者必须按保守规则上报（验证不了的条件一律不记）；不得拿 observation 名单凑数，不得为演示改标 `public`。
+- 目击者按各游戏侧规则保守上报（Sims 4 的具体约定见 [mod 作者指南](../mod-guide.md)）。
 
 ## 5. 其他端点
 

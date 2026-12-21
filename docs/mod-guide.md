@@ -194,8 +194,10 @@ data: {"type": "done"}
 
 ### 6.2 事件语义边界与白名单
 
-- 事件语义**只到「交互开始」为止**：类型统一 `*_started`、文案用「发起 / 开始」，不写成「完成 / 成功」；
-  不伪造送礼成功、物品转移或攻击命中。
+- **事件必须是游戏侧实际观察到的事实，不得伪造结果**：不伪造送礼成功、物品转移或攻击命中；没观察到就不报。
+- 用 `type` + 可选 `phase` 描述「发生了什么、到哪一步」：`phase` 取值 `started`（缺省）/ `finished` /
+  `interrupted` / `failed`。推荐动词级 `type`（如 `hug` + `phase: "finished"`）；`*_started` 是交互类事件的
+  可选旧写法（仍有效，等价于动词级 `type` + `phase: "started"`）。不同 `phase` 的事件互不合并。
 - 白名单 affordance 名与玩家操作来源 MUST 以当前游戏版本**运行时实测**为准，未经实测不得上报；
   一秒轮询可能漏掉极短交互，这是已知限制，不得用推测补齐。
 - 来源过滤：只认 `SOURCE_PLAYER` / `SOURCE_PIE_MENU` 等已知玩家来源；自主行为、`SOURCE_SCRIPT`（本 MOD 创建）和未识别来源均不上报
@@ -210,17 +212,27 @@ data: {"type": "done"}
   取不到稳定标识就不生成事件，避免误并）；`location` 用当前 zone 字符串（读不到就缺省，不发伪地点），坐标/楼层放 `detail`。
 - 目击者按**保守规则**：明确参与者，或满足「同 zone + 在场实例存在 + 距离 `player_event_witness_distance` 内 + 楼层不冲突」
   的映射 NPC。这只是「附近可能目击」、不是视线证明；验证不了的条件一律不记目击者，不拿 `observation` 的「在场」名单凑数。
-  没有可靠目击者时 `witnesses=[]` 是合法结果；初版**绝不为演示改标 `public`**。
+  没有可靠目击者时 `witnesses=[]` 是合法结果。
 
-### 6.4 MOD 侧配置（`NPCSidekickSims4.json`）
+### 6.4 Sims 4 约定：可见性与 `public`
+
+「**禁止轻易标 `public`**」是 **Sims 4 mod 的约定，不是协议要求**。协议只描述 `witnessed` / `public` 的语义
+（见 [协议规范 §4.2](spec/protocol.md#42-查询合并可见性与清理)）：`witnessed` 只对 `witnesses` 名单里的 NPC 可见，
+`public` 对所有 NPC 可见。Sims 4 mod 侧遵守的约定是：
+
+- 初版只生成 `witnessed`（需要明确的目击判定），空目击者不误标 `public`；
+- 没有可靠目击者时 `witnesses=[]` 是合法结果；
+- **绝不为演示改标 `public`**。
+
+### 6.5 MOD 侧配置（`NPCSidekickSims4.json`）
 
 默认关闭事件上报，完成游戏内实测后再开启：
 
 | 键 | 说明 | 默认 |
 |---|---|---|
 | `player_events` | 事件采集总开关 | `false` |
-| `player_event_affordances` | `to_npc` 白名单：玩家对映射 NPC 的社交 → 事件映射：`{"sim_Hug": {"type": "hug_started", "label": "发起拥抱", "summary": "玩家对你发起了拥抱互动", "severity": 2}}` | `{}` |
-| `player_event_act_affordances` | `by_player` 白名单：玩家对物体/其他市民的行为 → 事件映射：`{"Object_Stove_Cook": {"type": "cook_started", "label": "开始做饭", "summary": "玩家开始做饭", "severity": 1}}` | `{}` |
+| `player_event_affordances` | `to_npc` 白名单：玩家对映射 NPC 的社交 → 事件映射：`{"sim_Hug": {"type": "hug", "phase": "started", "label": "发起拥抱", "summary": "玩家对你发起了拥抱互动", "severity": 2}}`（旧写法 `type: "hug_started"` 仍有效） | `{}` |
+| `player_event_act_affordances` | `by_player` 白名单：玩家对物体/其他市民的行为 → 事件映射：`{"Object_Stove_Cook": {"type": "cook", "phase": "started", "label": "开始做饭", "summary": "玩家开始做饭", "severity": 1}}`（旧写法 `type: "cook_started"` 仍有效） | `{}` |
 | `player_event_witness_distance` | `by_player` 目击者距离阈值（米） | `10.0` |
 
 ## 7. 严格校验与调试清单

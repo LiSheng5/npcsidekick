@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "POST /api/events 请求体",
-  "description": "玩家行为库写入（整批原子：任何一条非法 → 400，整批不落库）。含 to_npc（玩家对这个 NPC 发起）与 by_player（一般行为）两种条目。运行时宽容、开发期严格：label 超过 8 字符截断到 8 字符并在响应 warnings 里告警 label_truncated；顶层未知键忽略 + 告警（x- 开头静默）；可选字段 null 视为未提供。服务端附加约束（JSON Schema 表达不了，见 spec/README.md）：detail 以 ensure_ascii=False 序列化成 UTF-8 后不超过 4096 字节；witnesses 服务端按首次出现去重（保序）。",
+  "description": "玩家行为库写入（整批原子：任何一条非法 → 400，整批不落库）。含 to_npc（玩家对这个 NPC 发起）与 by_player（一般行为）两种条目。phase 可选（started / finished / interrupted / failed，缺省 started；不同 phase 不合并）。运行时宽容、开发期严格：label 超过 8 字符截断到 8 字符并在响应 warnings 里告警 label_truncated；顶层未知键忽略 + 告警（x- 开头静默）；可选字段 null 视为未提供。服务端附加约束（JSON Schema 表达不了，见 spec/README.md）：detail 以 ensure_ascii=False 序列化成 UTF-8 后不超过 4096 字节；witnesses 服务端按首次出现去重（保序）。",
   "type": "object",
   "required": ["events"],
   "properties": {
@@ -39,6 +39,10 @@
           "type": "string",
           "pattern": "^[\\w.-]{1,40}$",
           "description": "事件类型（1–40 位字母 / 数字 / 下划线 / 点 / 连字符；Unicode \\w 口径同 npc_id，中文放行）"
+        },
+        "phase": {
+          "enum": ["started", "finished", "interrupted", "failed", null],
+          "description": "事件阶段（可选，缺省 started；null 视为未提供）；适用于 to_npc 与 by_player；合并键纳入 phase，不同 phase 的事件互不合并"
         },
         "summary": {"type": "string", "pattern": "\\S", "maxLength": 200},
         "severity": {

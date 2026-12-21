@@ -42,6 +42,11 @@ KIND_TO_NPC = "to_npc"
 KIND_BY_PLAYER = "by_player"
 _KINDS = (KIND_TO_NPC, KIND_BY_PLAYER)
 _VISIBILITIES = ("witnessed", "public")
+# 事件阶段（B1）：缺省 started（旧写法行为不变）；不同 phase 的事件互不合并
+_PHASE_STARTED = "started"
+_PHASES = (_PHASE_STARTED, "finished", "interrupted", "failed")
+# 阶段标记：只给非 started 的事件行加（最小展示方案，不改上下文渲染）
+_PHASE_MARKS = {"finished": "〔已结束〕", "interrupted": "〔被打断〕", "failed": "〔失败〕"}
 
 _TYPE_RE = re.compile(r"^[\w.-]{1,40}$", re.UNICODE)
 _MAX_LABEL_CHARS = 8          # label：中文短名不超过 8 个字符
@@ -70,6 +75,7 @@ _SCHEMA_STATEMENTS = (
   last_ts REAL NOT NULL,
   game_time TEXT,
   type TEXT NOT NULL,
+  phase TEXT NOT NULL DEFAULT 'started',
   label TEXT,
   summary TEXT NOT NULL,
   severity INTEGER NOT NULL DEFAULT 3,
@@ -223,6 +229,23 @@ def _migrate_legacy(conn: sqlite3.Connection, path: Path) -> None:
         raise
 
 
+def _ensure_columns(conn: sqlite3.Connection) -> None:
+    """旧库补列（幂等）：world_events.phase（B1 新增；旧行默认 started，行为不变）。
+
+    CREATE TABLE IF NOT EXISTS 不会改已有表，所以对已存在的库用 ALTER TABLE 补列；
+    并发连接同时补列时忽略 duplicate column name。
+    """
+    cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(world_events)")}
+    if "phase" in cols:
+        return
+    try:
+        conn.execute("ALTER TABLE world_events "
+                     "ADD COLUMN phase TEXT NOT NULL DEFAULT 'started'")
+    except sqlite3.OperationalError as exc:
+        if "duplicate column" not in str(exc).lower():
+            raise
+
+
 def _connect(store_dir: Optional[Path] = None) -> sqlite3.Connection:
     """开一条连接：建目录、建表、WAL、foreign_keys=ON、按需迁移旧库；调用方负责 close。
 
@@ -245,6 +268,7 @@ def _connect(store_dir: Optional[Path] = None) -> sqlite3.Connection:
             if _legacy_tables(conn):
                 _migrate_legacy(conn, path)
             conn.executescript(_SCHEMA)
+            _ensure_columns(conn)             # 旧库补 phase 列（幂等）
             return conn
         except sqlite3.OperationalError as exc:
             try:
@@ -309,6 +333,12 @@ def _validate_one(index: int, raw: Any,
     etype = raw.get("type")
     if not isinstance(etype, str) or not _TYPE_RE.match(etype):
         _bad(index, "type", "必须是 1-40 位字母/数字/下划线/点/横线")
+
+    phase = raw.get("phase")
+    if phase is None:                          # 可选字段写 null → 视为未提供（缺省 started）
+        phase = _PHASE_STARTED
+    if phase not in _PHASES:
+        _bad(index, "phase", "必须是 started / finished / interrupted / failed")
 
     summary = raw.get("summary")
     if not isinstance(summary, str) or not summary.strip():
@@ -376,8 +406,8 @@ def _validate_one(index: int, raw: Any,
         witnesses = list(dict.fromkeys(raw_witnesses))   # 去重（保序）
 
     return {
-        "kind": kind, "npc_id": npc_id, "type": etype, "label": label,
-        "summary": summary.strip(), "severity": severity,
+        "kind": kind, "npc_id": npc_id, "type": etype, "phase": phase,
+        "label": label, "summary": summary.strip(), "severity": severity,
         "visibility": visibility, "game_time": game_time,
         "merge_key": merge_key, "location": location,
         "detail_json": detail_json, "witnesses": witnesses,
@@ -416,16 +446,16 @@ def _event_scope(ev: Dict[str, Any]) -> Tuple[str, str]:
 
 def _upsert_interaction(conn: sqlite3.Connection, ev: Dict[str, Any],
                         moment: float) -> int:
-    """target_npc 事件：窗口内同 (game, save_id, target_npc, type, merge_key) 合并
-    （delivered_at 复位）。返回是否发生了合并（0/1）。"""
+    """target_npc 事件：窗口内同 (game, save_id, target_npc, type, phase, merge_key)
+    合并（delivered_at 复位）。返回是否发生了合并（0/1）。"""
     game, save_id = _event_scope(ev)
     merge_key = ev["merge_key"] or ""
     row = _mergeable_last_ts(
         conn,
         "SELECT id, last_ts FROM world_events "
-        "WHERE game=? AND save_id=? AND target_npc=? AND type=? AND merge_key=? "
-        "ORDER BY last_ts DESC LIMIT 1",
-        (game, save_id, ev["npc_id"], ev["type"], merge_key))
+        "WHERE game=? AND save_id=? AND target_npc=? AND type=? AND phase=? "
+        "AND merge_key=? ORDER BY last_ts DESC LIMIT 1",
+        (game, save_id, ev["npc_id"], ev["type"], ev["phase"], merge_key))
     if row is not None and moment - float(row["last_ts"]) <= config.event_merge_seconds():
         conn.execute(
             "UPDATE world_events SET last_ts=?, game_time=?, label=?, summary=?, "
@@ -434,18 +464,18 @@ def _upsert_interaction(conn: sqlite3.Connection, ev: Dict[str, Any],
              ev["detail_json"], row["id"]))
         return 1
     conn.execute(
-        "INSERT INTO world_events (id, ts, last_ts, game_time, type, label, summary, "
-        "severity, count, merge_key, location, detail, delivered_at, game, save_id, "
-        "actor, target_npc, visibility) "
-        "VALUES (?,?,?,?,?,?,?,?,1,?,NULL,?,NULL,?,?,'player',?,'witnessed')",
-        (uuid.uuid4().hex, moment, moment, ev["game_time"], ev["type"], ev["label"],
-         ev["summary"], ev["severity"], merge_key, ev["detail_json"], game, save_id,
-         ev["npc_id"]))
+        "INSERT INTO world_events (id, ts, last_ts, game_time, type, phase, label, "
+        "summary, severity, count, merge_key, location, detail, delivered_at, game, "
+        "save_id, actor, target_npc, visibility) "
+        "VALUES (?,?,?,?,?,?,?,?,?,1,?,NULL,?,NULL,?,?,'player',?,'witnessed')",
+        (uuid.uuid4().hex, moment, moment, ev["game_time"], ev["type"], ev["phase"],
+         ev["label"], ev["summary"], ev["severity"], merge_key, ev["detail_json"],
+         game, save_id, ev["npc_id"]))
     return 0
 
 
 def _upsert_act(conn: sqlite3.Connection, ev: Dict[str, Any], moment: float) -> int:
-    """一般行为：窗口内同 (game, save_id, type, merge_key, location) 合并；
+    """一般行为：窗口内同 (game, save_id, type, phase, merge_key, location) 合并；
     目击者并集、公开性只升不降（新旧任一 public → public）。返回是否发生了合并（0/1）。"""
     game, save_id = _event_scope(ev)
     merge_key = ev["merge_key"] or ""
@@ -453,9 +483,9 @@ def _upsert_act(conn: sqlite3.Connection, ev: Dict[str, Any], moment: float) -> 
     row = _mergeable_last_ts(
         conn,
         "SELECT id, last_ts, visibility FROM world_events "
-        "WHERE game=? AND save_id=? AND target_npc IS NULL AND type=? AND merge_key=? "
-        "AND location IS ? ORDER BY last_ts DESC LIMIT 1",
-        (game, save_id, ev["type"], merge_key, location))
+        "WHERE game=? AND save_id=? AND target_npc IS NULL AND type=? AND phase=? "
+        "AND merge_key=? AND location IS ? ORDER BY last_ts DESC LIMIT 1",
+        (game, save_id, ev["type"], ev["phase"], merge_key, location))
     merged = 0
     if row is not None and moment - float(row["last_ts"]) <= config.event_merge_seconds():
         visibility = ("public" if row["visibility"] == "public" or ev["visibility"] == "public"
@@ -470,13 +500,13 @@ def _upsert_act(conn: sqlite3.Connection, ev: Dict[str, Any], moment: float) -> 
     else:
         event_id = uuid.uuid4().hex
         conn.execute(
-            "INSERT INTO world_events (id, ts, last_ts, game_time, type, label, summary, "
-            "severity, count, merge_key, location, detail, delivered_at, game, save_id, "
-            "actor, target_npc, visibility) "
-            "VALUES (?,?,?,?,?,?,?,?,1,?,?,?,NULL,?,?,'player',NULL,?)",
-            (event_id, moment, moment, ev["game_time"], ev["type"], ev["label"],
-             ev["summary"], ev["severity"], merge_key, location, ev["detail_json"],
-             game, save_id, ev["visibility"]))
+            "INSERT INTO world_events (id, ts, last_ts, game_time, type, phase, label, "
+            "summary, severity, count, merge_key, location, detail, delivered_at, game, "
+            "save_id, actor, target_npc, visibility) "
+            "VALUES (?,?,?,?,?,?,?,?,?,1,?,?,?,NULL,?,?,'player',NULL,?)",
+            (event_id, moment, moment, ev["game_time"], ev["type"], ev["phase"],
+             ev["label"], ev["summary"], ev["severity"], merge_key, location,
+             ev["detail_json"], game, save_id, ev["visibility"]))
     for w in ev["witnesses"]:
         conn.execute(
             "INSERT OR IGNORE INTO event_witnesses (event_id, npc_id) VALUES (?,?)",
@@ -590,14 +620,23 @@ def _scope_sql(game: Optional[str], save_id: Optional[str]) -> Tuple[str, List[A
     return " AND ".join(parts), args
 
 
+def _phase_mark(phase: Any) -> str:
+    """非 started 的阶段标记（〔已结束〕/〔被打断〕/〔失败〕）；started / 缺省 → 空串。"""
+    if not phase or phase == _PHASE_STARTED:
+        return ""
+    return _PHASE_MARKS.get(str(phase), "")
+
+
 def _push_line(prefix: str, row: sqlite3.Row, moment: float) -> str:
     """行格式：`[新] 3分钟前（16:25:11 day:0 week:1）玩家对你发起了拥抱互动 ×4`；
-    没有 game_time 时省略括号；×n 仅 count>1 时出现。"""
+    没有 game_time 时省略括号；×n 仅 count>1 时出现；phase 不是 started 时在
+    summary 后、×n 前加阶段标记（started 行文本逐字不变）。"""
     when = relative_time(float(row["last_ts"]), moment)
     game_time = row["game_time"]
     paren = f"（{game_time}）" if game_time else ""
     times = f" ×{row['count']}" if int(row["count"]) > 1 else ""
-    return f"{prefix} {when}{paren}{row['summary']}{times}"
+    mark = _phase_mark(row["phase"])
+    return f"{prefix} {when}{paren}{row['summary']}{mark}{times}"
 
 
 def _row(prefix: str, row: sqlite3.Row, moment: float, is_new: bool,
@@ -626,13 +665,13 @@ def select_push(npc_id: str, store_dir: Optional[Path] = None,
     conn = _connect(store_dir)
     try:
         new_rows = conn.execute(
-            "SELECT id, last_ts, game_time, type, label, summary, severity, count "
+            "SELECT id, last_ts, game_time, type, phase, label, summary, severity, count "
             f"FROM world_events WHERE target_npc=? AND {scope_sql} "
             "AND delivered_at IS NULL ORDER BY severity DESC, last_ts DESC",
             [npc_id] + scope_args).fetchall()
         recent_cutoff = moment - config.event_recent_minutes() * 60.0
         recent_rows = conn.execute(
-            "SELECT id, last_ts, game_time, type, label, summary, severity, count "
+            "SELECT id, last_ts, game_time, type, phase, label, summary, severity, count "
             f"FROM world_events WHERE target_npc=? AND {scope_sql} "
             "AND delivered_at IS NOT NULL AND last_ts >= ? "
             "ORDER BY last_ts DESC LIMIT ?",
@@ -743,7 +782,7 @@ def visible_acts(npc_id: str, keyword: Optional[str] = None, minutes: Optional[i
         total = int(conn.execute(
             f"SELECT COUNT(*) FROM world_events WHERE {where}", args).fetchone()[0])
         rows = conn.execute(
-            f"SELECT id, last_ts, type, label, summary, count, location "
+            f"SELECT id, last_ts, type, phase, label, summary, count, location "
             f"FROM world_events WHERE {where} ORDER BY last_ts DESC LIMIT ?",
             args + [max(1, int(limit))]).fetchall()
     finally:
@@ -754,16 +793,18 @@ def visible_acts(npc_id: str, keyword: Optional[str] = None, minutes: Optional[i
 def format_log_lines(rows: List[Dict[str, Any]], remaining: int = 0,
                      now: Optional[float] = None) -> str:
     """查询行 → 给 LLM 的文本：`[编号6位] 相对时间｜label｜summary ×n｜地点`。
-    无地点省略最后一段；超出 limit 加一行「还有 N 条没列出」；无结果给固定文案。"""
+    无地点省略最后一段；超出 limit 加一行「还有 N 条没列出」；无结果给固定文案。
+    phase 不是 started 时在 summary 后、×n 前加阶段标记（与推送行同口径）。"""
     moment = time.time() if now is None else float(now)
     if not rows:
         return NO_RESULT_TEXT
     lines: List[str] = []
     for r in rows:
         label = r.get("label") or r.get("type")
+        mark = _phase_mark(r.get("phase"))
         times = f" ×{r['count']}" if int(r.get("count", 1)) > 1 else ""
         line = (f"[{str(r['id'])[:6]}] {relative_time(float(r['last_ts']), moment)}"
-                f"｜{label}｜{r['summary']}{times}")
+                f"｜{label}｜{r['summary']}{mark}{times}")
         if r.get("location"):
             line += f"｜{r['location']}"
         lines.append(line)

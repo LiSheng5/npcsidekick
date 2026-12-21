@@ -253,6 +253,178 @@ def test_record_triggers_throttled_cleanup(tmp_store):
     assert [r["merge_key"] for r in rows] == ["new"]
 
 
+# ── phase（B1）：合并键纳入 phase + 展示阶段标记 ──────────
+
+def test_merge_key_includes_phase_to_npc(tmp_store):
+    """不同 phase 的 to_npc 事件互不合并；同 phase 才合并计数。"""
+    now = time.time()
+    record([to_npc(merge_key="k", phase="started")], tmp_store, now=now)
+    record([to_npc(merge_key="k", phase="finished")], tmp_store, now=now + 1)
+    rows = events.list_events("to_npc", store_dir=tmp_store)
+    assert len(rows) == 2 and {r["phase"] for r in rows} == {"started", "finished"}
+
+    record([to_npc(merge_key="k", phase="finished")], tmp_store, now=now + 2)
+    rows = events.list_events("to_npc", store_dir=tmp_store)
+    fin = [r for r in rows if r["phase"] == "finished"][0]
+    started = [r for r in rows if r["phase"] == "started"][0]
+    assert fin["count"] == 2 and started["count"] == 1
+
+
+def test_merge_key_includes_phase_by_player(tmp_store):
+    now = time.time()
+    record([by_player(merge_key="c", phase="started", witnesses=["cang"])], tmp_store, now=now)
+    record([by_player(merge_key="c", phase="finished", witnesses=["cang"])],
+           tmp_store, now=now + 1)
+    rows = events.list_events("by_player", store_dir=tmp_store)
+    assert len(rows) == 2 and {r["phase"] for r in rows} == {"started", "finished"}
+
+
+def test_push_line_phase_marker_only_for_non_started(tmp_store):
+    """展示层最小方案：phase 不是 started 时在 summary 后、×n 前加阶段标记；started 不变。"""
+    now = time.time()
+    record([to_npc(merge_key="m1", phase="finished")], tmp_store, now=now)
+    record([to_npc(merge_key="m1", phase="finished")], tmp_store, now=now + 1)
+    record([to_npc(merge_key="m2", phase="started")], tmp_store, now=now + 2)
+    record([to_npc(merge_key="m3", phase="interrupted")], tmp_store, now=now + 3)
+    record([to_npc(merge_key="m4", phase="failed")], tmp_store, now=now + 4)
+
+    rows = events.select_push("cang", store_dir=tmp_store, now=now + 5)
+    texts = [r["text"] for r in rows]
+    assert any(t.endswith("玩家对你发起了拥抱互动〔已结束〕 ×2") for t in texts), texts
+    assert any(t.endswith("玩家对你发起了拥抱互动〔被打断〕") for t in texts), texts
+    assert any(t.endswith("玩家对你发起了拥抱互动〔失败〕") for t in texts), texts
+    assert any(t.endswith("玩家对你发起了拥抱互动") for t in texts), texts
+
+
+def test_format_log_lines_shows_phase_marker(tmp_store):
+    now = time.time()
+    record([by_player(type_="cook", phase="interrupted", merge_key="c",
+                      witnesses=["cang"], location="厨房")], tmp_store, now=now)
+    rows, _ = events.visible_acts("cang", store_dir=tmp_store, now=now)
+    text = events.format_log_lines(rows, now=now)
+    assert "玩家开始做饭〔被打断〕" in text and text.endswith("｜厨房")
+
+
+def test_old_db_without_phase_column_is_migrated_in_place(tmp_store):
+    """旧库（world_events 无 phase 列）自动补列：旧行 phase 默认 started，可正常读写。"""
+    now = time.time()
+    path = events.db_path(tmp_store)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path))
+    try:
+        conn.executescript("""
+            CREATE TABLE world_events (
+              id TEXT PRIMARY KEY, ts REAL NOT NULL, last_ts REAL NOT NULL,
+              game_time TEXT, type TEXT NOT NULL, label TEXT, summary TEXT NOT NULL,
+              severity INTEGER NOT NULL DEFAULT 3, count INTEGER NOT NULL DEFAULT 1,
+              merge_key TEXT, location TEXT, detail TEXT, delivered_at REAL,
+              game TEXT NOT NULL DEFAULT 'default', save_id TEXT NOT NULL DEFAULT 'default',
+              actor TEXT NOT NULL DEFAULT 'player', target_npc TEXT,
+              visibility TEXT NOT NULL DEFAULT 'witnessed');
+            CREATE TABLE event_witnesses (
+              event_id TEXT NOT NULL, npc_id TEXT NOT NULL,
+              PRIMARY KEY (event_id, npc_id),
+              FOREIGN KEY (event_id) REFERENCES world_events(id) ON DELETE CASCADE);
+        """)
+        conn.execute(
+            "INSERT INTO world_events (id, ts, last_ts, type, summary, target_npc) "
+            "VALUES ('old1', ?, ?, 'hug', '旧事件', 'cang')", (now, now))
+        conn.commit()
+    finally:
+        conn.close()
+
+    rows = events.list_events("to_npc", store_dir=tmp_store)
+    assert rows and rows[0]["id"] == "old1" and rows[0]["phase"] == "started"
+    record([to_npc(npc_id="cang", merge_key="k")], tmp_store, now=now + 1)
+    assert len(events.list_events("to_npc", store_dir=tmp_store)) == 2
+
+
+# ── phase（B1）：合并键纳入 phase + 展示阶段标记 ──────────
+
+def test_merge_key_includes_phase_to_npc(tmp_store):
+    """不同 phase 的 to_npc 事件互不合并；同 phase 才合并计数。"""
+    now = time.time()
+    record([to_npc(merge_key="k", phase="started")], tmp_store, now=now)
+    record([to_npc(merge_key="k", phase="finished")], tmp_store, now=now + 1)
+    rows = events.list_events("to_npc", store_dir=tmp_store)
+    assert len(rows) == 2 and {r["phase"] for r in rows} == {"started", "finished"}
+
+    record([to_npc(merge_key="k", phase="finished")], tmp_store, now=now + 2)
+    rows = events.list_events("to_npc", store_dir=tmp_store)
+    fin = [r for r in rows if r["phase"] == "finished"][0]
+    started = [r for r in rows if r["phase"] == "started"][0]
+    assert fin["count"] == 2 and started["count"] == 1
+
+
+def test_merge_key_includes_phase_by_player(tmp_store):
+    now = time.time()
+    record([by_player(merge_key="c", phase="started", witnesses=["cang"])], tmp_store, now=now)
+    record([by_player(merge_key="c", phase="finished", witnesses=["cang"])],
+           tmp_store, now=now + 1)
+    rows = events.list_events("by_player", store_dir=tmp_store)
+    assert len(rows) == 2 and {r["phase"] for r in rows} == {"started", "finished"}
+
+
+def test_push_line_phase_marker_only_for_non_started(tmp_store):
+    """展示层最小方案：phase 不是 started 时在 summary 后、×n 前加阶段标记；started 不变。"""
+    now = time.time()
+    record([to_npc(merge_key="m1", phase="finished")], tmp_store, now=now)
+    record([to_npc(merge_key="m1", phase="finished")], tmp_store, now=now + 1)
+    record([to_npc(merge_key="m2", phase="started")], tmp_store, now=now + 2)
+    record([to_npc(merge_key="m3", phase="interrupted")], tmp_store, now=now + 3)
+    record([to_npc(merge_key="m4", phase="failed")], tmp_store, now=now + 4)
+
+    rows = events.select_push("cang", store_dir=tmp_store, now=now + 5)
+    texts = [r["text"] for r in rows]
+    assert any(t.endswith("玩家对你发起了拥抱互动〔已结束〕 ×2") for t in texts), texts
+    assert any(t.endswith("玩家对你发起了拥抱互动〔被打断〕") for t in texts), texts
+    assert any(t.endswith("玩家对你发起了拥抱互动〔失败〕") for t in texts), texts
+    assert any(t.endswith("玩家对你发起了拥抱互动") for t in texts), texts
+
+
+def test_format_log_lines_shows_phase_marker(tmp_store):
+    now = time.time()
+    record([by_player(type_="cook", phase="interrupted", merge_key="c",
+                      witnesses=["cang"], location="厨房")], tmp_store, now=now)
+    rows, _ = events.visible_acts("cang", store_dir=tmp_store, now=now)
+    text = events.format_log_lines(rows, now=now)
+    assert "玩家开始做饭〔被打断〕" in text and text.endswith("｜厨房")
+
+
+def test_old_db_without_phase_column_is_migrated_in_place(tmp_store):
+    """旧库（world_events 无 phase 列）自动补列：旧行 phase 默认 started，可正常读写。"""
+    now = time.time()
+    path = events.db_path(tmp_store)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path))
+    try:
+        conn.executescript("""
+            CREATE TABLE world_events (
+              id TEXT PRIMARY KEY, ts REAL NOT NULL, last_ts REAL NOT NULL,
+              game_time TEXT, type TEXT NOT NULL, label TEXT, summary TEXT NOT NULL,
+              severity INTEGER NOT NULL DEFAULT 3, count INTEGER NOT NULL DEFAULT 1,
+              merge_key TEXT, location TEXT, detail TEXT, delivered_at REAL,
+              game TEXT NOT NULL DEFAULT 'default', save_id TEXT NOT NULL DEFAULT 'default',
+              actor TEXT NOT NULL DEFAULT 'player', target_npc TEXT,
+              visibility TEXT NOT NULL DEFAULT 'witnessed');
+            CREATE TABLE event_witnesses (
+              event_id TEXT NOT NULL, npc_id TEXT NOT NULL,
+              PRIMARY KEY (event_id, npc_id),
+              FOREIGN KEY (event_id) REFERENCES world_events(id) ON DELETE CASCADE);
+        """)
+        conn.execute(
+            "INSERT INTO world_events (id, ts, last_ts, type, summary, target_npc) "
+            "VALUES ('old1', ?, ?, 'hug', '旧事件', 'cang')", (now, now))
+        conn.commit()
+    finally:
+        conn.close()
+
+    rows = events.list_events("to_npc", store_dir=tmp_store)
+    assert rows and rows[0]["id"] == "old1" and rows[0]["phase"] == "started"
+    record([to_npc(npc_id="cang", merge_key="k")], tmp_store, now=now + 1)
+    assert len(events.list_events("to_npc", store_dir=tmp_store)) == 2
+
+
 # ── 推送选取 ────────────────────────────────────────────
 
 def test_select_push_new_events_sorted_by_severity(tmp_store):
@@ -541,6 +713,30 @@ def test_validate_rejects_each_bad_field(patch, drop, expect):
     assert f"events[0].{expect}" in str(err.value)
 
 
+def test_validate_phase_values_and_null_default():
+    """phase 可选：started / finished / interrupted / failed；null 视为未提供 → started。"""
+    for phase in ("started", "finished", "interrupted", "failed"):
+        got, warnings = events.validate_events([to_npc(phase=phase)])
+        assert got[0]["phase"] == phase and warnings == []
+    got, _ = events.validate_events([to_npc(phase=None)])
+    assert got[0]["phase"] == "started"
+    with pytest.raises(ValueError) as err:
+        events.validate_events([to_npc(phase="done")])
+    assert "events[0].phase" in str(err.value)
+
+
+def test_validate_phase_values_and_null_default():
+    """phase 可选：started / finished / interrupted / failed；null 视为未提供 → started。"""
+    for phase in ("started", "finished", "interrupted", "failed"):
+        got, warnings = events.validate_events([to_npc(phase=phase)])
+        assert got[0]["phase"] == phase and warnings == []
+    got, _ = events.validate_events([to_npc(phase=None)])
+    assert got[0]["phase"] == "started"
+    with pytest.raises(ValueError) as err:
+        events.validate_events([to_npc(phase="done")])
+    assert "events[0].phase" in str(err.value)
+
+
 def test_validate_rejects_bad_batch_shape():
     for bad in (None, "x", {}, to_npc()):
         with pytest.raises(ValueError):
@@ -558,6 +754,8 @@ def test_validate_ok_normalizes_defaults():
     assert warnings == []
     assert got[0]["severity"] == 3 and got[0]["label"] is None
     assert got[0]["merge_key"] is None and got[0]["detail_json"] is None
+    assert got[0]["phase"] == "started"                  # phase 缺省 started（旧写法行为不变）
+    assert got[0]["phase"] == "started"                  # phase 缺省 started（旧写法行为不变）
 
     got, _ = events.validate_events([{"kind": "by_player", "type": "cook",
                                       "summary": "玩家开始做饭",
