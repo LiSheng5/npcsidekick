@@ -1,44 +1,37 @@
 # 失控NPC v4
 
-让 LLM 驱动的 NPC 拥有记忆、能对玩家行为做出反应。
-给游戏 NPC 装上「大脑」的本地服务：一个 FastAPI 进程负责角色扮演、记忆与动作决策；游戏侧适配器只管报到、转发对话和执行动作。
-模型不挑厂商，OpenAI 兼容接口即接即用（也支持 Claude 原生协议）。
+给游戏里的 NPC 装一个「大脑」：它能按角色设定说话，记得你说过的事，还能在游戏里做动作。
+这是跑在你自己电脑上的服务，模型可以自选。
 
-## 它是什么
+## 三步跑起来
 
-- **对话**：按角色卡（persona）生成台词，SSE 流式输出，逐字到端不卡首字。
-- **记忆**：记忆卡 + 相关度检索，NPC 需要往事时自己 `recall`，记得玩家说过的事。
-- **动作**：动作 = LLM 直接调用的工具。适配器报到声明能力清单（白名单），LLM 只能调用声明过的动作，
-  由大脑同步转发给对应适配器执行，结果作为工具消息回到本轮上下文。
-- **多适配器**：同一回合合并所有在线且给了执行接口的适配器的动作；工具名统一用 `adapter__action` 命名空间。
-- **玩家行为库**：`to_npc` 互动推送给 NPC，`by_player` 一般行为由 AI 按可见性查询；按 `game / save_id` 隔离。
-- **语音**：可选 TTS 输出通道（装 `edge-tts` 才有声，缺依赖自动降级不出帧）。
-- **控制台**：零构建本地 Web 控制台（`/console/`），管理角色卡、记忆卡、聊天记录、关系网与模型配置。
-
-## 快速开始
+先装好 Python，在项目文件夹里打开终端。
 
 ```bash
 pip install -r requirements.txt
-
-# 可选：中文分词（检索召回更准）与语音
-pip install jieba edge-tts
-
-# 配置 LLM 三件套（OpenAI 兼容端点，或 Claude 原生端点）
-set AGENT_MODEL=your-model-name
-set NPC_API_KEY=sk-...
-set NPC_BASE_URL=https://your-endpoint/v1
-
 uvicorn server:app --host 127.0.0.1 --port 8000
 ```
 
-打开 <http://127.0.0.1:8000/> 即进入控制台（重定向到 `/console/`）。
-模型与 key 也可以在控制台「模型」页配置；详细说明见 [使用指南](docs/user-guide.md) 与 [配置参考](docs/reference/config.md)。
+然后用浏览器打开 <http://127.0.0.1:8000/>，进「模型」页：选厂商、填 key、点「连接并拉取模型」，选好模型后点「保存并应用」。
 
-```bash
-pytest          # 运行测试
-```
+## 接下来看什么
 
-## 文档索引
+- 控制台怎么用、出问题了怎么办：[使用指南](docs/user-guide.md)
+- 改角色和记忆：[创作者指南](docs/creator-guide.md)
+- 自己写代码接入一个游戏：[适配器指南](docs/adapter-guide.md)
+- 让 AI 帮你接入游戏：把 [AGENTS.md](AGENTS.md) 发给它，并让它能访问整个项目文件夹
+
+## 功能
+
+- **对话**：按角色卡生成台词，逐字显示。
+- **记忆**：NPC 需要时会自己回想以前的事。
+- **动作**：只能做游戏适配器声明过的动作，可以同时接多个适配器。
+- **玩家行为**：NPC 能知道你对它做了什么。
+- **语音**（可选）：`pip install edge-tts` 后有声音。
+
+运行测试用 `pytest`。想让记忆检索更准，可以装 `jieba`。
+
+## 全部文档
 
 ### 规范（v1 草案）
 
@@ -52,10 +45,11 @@ pytest          # 运行测试
 
 - [适配器作者指南](docs/adapter-guide.md) —— 报到、SSE、`execute_url`、事件上报（Sims 4 约定）与自测工具
 - [创作者指南](docs/creator-guide.md) —— 角色卡写法（字段一览）与记忆卡写法
-- [使用指南](docs/user-guide.md) —— 控制台各页、模型配置、模型档案卡
+- [使用指南](docs/user-guide.md) —— 启动、模型配置、控制台各页、常见问题
 
 ### 参考
 
+- [控制台接口与日志](docs/reference/console-api.md)
 - [配置参考（环境变量与关键开关）](docs/reference/config.md) —— 全量环境变量、思考档位映射、Prompt 缓存、开关行为
 - [设计说明与后续](docs/design-notes.md) —— 设计取舍、上下文分层、trace、目录结构、测试与后续
 - [变更记录](CHANGELOG.md)
