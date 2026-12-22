@@ -200,8 +200,9 @@
   （未知字段原样保留）；`resolve_id` / `retrieve` 不再按 `category == "action"` 过滤；`turn.py` 的
   `_recent_result_lines()`、`recent_results_limit()` / `recent_results_minutes()`
   （`NPC_RECENT_RESULTS` / `NPC_RECENT_MINUTES`）与近况层「最近动作结果」一组一并删除，回合不再预读记忆卡。
-  缺字段的默认值归一化保留（手改记忆卡仍会用到）。`context.assemble()` 的 `recent_results` 形参未动
-  （不再有调用方传值）。
+  缺字段的默认值归一化保留（手改记忆卡仍会用到）。`context.assemble()` 的 `recent_results` 形参与
+  近况层「最近动作结果」分组（`_GROUP_RESULTS` / `_PRIO_RESULTS`）一并删除，近况层只剩
+  进行中 / 待确认两组；`docs/design-notes.md` 的砍序说明与 `tests/test_context.py` 同步。
 - **`core/settings.py` 的旧 key 变量名别名**：`DEEPSEEK_API_KEY` / `OPENAI_API_KEY` / `ZHIPU_API_KEY`
   不再被读取，只认 `NPC_API_KEY`；`core/factory.py` 的报错文案、`docs/reference/config.md` 与测试同步。
   `base_url` 别名与厂商相关配置不动。

@@ -91,7 +91,6 @@ def test_running_leaves_in_progress_after_report(tmp_store, write_persona,
     assert kinds(res)[-1] == "done"
     user = provider.stream_calls[-1]["messages"][-1]["content"]
     assert "进行中" not in user                       # 已销账，不再"进行中"
-    assert "最近动作结果：" not in user               # 动作结果不写卡 → 没有这一组
     assert memory.load_card("cang", store_dir=tmp_store) == []
 
 
