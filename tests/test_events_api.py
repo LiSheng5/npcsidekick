@@ -247,15 +247,16 @@ def test_get_events_filters_game_and_save_id(tmp_store, make_app_client):
                                      "events": [hug_event(merge_key="b")]})
     client.post("/api/events", json={"adapter": "other", "save_id": "slot1",
                                      "events": [hug_event(merge_key="c")]})
+    client.post("/api/events", json={"events": [hug_event(merge_key="d")]})   # 无 adapter → default
 
     def keys(**params):
         res = client.get("/api/events", params={"kind": "to_npc", **params})
         assert res.status_code == 200
         return {r["merge_key"] for r in res.json()["events"]}
 
-    assert keys() == {"a", "b", "c"}                   # 不给过滤 = 全量
+    assert keys() == {"a", "b", "c", "d"}               # 不给过滤 = 全量
     assert keys(save_id="slot1") == {"a", "c"}
-    assert keys(game="sims4") == {"a", "b"}            # game 过滤同时含 default 旧数据口径
+    assert keys(game="sims4") == {"a", "b"}            # 只按该游戏过滤，不含 default
     assert keys(game="sims4", save_id="slot1") == {"a"}
     assert keys(game="nope") == set()
     assert client.get("/api/events", params={"kind": "to_npc", "save_id": "../x"}

@@ -75,9 +75,9 @@ def test_witness_union_does_not_leak_across_saves(tmp_store):
     assert (got, total) == ([], 0)
 
 
-# ── events 层：game 隔离 + default 回退 ──────────────────
+# ── events 层：game 隔离 ────────────────────────────────
 
-def test_game_isolation_and_default_fallback(tmp_store):
+def test_game_isolation(tmp_store):
     now = time.time()
     _rec(tmp_store, [to_npc(merge_key="k", summary="A 拥抱"),
                      by_player(merge_key="c", summary="A 做饭", witnesses=["cang"])],
@@ -89,28 +89,25 @@ def test_game_isolation_and_default_fallback(tmp_store):
                      by_player(merge_key="c", summary="默认 做饭", witnesses=["cang"])],
          now, game="default")
 
-    # 给了 game → 该游戏 + game='default'（旧数据/无 adapter 数据），不含别的游戏
+    # 给了 game → 只看该游戏（game='default' 的数据不再回退可见），不含别的游戏
     a = events.select_push("cang", store_dir=tmp_store, now=now + 1, game="gameA")
-    assert len(a) == 2
-    assert any("A 拥抱" in r["text"] for r in a)
-    assert any("默认 拥抱" in r["text"] for r in a)
-    assert all("B 拥抱" not in r["text"] for r in a)
+    assert len(a) == 1 and all("A 拥抱" in r["text"] for r in a)
     b = events.select_push("cang", store_dir=tmp_store, now=now + 1, game="gameB")
-    assert len(b) == 2 and all("B 拥抱" in r["text"] or "默认 拥抱" in r["text"] for r in b)
+    assert len(b) == 1 and all("B 拥抱" in r["text"] for r in b)
     # 不给 game → 不按游戏过滤（三个游戏都看得到）
     all_push = events.select_push("cang", store_dir=tmp_store, now=now + 1)
     assert len(all_push) == 3
 
     got, total = events.visible_acts("cang", store_dir=tmp_store, now=now + 1,
                                      game="gameA")
-    assert total == 2 and {r["summary"] for r in got} == {"A 做饭", "默认 做饭"}
+    assert total == 1 and {r["summary"] for r in got} == {"A 做饭"}
     got, total = events.visible_acts("cang", store_dir=tmp_store, now=now + 1)
     assert total == 3
 
     line_a, has_a = events.digest_info("cang", store_dir=tmp_store, now=now + 1,
                                        game="gameA")
     line_all, _ = events.digest_info("cang", store_dir=tmp_store, now=now + 1)
-    assert has_a is True and "2 条玩家行为" in line_a and "3 条玩家行为" in line_all
+    assert has_a is True and "1 条玩家行为" in line_a and "3 条玩家行为" in line_all
 
     # 跨游戏同键不合并
     assert len(events.list_events("to_npc", store_dir=tmp_store)) == 3
@@ -120,7 +117,7 @@ def test_game_isolation_and_default_fallback(tmp_store):
     _rec(tmp_store, [to_npc(merge_key="other", summary="A-s2 拥抱")], now, game="gameA",
          save_id="s2")
     assert len(events.select_push("cang", store_dir=tmp_store, now=now + 1,
-                                  game="gameA", save_id="default")) == 2
+                                  game="gameA", save_id="default")) == 1
     s2 = events.select_push("cang", store_dir=tmp_store, now=now + 1,
                             game="gameA", save_id="s2")
     assert len(s2) == 1 and "A-s2 拥抱" in s2[0]["text"]
@@ -254,14 +251,15 @@ def test_talk_scope_filters_push_digest_and_tool(tmp_store, write_persona,
     assert delivered[("s1", "other 的拥抱")] is False
     assert delivered[("default", "默认的拥抱")] is False
 
-    # 2) adapter=sims4 + save_id 缺省（default）：能看到 game='default' 的旧/无 adapter 数据
+    # 2) adapter=sims4 + save_id 缺省（default）：只按 game=sims4 过滤 →
+    #    看不到 game='default' 的无 adapter 数据
     p2 = make_provider(turns=[{"text": "嗯。"}])
     client2 = make_app_client(provider=p2)
     res = client2.post("/api/talk", json={"npc_id": "cang", "message": "在吗",
                                           "adapter": "sims4"})
     assert kinds(res)[-1] == "done"
     user2 = [m for m in p2.stream_calls[0]["messages"] if m["role"] == "user"][-1]["content"]
-    assert "默认的拥抱" in user2
+    assert "默认的拥抱" not in user2
     assert "s1 的拥抱" not in user2 and "s2 的拥抱" not in user2
 
     # 3) 不带 adapter + save_id=s1：不按游戏过滤 → s1 里 sims4 与 other 都能看到

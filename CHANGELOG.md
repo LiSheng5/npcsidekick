@@ -203,6 +203,11 @@
   缺字段的默认值归一化保留（手改记忆卡仍会用到）。`context.assemble()` 的 `recent_results` 形参与
   近况层「最近动作结果」分组（`_GROUP_RESULTS` / `_PRIO_RESULTS`）一并删除，近况层只剩
   进行中 / 待确认两组；`docs/design-notes.md` 的砍序说明与 `tests/test_context.py` 同步。
+- **`events.py` 的 `game='default'` 查询兜底**：`_scope_sql()` 与 `list_events()` 给了 `game` 时只按该游戏过滤
+  （`game=?`），不再把 `game='default'` 的旧数据一并算进来；不给 `game` 仍不按游戏过滤。
+  ⚠️ 行为变更：以前不带 `adapter` 写入（`game='default'`）的事件，带 `adapter` 的对话也能看到；现在看不到。
+  现役 `store/events.db` 只有 `game='sims4'` 的行，没有 `default` 行，删除后无数据被隐藏。
+  `docs/spec/protocol.md` §3.2 / §4.2 与 `tests/test_events_scope.py`、`tests/test_events_api.py` 同步。
 - **`core/settings.py` 的旧 key 变量名别名**：`DEEPSEEK_API_KEY` / `OPENAI_API_KEY` / `ZHIPU_API_KEY`
   不再被读取，只认 `NPC_API_KEY`；`core/factory.py` 的报错文案、`docs/reference/config.md` 与测试同步。
   `base_url` 别名与厂商相关配置不动。

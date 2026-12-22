@@ -473,13 +473,12 @@ def maybe_cleanup(store_dir: Optional[Path] = None,
 # ── 推送选取（【玩家对你做了什么】块的行；budget 收敛在 context.py）──
 
 def _scope_sql(game: Optional[str], save_id: Optional[str]) -> Tuple[str, List[Any]]:
-    """归属过滤（SQL 层）：save_id 恒过滤；game 给了才按游戏过滤（并包含
-    game='default' 的旧数据，避免带适配器的对话看不到迁移过来的旧事件）。"""
+    """归属过滤（SQL 层）：save_id 恒过滤；game 给了才按游戏过滤。"""
     sid = save_id or DEFAULT_SAVE_ID
     parts = ["save_id=?"]
     args: List[Any] = [sid]
     if game is not None:
-        parts.append("game IN (?, 'default')")
+        parts.append("game=?")
         args.append(game)
     return " AND ".join(parts), args
 
@@ -746,7 +745,7 @@ def list_events(kind: str, npc_id: Optional[str] = None, limit: int = 50,
                 sql += f" AND ({where})"
                 args += vis_args
         if game is not None:
-            sql += " AND game IN (?, 'default')"
+            sql += " AND game=?"
             args.append(game)
         if save_id is not None:
             sql += " AND save_id=?"

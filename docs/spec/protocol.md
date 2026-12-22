@@ -261,7 +261,7 @@
 | `npc_id` | 是 | 合法 NPC id 且对应角色卡存在（`personas/{npc_id}.json`）；非法 / 缺卡 → 400 JSON |
 | `message` | 是 | 玩家这句话（非空白字符串） |
 | `observation` | 否 | 任意 JSON；写 `null` 视为未提供（等同不写）。字符串按原文进【当前情况】资料块；其它 JSON 按 `ensure_ascii=False` 序列化进块 |
-| `adapter` | 否 | 不写或 `null` = 不带；非 `null` 必须是字符串，空白串视为未带。带非空白值即刷新该适配器心跳，并决定事件按 `game = adapter` 过滤（同时包含 `game='default'` 的旧数据），**不限定动作范围** |
+| `adapter` | 否 | 不写或 `null` = 不带；非 `null` 必须是字符串，空白串视为未带。带非空白值即刷新该适配器心跳，并决定事件按 `game = adapter` 过滤，**不限定动作范围** |
 | `save_id` | 否 | 不写或 `null` 缺省 `default`；非 `null` 必须是合法字符串（字符集/长度口径同 NPC id，且不能是 `.` / `..`），非法值 → 400 |
 | `channel` | 否 | 不写或 `null` 缺省 `main`；非 `null` 只能是 `main` 或 `play`（控制台试对话独立窗口，聊天记录与摘要独立存放），其它取值 → 400 |
 | `voice` | 否 | 不写或 `null` 缺省 `false`；非 `null` 必须是布尔值（`true` 才尝试合成语音，需装 `edge-tts`），数字 / 字符串 → 400 |
@@ -274,7 +274,7 @@
 - 成功：HTTP 200，`Content-Type: text/event-stream`，SSE 帧见 §3.5。响应头 MUST 含 `X-Adapter-Heartbeat-Timeout` 与 `X-Protocol-Version`。
 - 失败：请求字段非法、角色卡不存在或损坏等 → **400 JSON**（`{"detail": "..."}`），不是 SSE，也不建立流。
 - 同一 NPC 的回合串行（进程内 `asyncio.Lock`），并发请求排队。
-- 玩家行为库过滤口径：按 `save_id` 过滤推送、目录行与查询；请求带 `adapter` 时再按 `game = adapter`（并包含 `game='default'`）过滤，不带 `adapter` 则不按游戏过滤。
+- 玩家行为库过滤口径：按 `save_id` 过滤推送、目录行与查询；请求带 `adapter` 时再按 `game = adapter` 过滤，不带 `adapter` 则不按游戏过滤。
 
 ### 3.3 执行结果契约
 
@@ -418,7 +418,7 @@
 
 - `kind` 必填：`to_npc`（`target_npc` 非空）或 `by_player`（`target_npc IS NULL`），避免混合两类行结构。
 - `npc_id` 可选（须合法）：`to_npc` 过滤目标 NPC；`by_player` 只返回该 NPC **可见**的行为（`public` 或自己是目击者）。
-- `game` / `save_id` 可选（不给则该维度不过滤；`game` 过滤同时包含 `game='default'` 的旧数据）；`save_id` 非法 → 400。
+- `game` / `save_id` 可选（不给则该维度不过滤）；`save_id` 非法 → 400。
 - `limit` 默认 50、上限 200（超过上限按 200 处理）；按 `last_ts` 倒序返回 `world_events` 原始行。
 
 **存储与隔离**：
@@ -433,7 +433,7 @@
 | 玩家**对这个 NPC** 发起的互动 | `target_npc = 该 NPC` | **推送**：每回合进提示词【玩家对你做了什么】块 |
 | 玩家**做了什么**（做饭、修理等） | `target_npc IS NULL` | **拉取**：AI 自己决定是否用 `check_player_log` 工具查询 |
 
-- 推送语义：未送达的新事按 `severity` 降序最多 `NPC_EVENT_PUSH_MAX` 条逐条展示、行首标 `[新]`，超出折叠成一行；已送达且在 `NPC_EVENT_RECENT_MINUTES` 窗口内的近事标 `[之前]` 最多 `NPC_EVENT_RECENT_MAX` 条。推送只取 `target_npc = 当前 NPC` 的事件；按 `save_id` 过滤，请求带 `adapter` 时再按 `game` 过滤（含 `default`）。
+- 推送语义：未送达的新事按 `severity` 降序最多 `NPC_EVENT_PUSH_MAX` 条逐条展示、行首标 `[新]`，超出折叠成一行；已送达且在 `NPC_EVENT_RECENT_MINUTES` 窗口内的近事标 `[之前]` 最多 `NPC_EVENT_RECENT_MAX` 条。推送只取 `target_npc = 当前 NPC` 的事件；按 `save_id` 过滤，请求带 `adapter` 时再按 `game` 过滤。
 - 阶段标记（展示层最小方案）：`phase` 不是 `started` 时，在事件行的 `summary` 之后、`×n` 之前加阶段标记——`finished` → `〔已结束〕`、`interrupted` → `〔被打断〕`、`failed` → `〔失败〕`；`started` 行文本与旧写法逐字一致。推送行与 `check_player_log` 查询行同口径，上下文渲染代码不变。
 - 已读标记：只有完整走完 LLM/工具循环的回合才把实际送进提示词的新事标已读（按装配时保存的 `(id, last_ts)` 版本化条件更新）；被预算砍掉、折叠行未保留、异常/降级回合中的新事保持未读，下回合重推。
 - `check_player_log` 工具：参数 `keyword`（匹配 type/label/summary 子串）/ `minutes`（时间窗）/ `limit`（默认 8、上限 20）；`game` / `save_id` 由服务端传入、不让模型填；只读、不改状态；占用工具轮数；服务端保留工具，适配器声明同名动作不能遮蔽。该 NPC 在 `NPC_PLAYER_LOG_DIGEST_MINUTES` 窗口内有可见行为时才进工具定义，同时提示词资料块加一行【玩家行为记录】目录；总开关关闭或工具未提供时，模型硬调用只记账忽略 / 返回明确错误，绝不绕过开关查库。
