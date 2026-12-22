@@ -36,7 +36,7 @@ def api_key() -> str:
 
 
 def base_url() -> str:
-    """OpenAI 兼容端点（NPC_BASE_URL 等）；空 = 未配置，按模型名猜厂商兜底。"""
+    """OpenAI 兼容端点（NPC_BASE_URL）；空 = 未配置，按模型名猜厂商兜底。"""
     return AgentSettings().base_url
 
 

@@ -70,9 +70,6 @@ class AgentSettings:
         env_text("AGENT_MODEL") or env_text("NPC_MODEL") or "")
     api_key: str = field(default_factory=_load_api_key)
     base_url: str = field(default_factory=lambda:
-        env_text("NPC_BASE_URL")
-        or env_text("DEEPSEEK_BASE_URL")
-        or env_text("OPENAI_BASE_URL")
-        or "")
+        env_text("NPC_BASE_URL") or "")
     temperature: float = DEFAULT_TEMPERATURE   # 固定默认值（无 env 开关）
     max_tokens: int = DEFAULT_MAX_TOKENS       # 固定默认值（无 env 开关）

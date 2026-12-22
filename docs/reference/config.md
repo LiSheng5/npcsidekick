@@ -12,7 +12,7 @@
 |---|---|---|---|
 | `AGENT_MODEL` / `NPC_MODEL` | 模型名（`NPC_MODEL` 为兼容旧名） | — | 模型名；`AGENT_MODEL` 优先 |
 | `NPC_API_KEY` | API key（也可放 `api_key.txt` 或控制台「模型」页） | — | 页面保存的 key 优先级更高 |
-| `NPC_BASE_URL` / `DEEPSEEK_BASE_URL` / `OPENAI_BASE_URL` | 端点；空 = 按模型名猜厂商 | — | URL。Claude 原生端点填 `https://api.anthropic.com`（URL 含 `anthropic` 走原生协议；配了 OpenRouter 等网关仍走 OpenAI 兼容） |
+| `NPC_BASE_URL` | 端点；空 = 按模型名猜厂商 | — | URL。Claude 原生端点填 `https://api.anthropic.com`（URL 含 `anthropic` 走原生协议；配了 OpenRouter 等网关仍走 OpenAI 兼容） |
 | `NPC_REASONING_EFFORT` | 思考档位（按端点方言自动换算，见 §4） | 不指定 | `off` / `disabled` / `none` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max` |
 | `NPC_LLM_RETRY` | LLM 瞬时故障重试 | 关 | 布尔 |
 | `NPC_LLM_RETRY_DELAYS` | 每次补试前等待秒数 | `2,6` | 逗号分隔秒数；无条数上限；非法/解析不出任何数值 → 回落 `2,6` 并告警一次 |

@@ -210,7 +210,9 @@
   `docs/spec/protocol.md` §3.2 / §4.2 与 `tests/test_events_scope.py`、`tests/test_events_api.py` 同步。
 - **`core/settings.py` 的旧 key 变量名别名**：`DEEPSEEK_API_KEY` / `OPENAI_API_KEY` / `ZHIPU_API_KEY`
   不再被读取，只认 `NPC_API_KEY`；`core/factory.py` 的报错文案、`docs/reference/config.md` 与测试同步。
-  `base_url` 别名与厂商相关配置不动。
+- **`core/settings.py` 的 `base_url` 旧变量名别名**：`DEEPSEEK_BASE_URL` / `OPENAI_BASE_URL` 不再被读取，
+  只认 `NPC_BASE_URL`；`docs/reference/config.md` 与 `core/config.py` 的注释同步。厂商相关配置不动。
+  ⚠️ 现有部署若设过旧变量名，删后会回落「按模型名猜厂商」——**需要改用 `NPC_BASE_URL`**。
 
 ### Added（硬闸）
 
