@@ -1,10 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "POST /api/capabilities 请求体",
-  "description": "适配器报到：声明能力清单（白名单唯一闸门）、执行接口与协议版本。校验口径与 server.py 的 capabilities 端点对齐（精选用例矩阵见 tests/test_spec_schemas.py）。运行时宽容、开发期严格：protocol_version 必填且主版本须兼容；execute_url 只接受不写 / null 或合法 http(s) URL；动作级允许 name / description / params / timeout_seconds（其它键忽略并在响应 warnings 里告警，x- 开头静默忽略）；参数级允许 type / description / enum / minimum / maximum / optional / default / examples / minLength / maxLength / pattern / exclusiveMinimum / exclusiveMaximum（未知键同样忽略 + 告警）；可选字段写 null 视为未提供；desc 别名、老字符串参数写法、非 null 的错误类型、非法 pattern（不可编译 / 含反向引用或嵌套量词）与非法 timeout_seconds 仍然 400。旧字段 mod 已移除：请求里出现 mod 一律 400（提示改用 adapter），不静默忽略。",
+  "description": "适配器报到：声明能力清单（白名单唯一闸门）、执行接口与协议版本。校验口径与 server.py 的 capabilities 端点对齐（精选用例矩阵见 tests/test_spec_schemas.py）。运行时宽容、开发期严格：protocol_version 必填且主版本须兼容；execute_url 只接受不写 / null 或合法 http(s) URL；动作级允许 name / description / params / timeout_seconds（其它键忽略并在响应 warnings 里告警，x- 开头静默忽略）；参数级允许 type / description / enum / minimum / maximum / optional / default / examples / minLength / maxLength / pattern / exclusiveMinimum / exclusiveMaximum（未知键同样忽略 + 告警）；可选字段写 null 视为未提供；desc 别名、老字符串参数写法、非 null 的错误类型、非法 pattern（不可编译 / 含反向引用或嵌套量词）与非法 timeout_seconds 仍然 400。",
   "type": "object",
   "required": ["adapter", "protocol_version", "actions"],
-  "not": {"required": ["mod"]},
   "properties": {
     "adapter": {
       "type": "string",

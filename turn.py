@@ -622,7 +622,7 @@ async def _assemble_prompt(llm: Optional[LLMClient], npc_id: str, persona: Dict[
 
 
 async def _run_action_call(c: Dict[str, Any], *, npc_id: str,
-                           capabilities: Optional[List[dict]], execute_url: Optional[str],
+                           capabilities: Optional[List[dict]],
                            adapter: Optional[str], executor: Optional[Any],
                            execute_timeout: Callable[[], float],
                            pending_actions: Optional[pending.PendingActions],
@@ -630,15 +630,15 @@ async def _run_action_call(c: Dict[str, Any], *, npc_id: str,
                            run: _TurnRun, trace: _TurnTrace) -> str:
     """执行一个动作工具调用 → 给 LLM 的工具消息文本。
 
-    多适配器：动作条目自带 `adapter` / `execute_url` / 原始动作名（Registry.tool_capabilities
-    注入），按条目路由到对应适配器的 execute_url，发给适配器的 `action` 仍是原始动作名；
-    老调用方（裸声明 + 回合级 execute_url / adapter）走回落值。
+    动作条目自带 `adapter` / `execute_url` / 原始动作名（Registry.tool_capabilities 注入），
+    按条目路由到对应适配器的 execute_url（条目自带 execute_url 是唯一来源），发给适配器的
+    `action` 仍是原始动作名。
     同步调适配器的 /execute、登记 pending、action 帧记录（run.executed）都在这
     （动作结果不写记忆卡）；trace 计时以进入本函数起算。
     """
     t_tool = time.perf_counter()
     entry = tools.find_action(c["name"], capabilities) or {}
-    target_url = tools.action_execute_url(entry, execute_url) or ""
+    target_url = str(entry.get("execute_url") or "")
     target_adapter = entry.get("adapter") if entry.get("adapter") is not None else adapter
     action_name = str(entry.get("action") or c["name"])
     # 动作级 timeout_seconds（可选，正数）：覆盖本动作的执行等待上限，但不得超过
@@ -731,11 +731,10 @@ async def _fast_ack_round(llm: LLMClient, npc_id: str, messages: List[Dict[str, 
         messages.append({"role": "user", "content": _FAST_ACK_CONTINUE})
 
 
-def _has_executable_action(capabilities: Optional[List[dict]],
-                           execute_url: Optional[str]) -> bool:
-    """本回合是否至少有一个可执行动作（条目自带 execute_url 或回合级回落）。"""
+def _has_executable_action(capabilities: Optional[List[dict]]) -> bool:
+    """本回合是否至少有一个可执行动作（条目自带 execute_url）。"""
     for name in tools.declared_action_names(capabilities):
-        if tools.action_execute_url(tools.find_action(name, capabilities), execute_url):
+        if (tools.find_action(name, capabilities) or {}).get("execute_url"):
             return True
     return False
 
@@ -796,7 +795,7 @@ def _filter_unoffered_calls(calls: List[Dict[str, Any]], *, closing: bool,
 
 async def _execute_tool_call(c: Dict[str, Any], *, npc_id: str, persona: Dict[str, Any],
                              capabilities: Optional[List[dict]],
-                             execute_url: Optional[str], adapter: Optional[str],
+                             adapter: Optional[str],
                              executor: Optional[Any],
                              execute_timeout: Callable[[], float],
                              pending_actions: Optional[pending.PendingActions],
@@ -810,8 +809,7 @@ async def _execute_tool_call(c: Dict[str, Any], *, npc_id: str, persona: Dict[st
     """
     action_entry = (tools.find_action(c["name"], capabilities)
                     if tools.is_action_tool(c["name"], capabilities) else None)
-    is_action = action_entry is not None and bool(
-        tools.action_execute_url(action_entry, execute_url))
+    is_action = action_entry is not None and bool(action_entry.get("execute_url"))
     if is_action and c["id"] in bad_ids:
         # 参数不是合法 JSON：别拿空参数去执行动作（等于拿玩家的世界瞎赌），
         # 回给模型让它重发；记忆工具照旧执行（落在自己的缺参提示上）
@@ -828,13 +826,13 @@ async def _execute_tool_call(c: Dict[str, Any], *, npc_id: str, persona: Dict[st
             return f"参数不合法：{err}，请重发"
         return await _run_action_call(
             {**c, "args": cleaned}, npc_id=npc_id, capabilities=capabilities,
-            execute_url=execute_url, adapter=adapter, executor=executor,
+            adapter=adapter, executor=executor,
             execute_timeout=execute_timeout, pending_actions=pending_actions,
             store_dir=store_dir, run=run, trace=trace)
     if is_action:
         # 动作工具：同步调适配器的 /execute，结果当场回上下文继续推理
         return await _run_action_call(
-            c, npc_id=npc_id, capabilities=capabilities, execute_url=execute_url,
+            c, npc_id=npc_id, capabilities=capabilities,
             adapter=adapter, executor=executor, execute_timeout=execute_timeout,
             pending_actions=pending_actions, store_dir=store_dir,
             run=run, trace=trace)
@@ -846,7 +844,7 @@ async def _execute_tool_call(c: Dict[str, Any], *, npc_id: str, persona: Dict[st
 async def _stream_llm_rounds(llm: LLMClient, npc_id: str, persona: Dict[str, Any],
                              messages: List[Dict[str, Any]], tool_defs: List[dict],
                              capabilities: Optional[List[dict]],
-                             execute_url: Optional[str], adapter: Optional[str],
+                             adapter: Optional[str],
                              executor: Optional[Any],
                              execute_timeout: Callable[[], float],
                              pending_actions: Optional[pending.PendingActions],
@@ -878,7 +876,7 @@ async def _stream_llm_rounds(llm: LLMClient, npc_id: str, persona: Dict[str, Any
                            for d in tool_defs)
     # 快回复段：先让玩家立刻听到回应，再进工具循环慢慢想动作。
     # 不占 MAX_TOOL_ROUNDS 预算；失败只告警并退回原行为（不把对话拖进降级）。
-    if fast_ack_enabled() and _has_executable_action(capabilities, execute_url) and any(
+    if fast_ack_enabled() and _has_executable_action(capabilities) and any(
             tools.is_action_tool(tools.tool_def_name(d), capabilities) for d in tool_defs):
         async for frame in _fast_ack_round(llm, npc_id, messages, store_dir, run, trace):
             yield frame
@@ -940,7 +938,7 @@ async def _stream_llm_rounds(llm: LLMClient, npc_id: str, persona: Dict[str, Any
         for c in calls:
             tool_text = await _execute_tool_call(
                 c, npc_id=npc_id, persona=persona, capabilities=capabilities,
-                execute_url=execute_url, adapter=adapter, executor=executor,
+                adapter=adapter, executor=executor,
                 execute_timeout=execute_timeout, pending_actions=pending_actions,
                 store_dir=store_dir, save_id=save_id, validate_args=validate_args,
                 bad_ids=bad_ids, run=run, trace=trace)
@@ -1020,7 +1018,7 @@ def _record_usages(usages: List[Tuple[str, Usage]], model: str,
 async def stream_turn(*, llm: Optional[LLMClient], npc_id: str, message: str,
                       persona: Dict[str, Any], observation: Any = None,
                       capabilities: Optional[List[dict]] = None,
-                      execute_url: Optional[str] = None, adapter: Optional[str] = None,
+                      adapter: Optional[str] = None,
                       executor: Optional[Any] = None, lock: asyncio.Lock,
                       pending_actions: Optional[pending.PendingActions] = None,
                       wants_voice: bool = False,
@@ -1035,9 +1033,8 @@ async def stream_turn(*, llm: Optional[LLMClient], npc_id: str, message: str,
     → 收尾出帧 `_closing_frames`；回合可变状态在 `_TurnRun`、观测记录在 `_TurnTrace`。
 
     - `capabilities` 为空 = 动作工具不进 LLM 的工具定义（适配器离线 / 未报到 / 没给执行接口，§1）；
-      多适配器时条目自带 `adapter` / `execute_url` / 原始动作名（Registry.tool_capabilities），
-      按条目路由；老调用方传裸声明 + `execute_url` 时走回落值
-    - `execute_url` 回合级执行接口（老调用方 / 单适配器兼容用；多适配器传 None 即可）
+      条目自带 `adapter` / `execute_url` / 原始动作名（Registry.tool_capabilities），按条目路由；
+      条目自带的 `execute_url` 是执行接口的唯一来源
     - `executor` 可注入（测试用假实现）；`execute_timeout` 传的是**取值的函数**（现读，可热切）
     - `lock` = 该 NPC 的 asyncio.Lock（同 NPC 串行，防并发写覆盖）
     - `pending_actions` = 待定动作登记表（`running` 的动作等适配器回报；不传 = 不登记）
@@ -1060,7 +1057,7 @@ async def stream_turn(*, llm: Optional[LLMClient], npc_id: str, message: str,
                 run.events_delivered = events_delivered
                 async for frame in _stream_llm_rounds(
                         llm, npc_id, persona, messages, tool_defs, capabilities,
-                        execute_url, adapter, executor, execute_timeout, pending_actions,
+                        adapter, executor, execute_timeout, pending_actions,
                         store_dir, replay_reasoning, run, trace, save_id=save_id):
                     yield frame
             except Exception as exc:                  # 降级：LLM 出错就回退角色卡的规则回复

@@ -23,6 +23,9 @@ PERSONA = {"id": "shu", "name": "叔", "identity": "部落的老猎手",
            "rules": {"replies": {}, "fallback": "嗯，火塘边坐着说。"}}
 URL = "http://127.0.0.1:8766/execute"
 
+# 回合级动作条目：Registry.tool_capabilities() 的形态（条目自带 execute_url）
+CAPS_ENTRIES = [{**a, "execute_url": URL} for a in ACTIONS]
+
 COOK_TURNS = [
     {"text": "好，我去做。"},                                                   # 快回复段
     {"tool_calls": [{"name": "cook", "arguments": {"dish": "面"}}]},            # 工具轮
@@ -30,11 +33,11 @@ COOK_TURNS = [
 ]
 
 
-async def _run(provider, store_dir, *, capabilities=ACTIONS, execute_url=URL, executor=None):
+async def _run(provider, store_dir, *, capabilities=CAPS_ENTRIES, executor=None):
     out = []
     async for raw in turn.stream_turn(
             llm=LLMClient(provider=provider), npc_id="shu", message="去做碗面",
-            persona=PERSONA, capabilities=capabilities, execute_url=execute_url,
+            persona=PERSONA, capabilities=capabilities,
             adapter="mygame", executor=executor or FakeExecutor(), lock=asyncio.Lock(),
             store_dir=store_dir, execute_timeout=lambda: 5.0,
             summary_scheduler=turn.SummaryScheduler()):
@@ -85,7 +88,7 @@ def test_fast_ack_skipped_without_actions(tmp_store, monkeypatch):
     """adapter 没报到 / 没给执行接口：没有动作可决策，不插快回复。"""
     monkeypatch.setenv("NPC_FAST_ACK", "1")
     provider = FakeProvider(turns=[{"text": "嗯。"}])
-    asyncio.run(_run(provider, tmp_store, capabilities=None, execute_url=None))
+    asyncio.run(_run(provider, tmp_store, capabilities=None))
 
     assert len(provider.stream_calls) == 1
 

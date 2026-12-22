@@ -527,37 +527,29 @@ def test_talk_action_timeout_clamped_to_global(tmp_store, write_persona, make_ap
     assert executor.calls[0]["timeout"] == 1.5
     assert "action_timeout_clamped" in caplog.text
 
-def test_registry_execute_url_semantics():
-    """执行接口地址：离线 / 没声明 → None；只有恰好一个在线 adapter 时才兜底。"""
+def test_registry_tool_capabilities_execute_url_semantics():
+    """条目自带 execute_url：给了执行接口的在线适配器才进条目；没给的不进。"""
     import server
 
     reg = server.Registry(timeout=60.0)
     reg.declare("mygame", [{"name": "cook", "description": "做饭", "params": {}}],
                 execute_url="http://127.0.0.1:8766/execute")
-    assert reg.execute_url("mygame") == "http://127.0.0.1:8766/execute"
-    assert reg.execute_url(None) == "http://127.0.0.1:8766/execute"   # 只有一个在线 adapter → 用它
+    caps = reg.tool_capabilities()
+    assert [c["name"] for c in caps] == ["cook"]
+    assert caps[0]["execute_url"] == "http://127.0.0.1:8766/execute"
+    assert caps[0]["adapter"] == "mygame"
+    assert caps[0]["action"] == "cook"
 
     reg.declare("other", [{"name": "x", "description": "y", "params": {}}])  # 没给执行接口
-    assert reg.execute_url(None) is None                              # 两个在线 → 不猜
-    assert reg.execute_url("other") is None
+    assert [c["adapter"] for c in reg.tool_capabilities()] == ["mygame"]
 
-    offline = server.Registry(timeout=0.0)
-    offline.declare("mygame", [{"name": "cook", "description": "做饭", "params": {}}],
-                    execute_url="http://127.0.0.1:8766/execute")
-    assert offline.execute_url("mygame") is None                       # 离线 → 不调动作
-
-def test_registry_actions_empty_when_offline():
+def test_registry_tool_capabilities_empty_when_offline():
     import server
 
     reg = server.Registry(timeout=0.0)
-    reg.declare("mygame", [{"name": "cook", "description": "做饭", "params": {}}])
-    assert reg.actions("mygame") == []
-    assert reg.actions(None) == []
-
-    reg2 = server.Registry(timeout=60.0)
-    reg2.declare("mygame", [{"name": "cook", "description": "做饭", "params": {}}])
-    assert reg2.actions("mygame")[0]["name"] == "cook"
-    assert reg2.actions(None)[0]["name"] == "cook"          # 只有一个在线 adapter → 用它
+    reg.declare("mygame", [{"name": "cook", "description": "做饭", "params": {}}],
+                execute_url="http://127.0.0.1:8766/execute")
+    assert reg.tool_capabilities() == []                        # 离线 → 不调动作
 
 
 # ── 执行器与工具调用缓冲（单元）─────────────────────────

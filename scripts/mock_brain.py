@@ -114,14 +114,6 @@ def _protocol_version_error(raw_version: Any) -> Optional[str]:
     return None
 
 
-def _legacy_adapter_key_error(body: Dict[str, Any], endpoint: str) -> Optional[str]:
-    """旧 `mod` 字段已移除：出现即 400（与真实大脑同口径，不留别名）。"""
-    if "mod" in body:
-        return (f"字段 mod 已移除：请改用 adapter（{endpoint} 请求里写 "
-                f'"adapter": "..."；旧字段不留别名、不设弃用期）')
-    return None
-
-
 def _validate_capabilities(body: Dict[str, Any]
                            ) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
     """报到请求的校验（与真实大脑同一口径的简化实现）→ (结果, 错误文案)。
@@ -129,9 +121,6 @@ def _validate_capabilities(body: Dict[str, Any]
     运行时宽容、开发期严格（同 server.py）：未知键忽略 + warning（x- 静默）、
     可选字段 null 视为未提供、约束写在不适用的类型上忽略 + warning。
     """
-    legacy = _legacy_adapter_key_error(body, "/api/capabilities")
-    if legacy:
-        return None, legacy
     adapter = body.get("adapter")
     if not isinstance(adapter, str) or not adapter.strip():
         return None, "字段 adapter 必填且必须是非空字符串"
@@ -318,9 +307,6 @@ class _Handler(BaseHTTPRequestHandler):
         if err:
             return self._bad(err)
         data = body or {}
-        legacy = _legacy_adapter_key_error(data, "/api/talk")
-        if legacy:
-            return self._bad(legacy)
         npc_id = data.get("npc_id")
         if not isinstance(npc_id, str) or not npc_id.strip():
             return self._bad("字段 npc_id 必填且必须是非空字符串")
@@ -386,9 +372,6 @@ class _Handler(BaseHTTPRequestHandler):
         if err:
             return self._bad(err)
         data = body or {}
-        legacy = _legacy_adapter_key_error(data, "/api/action_result")
-        if legacy:
-            return self._bad(legacy)
         npc_id = data.get("npc_id")
         if not isinstance(npc_id, str) or not npc_id.strip():
             return self._bad("字段 npc_id 必填且必须是非空字符串")
@@ -410,9 +393,6 @@ class _Handler(BaseHTTPRequestHandler):
         if err:
             return self._bad(err)
         data = body or {}
-        legacy = _legacy_adapter_key_error(data, "/api/events")
-        if legacy:
-            return self._bad(legacy)
         warnings = unknown_key_warnings(
             data, ("adapter", "save_id", "events"),
             hint="允许的字段：adapter / save_id / events")

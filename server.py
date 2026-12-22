@@ -151,19 +151,6 @@ class Registry:
     def online_adapters(self) -> List[str]:
         return [m for m in self._adapters if self.online(m)]
 
-    def actions(self, adapter: Optional[str]) -> List[dict]:
-        """该适配器声明且在线时的动作清单；离线/未知 → 空（不调用动作）。
-
-        **测试/兼容专用**：生产 `/api/talk` 走 `tool_capabilities()` 的条目级路由，
-        不调用本方法。`adapter=None` 只在恰好一个在线适配器时兜底。
-        """
-        if adapter:
-            return list(self._adapters[adapter]["actions"]) if self.online(adapter) else []
-        online = self.online_adapters()
-        if len(online) == 1:                     # 只有一个在线适配器 → 就是它
-            return list(self._adapters[online[0]]["actions"])
-        return []
-
     def tool_capabilities(self) -> List[dict]:
         """本回合可用的全部动作：所有在线、给了 execute_url 且声明了动作的适配器合并。
 
@@ -196,23 +183,6 @@ class Registry:
                               "execute_url": self._adapters[adapter]["execute_url"]})
                 entries.append(entry)
         return entries
-
-    def execute_url(self, adapter: Optional[str]) -> Optional[str]:
-        """该适配器的执行接口地址（协议 §1）；离线 / 未知 / 没给 → None。
-
-        没给执行接口 = 该适配器没有可执行的动作 —— 动作工具不进 LLM 的工具定义。
-        **测试/兼容专用**：生产 `/api/talk` 走 `tool_capabilities()` 的条目级路由，
-        不调用本方法。`adapter=None` 只在恰好一个在线适配器时兜底。
-        """
-        if adapter:
-            entry = self._adapters.get(adapter)
-            if entry is None or not self.online(adapter):
-                return None
-            return entry.get("execute_url")
-        online = self.online_adapters()
-        if len(online) == 1:                     # 只有一个在线适配器 → 就是它
-            return self._adapters[online[0]].get("execute_url")
-        return None
 
     def state(self) -> Dict[str, Any]:
         now = time.time()
@@ -264,25 +234,6 @@ def _parse_save_id(raw: Any) -> str:
     return value
 
 
-# 旧字段名（术语统一前）：出现即 400，不留别名、不设弃用期、不静默忽略。
-LEGACY_ADAPTER_KEYS = ("mod",)
-
-
-def _reject_legacy_adapter_key(body: Dict[str, Any], endpoint: str) -> None:
-    """请求体里出现已移除的 `mod` 字段 → 400，提示改用 `adapter`。
-
-    必须在「未知键忽略 + 告警」的宽容口径**之前**调用：旧字段不能被当成
-    未知键静默忽略（那样老适配器会以为一切正常，实际请求语义已变）。
-    """
-    for key in LEGACY_ADAPTER_KEYS:
-        if key in body:
-            raise HTTPException(
-                status_code=400,
-                detail=(f"字段 {key} 已移除：请改用 adapter"
-                        f"（{endpoint} 请求里写 \"adapter\": \"...\"；"
-                        f"旧字段不留别名、不设弃用期）"))
-
-
 def _parse_optional_game(body: Dict[str, Any]) -> Optional[str]:
     """报到请求的可选 `game`（哪个游戏）：只接收 / 记录 / 回显，不参与路由与隔离。
 
@@ -332,8 +283,6 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
     @app.post("/api/capabilities")
     async def capabilities(request: Request):
         body = await json_body(request)
-        # 旧 `mod` 字段：出现即 400（必须先于「未知键忽略」口径）
-        _reject_legacy_adapter_key(body, "/api/capabilities")
         # 未知键 → 忽略 + warning（x- 开头静默）；运行时宽容、开发期严格
         warnings: List[Dict[str, str]] = unknown_key_warnings(
             body, ("adapter", "game", "protocol_version", "execute_url", "actions"),
@@ -457,8 +406,6 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
     @app.post("/api/talk")
     async def talk(request: Request):
         body = await json_body(request)
-        # 旧 `mod` 字段：出现即 400（必须先于「未知键忽略」口径）
-        _reject_legacy_adapter_key(body, "/api/talk")
         # 未知键 → 忽略 + warning：/api/talk 是 SSE，没有 JSON 响应体可带 warnings，
         # 所以只记结构化日志（不改协议；x- 开头静默）
         for w in unknown_key_warnings(
@@ -521,7 +468,7 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
         return StreamingResponse(
             turn.stream_turn(llm=llm, npc_id=npc_id, message=message, persona=persona,
                              observation=observation, capabilities=capabilities,
-                             execute_url=None, adapter=adapter, executor=ctx.executor,
+                             adapter=adapter, executor=ctx.executor,
                              lock=ctx.lock_for(npc_id), pending_actions=ctx.pending_actions,
                              wants_voice=wants_voice, save_id=save_id,
                              store_dir=ctx.store_dir, execute_timeout=execute_timeout,
@@ -541,8 +488,6 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
         2. 没命中（重复回报 / 未知 / 已被 TTL 清掉）→ 仍返回 200，`matched=false`
         """
         body = await json_body(request)
-        # 旧 `mod` 字段：出现即 400（必须先于「未知键忽略」口径）
-        _reject_legacy_adapter_key(body, "/api/action_result")
         npc_id = _require_npc_id(_require_text(body, "npc_id"))
         action = _require_text(body, "action")
         ok = body.get("ok")
@@ -607,8 +552,6 @@ def _routes_events(app: FastAPI, ctx: _GameCtx) -> None:
         数据库异常 → 整批回滚并回明确 5xx，不得假成功。`adapter` 可选，带上即刷新心跳。
         """
         body = await json_body(request)
-        # 旧 `mod` 字段：出现即 400（必须先于「未知键忽略」口径）
-        _reject_legacy_adapter_key(body, "/api/events")
         warnings: List[Dict[str, str]] = unknown_key_warnings(
             body, ("adapter", "save_id", "events"),
             hint="允许的字段：adapter / save_id / events")

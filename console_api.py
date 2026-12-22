@@ -201,8 +201,6 @@ def _routes_llm(router: APIRouter, ctx: _ConsoleCtx) -> None:
         留空 = 用当前生效配置。拉不到也 200 + ok=False ——
         不是所有端点都实现 /models，前端拿 error 回落手输模型名，不是错误路径。
         """
-        if "models" not in ctx.llm_api:
-            raise HTTPException(status_code=404, detail="当前服务未提供模型列表接口（可能是旧版后端）→ 请升级并重启后端；仍可手输模型名继续")
         body = await json_body(request)
         if not isinstance(body, dict):
             raise HTTPException(status_code=400, detail="请求体必须是 JSON 对象")
@@ -223,8 +221,6 @@ def _routes_llm(router: APIRouter, ctx: _ConsoleCtx) -> None:
           · /llm/catalog   = 查**本地目录**里这个模型的底细（窗口/价格/能力）
         两个可以一起用：先从端点拉到 id，再来查档案卡补元数据。
         """
-        if "catalog" not in ctx.llm_api:
-            raise HTTPException(status_code=404, detail="当前服务未提供模型目录接口（可能是旧版后端）→ 请升级并重启后端；仍可手输模型名继续")
         take = max(1, min(int(limit or 60), 200))
         cards = await asyncio.to_thread(ctx.llm_api["catalog"], q, provider, take)
         match = None
@@ -246,8 +242,6 @@ def _routes_llm(router: APIRouter, ctx: _ConsoleCtx) -> None:
         失败返回 200 + ok=False + error：拉不到只是"档案卡过期"，不是故障，
         页面提示一下就好，别当成错误中断用户正在做的事。
         """
-        if "catalog_refresh" not in ctx.llm_api:
-            raise HTTPException(status_code=404, detail="当前服务未提供模型目录接口（可能是旧版后端）→ 请升级并重启后端；仍可手输模型名继续")
         result = await asyncio.to_thread(ctx.llm_api["catalog_refresh"])
         result["catalog"] = await asyncio.to_thread(ctx.llm_api["catalog_status"])
         return result

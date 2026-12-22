@@ -1,8 +1,7 @@
 """术语统一（mod → adapter）的行为契约测试。
 
-覆盖任务书 §3「唯一的行为变化」与 §4 约束：
-  1. 旧 `mod` 字段：四个契约端点请求里出现 `mod` 一律 400，提示改用 `adapter`；
-     不留别名、不设弃用期、**不能静默忽略**（旧字段不会落进「未知键忽略 + 告警」口径）。
+覆盖：
+  1. 旧 `mod` 字段已随兼容代码删除：请求里的 `mod` 按普通未知键处理（忽略 + 告警）。
   2. 报到请求新增可选字段 `game`：只接收、记录并在响应中回显，不参与路由或隔离。
   3. 角色卡元字段 `requires` 只认 `adapter`（旧键 `mod` 已移除）；磁盘上的旧卡靠
      「未知字段原样保留」照常可读，不需要迁移。
@@ -13,68 +12,29 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import pytest
-
-from conftest import ACTIONS, CAPS
+from conftest import CAPS
 
 
-# ── 1. 旧 `mod` 字段一律 400 ────────────────────────────────
+# ── 1. 旧 `mod` 字段按普通未知键处理 ────────────────────────
 
-def test_capabilities_rejects_legacy_mod_field(make_app_client):
-    """报到请求带旧 `mod` 字段 → 400，提示改用 adapter；不带 `adapter` 也不接受旧名。"""
+def test_capabilities_legacy_mod_is_plain_unknown_key(make_app_client):
+    """`mod` 不再被单独拒绝：带 adapter 时忽略并在 warnings 里告警 unknown_key。"""
     client = make_app_client()
     res = client.post("/api/capabilities",
-                      json={**CAPS, "mod": "mygame", "adapter": "mygame"})
-    assert res.status_code == 400
-    detail = res.json()["detail"]
-    assert "mod" in detail and "adapter" in detail
-    # 不能静默忽略：不能因为同时给了 adapter 就放行
-    assert client.get("/api/state").json()["adapters"] == {}
+                      json={**CAPS, "adapter": "mygame", "mod": "mygame"})
+    assert res.status_code == 200
+    codes = {(w["code"], w["path"]) for w in res.json()["warnings"]}
+    assert ("unknown_key", "mod") in codes
+    assert client.get("/api/state").json()["adapters"]["mygame"]["online"] is True
 
 
-def test_capabilities_legacy_mod_only_is_400_not_missing_field(make_app_client):
-    """只给旧 `mod`（不给 `adapter`）→ 仍 400，且报的是「旧字段已移除」而不是「字段必填」。"""
+def test_capabilities_legacy_mod_only_is_missing_adapter(make_app_client):
+    """只给旧 `mod`（不给 `adapter`）→ 400，报的是「字段必填」。"""
     client = make_app_client()
     body = {k: v for k, v in CAPS.items() if k != "adapter"}
     res = client.post("/api/capabilities", json={**body, "mod": "mygame"})
     assert res.status_code == 400
-    assert "已移除" in res.json()["detail"]
-
-
-def test_talk_rejects_legacy_mod_field(tmp_store, write_persona, make_app_client):
-    client = make_app_client()
-    write_persona("cang")
-    res = client.post("/api/talk",
-                      json={"npc_id": "cang", "message": "在吗", "mod": "mygame"})
-    assert res.status_code == 400
     assert "adapter" in res.json()["detail"]
-
-
-def test_action_result_rejects_legacy_mod_field(make_app_client):
-    client = make_app_client()
-    res = client.post("/api/action_result",
-                      json={"npc_id": "cang", "action": "cook", "ok": True,
-                            "call_id": "c1", "mod": "mygame"})
-    assert res.status_code == 400
-    assert "adapter" in res.json()["detail"]
-
-
-def test_events_rejects_legacy_mod_field(make_app_client):
-    client = make_app_client()
-    res = client.post("/api/events",
-                      json={"mod": "sims4", "events": [
-                          {"kind": "to_npc", "npc_id": "cang", "type": "hug",
-                           "summary": "玩家给了你一个拥抱"}]})
-    assert res.status_code == 400
-    assert "adapter" in res.json()["detail"]
-
-
-def test_legacy_mod_is_not_swallowed_as_unknown_key(make_app_client):
-    """旧字段必须先于「未知键忽略 + 告警」被拒绝 —— 不能只告警然后 200。"""
-    client = make_app_client()
-    res = client.post("/api/capabilities", json={**CAPS, "mod": "mygame"})
-    assert res.status_code == 400
-    assert "warnings" not in res.json()      # 400 JSON 只有 detail，没有 warnings 数组
 
 
 # ── 2. 报到新增可选字段 game ────────────────────────────────
@@ -194,13 +154,3 @@ def test_namespace_is_adapter__action(make_app_client):
     names = {c["name"] for c in caps}
     assert "sims4__cook" in names and "weather__cook" in names
     assert not any(n.startswith("mod__") for n in names)
-
-
-@pytest.mark.parametrize("endpoint", ["/api/capabilities", "/api/talk",
-                                      "/api/action_result", "/api/events"])
-def test_all_contract_endpoints_reject_legacy_mod(endpoint, make_app_client):
-    """四个契约端点口径一致：带旧 mod 字段一律 400。"""
-    client = make_app_client()
-    res = client.post(endpoint, json={"mod": "mygame"})
-    assert res.status_code == 400
-    assert "adapter" in res.json()["detail"]

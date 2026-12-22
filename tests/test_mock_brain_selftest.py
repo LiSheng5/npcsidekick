@@ -342,7 +342,7 @@ def test_selftest_passes_against_mock_brain(brain):
     out = res.stdout + res.stderr
 
     assert res.returncode == 0, out
-    assert "汇总：通过 7 / 警告 0 / 失败 0" in out
+    assert "汇总：通过 6 / 警告 0 / 失败 0" in out
     assert "[失败]" not in out
     assert "docs/spec/protocol.md §2.1" in out        # (d) 每条都带规范条目
     assert "docs/spec/protocol.md §3.1" in out
@@ -398,7 +398,7 @@ def test_selftest_passes_against_real_brain(tmp_path):
 
     out = res.stdout + res.stderr
     assert res.returncode == 0, out
-    assert "汇总：通过 7 / 警告 0 / 失败 0" in out
+    assert "汇总：通过 6 / 警告 0 / 失败 0" in out
     # 真实大脑确实登记了这个自测 adapter（副作用可观察）
     assert app.state.registry.online("selftest_ci")
 
@@ -509,7 +509,7 @@ def test_selftest_non_canonical_status_is_warning(brain, raw_status, canonical):
     assert "规范小写" in by_id["b2"]["detail"] and canonical in by_id["b2"]["detail"]
     report = adapter_selftest.render_report(results, brain=base)
     assert "[警告] b2" in report
-    assert "汇总：通过 6 / 警告 1 / 失败 0" in report
+    assert "汇总：通过 5 / 警告 1 / 失败 0" in report
 
 
 def _fake_post_factory(*, caps_warnings=None, exec_warnings=None, events_warnings=None,
@@ -522,9 +522,6 @@ def _fake_post_factory(*, caps_warnings=None, exec_warnings=None, events_warning
     def fake_post(url: str, payload: Dict[str, Any], timeout: float) -> Dict[str, Any]:
         base = {"status": 200, "raw": "", "error": None, "timeout": False, "elapsed": 0.01}
         if url.endswith("/api/capabilities"):
-            if "mod" in payload:            # 旧字段已移除 → 400（a3 检查）
-                return {**base, "status": 400,
-                        "json": {"detail": "字段 mod 已移除：请改用 adapter"}}
             data = {"ok": True, "adapter": payload["adapter"],
                     "game": payload.get("game"),
                     "actions": [a["name"] for a in payload["actions"]],
@@ -663,7 +660,7 @@ def test_selftest_non_canonical_status_is_warning(brain, raw_status, canonical):
     assert "规范小写" in by_id["b2"]["detail"] and canonical in by_id["b2"]["detail"]
     report = adapter_selftest.render_report(results, brain=base)
     assert "[警告] b2" in report
-    assert "汇总：通过 6 / 警告 1 / 失败 0" in report
+    assert "汇总：通过 5 / 警告 1 / 失败 0" in report
 
 
 def _fake_post_factory(*, caps_warnings=None, exec_warnings=None, events_warnings=None,
@@ -676,9 +673,6 @@ def _fake_post_factory(*, caps_warnings=None, exec_warnings=None, events_warning
     def fake_post(url: str, payload: Dict[str, Any], timeout: float) -> Dict[str, Any]:
         base = {"status": 200, "raw": "", "error": None, "timeout": False, "elapsed": 0.01}
         if url.endswith("/api/capabilities"):
-            if "mod" in payload:            # 旧字段已移除 → 400（a3 检查）
-                return {**base, "status": 400,
-                        "json": {"detail": "字段 mod 已移除：请改用 adapter"}}
             data = {"ok": True, "adapter": payload["adapter"],
                     "game": payload.get("game"),
                     "actions": [a["name"] for a in payload["actions"]],

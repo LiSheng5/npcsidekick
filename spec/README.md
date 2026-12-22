@@ -57,9 +57,7 @@ JSON Schema 规范文本要求 ECMA-262 正则，其 `\w` 只认 ASCII —— �
   schema 只约束 `pattern` 是字符串且 ≤ 200 字符、`minLength`/`maxLength` 是非负整数，测试单独断言。
 - **`timeout_seconds`**：动作级可选正数（schema：`number`，`exclusiveMinimum: 0`，可为 `null`）；运行时取
   `min(timeout_seconds, NPC_EXECUTE_TIMEOUT)`，不进 LLM 工具定义。
-- **旧字段 `mod` 已移除**：请求里出现旧 `mod` 字段一律 400（提示改用 `adapter`），不静默忽略；
-  `capabilities.request` / `events.request` 的 schema 用 `not: {"required": ["mod"]}` 同步拒绝。
-  报到请求另有可选 `game`（哪个游戏）：只接收、记录并在响应中回显，不参与任何路由或隔离逻辑。
+- **报到请求的可选 `game`**（哪个游戏）：只接收、记录并在响应中回显，不参与任何路由或隔离逻辑。
   角色卡元字段 `requires` 只认 `adapter`（旧键 `mod` 已移除）；磁盘上已有的旧卡不受影响 ——
   角色卡读取对未知字段一律原样保留、不进提示词、不改写。
 - **旧写法已移除**：动作级 / 参数级出现 `desc` 别名、参数值写成老字符串、`type` 大写或带空白、

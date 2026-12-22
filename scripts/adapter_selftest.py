@@ -238,19 +238,6 @@ def _run_capabilities(brain: str, adapter: str, action: str, execute_url: str,
         "a2", "能力协商：响应含 protocol_version / warnings（{code, path, message}）",
         SPEC_CAPS, not problems, "；".join(problems) if problems else "ok",
     ))
-
-    # a3：旧 `mod` 字段必须 400（不留别名、不静默忽略）
-    legacy = _post_json(brain + "/api/capabilities",
-                        {**payload, "adapter": adapter, "mod": adapter}, timeout)
-    problems = []
-    if legacy["error"]:
-        problems.append(legacy["error"])
-    elif legacy["status"] != 400:
-        problems.append(f"旧 mod 字段应被拒绝（期望 400，实得 {legacy['status']}）")
-    checks.append(_check(
-        "a3", "能力协商：请求带旧 mod 字段 → 400（提示改用 adapter）",
-        SPEC_CAPS, not problems, "；".join(problems) if problems else "ok",
-    ))
     return checks
 
 

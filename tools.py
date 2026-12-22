@@ -13,7 +13,7 @@
 多适配器：`capabilities` 条目由 Registry.tool_capabilities() 合并而来 ——
 `name` 是进 LLM 的工具名（单适配器裸名；多适配器为 `adapter__action`，见 action_tool_name），
 `action` 是发给适配器的原始动作名，`adapter` / `execute_url` 标明路由目标。
-老调用方只传裸声明（name/description/params）+ 回合级 execute_url 时照旧工作。
+动作条目自带的 `execute_url` 是执行接口的唯一来源。
 """
 from __future__ import annotations
 
@@ -78,13 +78,6 @@ def action_tool_name(adapter: str, action: str, namespaced: bool,
             n += 1
         base = candidate
     return base
-
-
-def action_execute_url(action: Optional[Dict[str, Any]],
-                       fallback: Optional[str] = None) -> Optional[str]:
-    """动作条目的执行接口：条目自带优先，缺省回落回合级 execute_url（老调用方兼容）。"""
-    url = (action or {}).get("execute_url") or fallback
-    return url or None
 
 
 # 静默工具：调用完不必再逼模型开口（NPC_SILENT_REMEMBER 开启时可提前收尾）。

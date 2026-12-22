@@ -358,9 +358,6 @@ function usageGroup(title, group, hint) {
 
 /** 总览页的花费一行摘要 —— 明细与重置在「模型」页。 */
 function usageSummaryLine(usage) {
-  if (!usage) {
-    return h('div', { class: 'hint', text: '当前服务未返回 usage 字段（可能是旧版后端）—— 升级并重启后端后可见' })
-  }
   const t = usage.today || {}
   const all = usage.total || {}
   if (!all.calls) {
@@ -383,11 +380,6 @@ function usageSummaryLine(usage) {
  * `onReset` 传进来才显示「重置统计」按钮（只有模型页给，避免总览页误触）。
  */
 function usagePanel(usage, onReset) {
-  if (!usage) {
-    return card(
-      h('div', { class: 'sec-title', text: '花费' }),
-      h('div', { class: 'hint', text: '当前服务未返回 usage 字段（可能是旧版后端）—— 升级并重启后端后可见' }))
-  }
   // 估算口径的免责声明 —— 后端也在 note 里给了，前端只负责显示
   return card(
     h('div', { class: 'card-head' },

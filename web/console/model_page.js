@@ -43,11 +43,7 @@ async function renderModel(view) {
   try {
     cur = await api('/api/llm')
   } catch (e) {
-    // 404 = /api/llm 不可用 —— 直接告诉用户该干嘛，别让他自己猜
-    const tip = e.status === 404
-      ? '当前服务未提供 /api/llm 接口（可能是旧版后端）—— 升级并重启后端后再打开本页'
-      : e.message
-    box.replaceChildren(banner(`加载失败：${tip}`, 'error'))
+    box.replaceChildren(banner(`加载失败：${e.message}`, 'error'))
     return
   }
 
@@ -309,9 +305,7 @@ async function renderModel(view) {
     } else {
       base.readOnly = false
       base.value = urlByMode[mode] || ''
-      base.placeholder = mode === 'preset'
-        ? '后端未下发厂商清单（可能是旧版后端）—— 可直接填官方端点继续，或升级并重启后端'
-        : 'OpenAI 兼容端点，例：http://localhost:11434/v1 或 https://openrouter.ai/api/v1'
+      base.placeholder = 'OpenAI 兼容端点，例：http://localhost:11434/v1 或 https://openrouter.ai/api/v1'
     }
     syncThirdPartyWarn()
   }

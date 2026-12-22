@@ -168,3 +168,15 @@
 - **兼容政策改写**：`docs/compat-policy.md` 精简为几行 —— 维护者是唯一用户，旧写法和旧数据格式可直接删除；
   删本地数据读取路径前先备份并确认数据已迁移；变更记入本文件。原文件里的兼容状态表与历史移除记录不再保留，
   指向这些旧章节的链接（`README.md`、`docs/spec/protocol.md` 与本文件）已修正。
+
+### Removed
+
+- **旧 `mod` 字段的拒绝逻辑**：`server.py` 的 `LEGACY_ADAPTER_KEYS` / `_reject_legacy_adapter_key()` 及其四个
+  调用点、`scripts/mock_brain.py` 的同口径拒绝、`scripts/adapter_selftest.py` 的 a3 检查、
+  `capabilities.request` / `events.request` schema 里的 `not: {"required": ["mod"]}` 与 `spec/README.md` 的说明
+  全部删除。删后请求里的 `mod` 按普通未知键处理（忽略 + 告警 `unknown_key`；`/api/talk` 只记日志）。
+- **`Registry.actions()` / `Registry.execute_url()` 与回合级 `execute_url` 回落**：`tools.action_execute_url()`、
+  `turn.py` 各函数与 `stream_turn` 的 `execute_url` 参数一并删除；动作条目自带的 `execute_url` 是执行接口的唯一来源。
+  相关测试改为测 `tool_capabilities()`。
+- **控制台「可能是旧版后端」提示分支**：`console_api.py` 三个 404 分支与 `web/console/base.js`、
+  `web/console/model_page.js` 的对应提示删除，保留正常的错误处理。
