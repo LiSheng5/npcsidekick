@@ -152,7 +152,7 @@ class BoomProvider(FakeProvider):
 
 # ── 共享常量 / SSE 助手 / 假执行器 ──
 
-# mod 报上来的动作声明（cook / goto / chat）与标准 capabilities 载荷
+# adapter 报上来的动作声明（cook / goto / chat）与标准 capabilities 载荷
 ACTIONS: List[Dict[str, Any]] = [
     {"name": "cook", "description": "用厨房做饭",
      "params": {"dish": {"type": "string", "description": "菜名"}}},
@@ -163,7 +163,7 @@ ACTIONS: List[Dict[str, Any]] = [
                 "topic": {"type": "string", "description": "话题"}}},
 ]
 CAPS: Dict[str, Any] = {
-    "mod": "mygame",
+    "adapter": "mygame",
     "execute_url": "http://127.0.0.1:8766/execute",
     "protocol_version": protocol.PROTOCOL_VERSION,
     "actions": list(ACTIONS),

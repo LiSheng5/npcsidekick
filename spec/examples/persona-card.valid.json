@@ -40,7 +40,7 @@
     "村落"
   ],
   "requires": {
-    "mod": "sims4",
+    "adapter": "sims4",
     "protocol": ">=1.0"
   }
 }

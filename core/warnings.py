@@ -7,11 +7,11 @@ warning 形如 `{"code": str, "path": str, "message": str}`：
     顶层键就是键名本身）
   · `message` —— 给人看的一句说明
 
-总方向是「运行时宽容、开发期严格」：大脑对 mod 的小偏差尽量放行，并把偏差写进
-响应里的 `warnings` 数组；`scripts/mod_selftest.py` 默认把非空 warnings 当失败，
+总方向是「运行时宽容、开发期严格」：大脑对适配器的小偏差尽量放行，并把偏差写进
+响应里的 `warnings` 数组；`scripts/adapter_selftest.py` 默认把非空 warnings 当失败，
 开发期照样抓得到。
 
-以 `x-` 开头的键是 mod 私有元数据（如 `x-category` / `x-cooldown`）：静默忽略、不告警。
+以 `x-` 开头的键是适配器私有元数据（如 `x-category` / `x-cooldown`）：静默忽略、不告警。
 """
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ def make_warning(code: str, path: str, message: str) -> Dict[str, str]:
 
 
 def is_private_key(key: Any) -> bool:
-    """以 `x-` 开头的键是 mod 私有元数据：静默忽略、不告警。"""
+    """以 `x-` 开头的键是适配器私有元数据：静默忽略、不告警。"""
     return isinstance(key, str) and key.startswith("x-")
 
 
@@ -45,7 +45,7 @@ def unknown_key_warnings(raw: Dict[str, Any], allowed: Iterable[str], *,
     """未知键 → 忽略 + 告警（code `unknown_key`）；`x-` 开头的键静默忽略。
 
     `raw` 的键序即告警顺序（dict 保序）；`prefix` 是所在位置的路径前缀；
-    `hint` 附在 message 末尾（例如「允许的字段：…」），帮 mod 作者一眼改对。
+    `hint` 附在 message 末尾（例如「允许的字段：…」），帮适配器作者一眼改对。
     """
     allowed_set = set(allowed)
     out: List[Dict[str, str]] = []

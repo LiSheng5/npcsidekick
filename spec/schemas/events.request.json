@@ -4,10 +4,11 @@
   "description": "玩家行为库写入（整批原子：任何一条非法 → 400，整批不落库）。含 to_npc（玩家对这个 NPC 发起）与 by_player（一般行为）两种条目。phase 可选（started / finished / interrupted / failed，缺省 started；不同 phase 不合并）。运行时宽容、开发期严格：label 超过 8 字符截断到 8 字符并在响应 warnings 里告警 label_truncated；顶层未知键忽略 + 告警（x- 开头静默）；可选字段 null 视为未提供。服务端附加约束（JSON Schema 表达不了，见 spec/README.md）：detail 以 ensure_ascii=False 序列化成 UTF-8 后不超过 4096 字节；witnesses 服务端按首次出现去重（保序）。",
   "type": "object",
   "required": ["events"],
+  "not": {"required": ["mod"]},
   "properties": {
-    "mod": {
+    "adapter": {
       "type": ["string", "null"],
-      "description": "mod 标识（可选，带上即刷新心跳）；缺省或空白 → game 取 default"
+      "description": "适配器标识（可选，带上即刷新心跳）；缺省或空白 → game 取 default"
     },
     "save_id": {"$ref": "#/$defs/saveId"},
     "events": {

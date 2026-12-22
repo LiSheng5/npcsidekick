@@ -38,7 +38,7 @@ def cook_event(**kw):
     return ev
 
 
-SIMS4_PAYLOAD = {"mod": "sims4", "events": [hug_event(), cook_event()]}
+SIMS4_PAYLOAD = {"adapter": "sims4", "events": [hug_event(), cook_event()]}
 
 
 def last_user_content(provider, call: int = 0) -> str:
@@ -84,7 +84,7 @@ def test_post_events_merge_counted(tmp_store, make_app_client):
     ({"events": "不是数组"}, False),
     ({"events": []}, False),                                    # 空批次
     ({"events": [hug_event()] * 51}, False),                    # 超过 50 条
-    ({"mod": 123, "events": [hug_event()]}, False),             # mod 类型错
+    ({"adapter": 123, "events": [hug_event()]}, False),             # adapter 类型错
     ({"events": [{"kind": "to_npc"}]}, True),                   # 缺 npc_id/type/summary
     ({"events": [dict(hug_event(), summary="")]}, True),
     ({"events": [dict(hug_event(), summary="x" * 201)]}, True),
@@ -120,7 +120,7 @@ def test_post_events_warns_on_label_truncation_and_unknown_keys(tmp_store,
                                                                make_app_client):
     """顶层未知键与 label 截断都放行，并在响应 warnings 里告警（x- 静默）。"""
     client = make_app_client()
-    payload = {"mod": "sims4", "extra": 1, "x-note": "private",
+    payload = {"adapter": "sims4", "extra": 1, "x-note": "private",
                "events": [dict(hug_event(), label="超过八个字符的名字")]}
     res = client.post("/api/events", json=payload)
 
@@ -136,7 +136,7 @@ def test_post_events_warns_on_label_truncation_and_unknown_keys(tmp_store,
 def test_post_events_phase_roundtrip_and_no_cross_phase_merge(tmp_store, make_app_client):
     """phase 可写可读；同 type/merge_key 但 phase 不同 → 不合并。"""
     client = make_app_client()
-    payload = {"mod": "sims4", "events": [
+    payload = {"adapter": "sims4", "events": [
         dict(hug_event(), type="hug", phase="started"),
         dict(hug_event(), type="hug", phase="finished"),
         dict(cook_event(), type="cook", phase="finished"),
@@ -153,7 +153,7 @@ def test_post_events_phase_roundtrip_and_no_cross_phase_merge(tmp_store, make_ap
 def test_post_events_phase_roundtrip_and_no_cross_phase_merge(tmp_store, make_app_client):
     """phase 可写可读；同 type/merge_key 但 phase 不同 → 不合并。"""
     client = make_app_client()
-    payload = {"mod": "sims4", "events": [
+    payload = {"adapter": "sims4", "events": [
         dict(hug_event(), type="hug", phase="started"),
         dict(hug_event(), type="hug", phase="finished"),
         dict(cook_event(), type="cook", phase="finished"),
@@ -180,14 +180,14 @@ def test_post_events_db_error_returns_500(tmp_store, make_app_client, monkeypatc
     assert "写入失败" in res.json()["detail"]
 
 
-def test_post_events_mod_field_touches_heartbeat(tmp_store, make_app_client):
+def test_post_events_adapter_field_touches_heartbeat(tmp_store, make_app_client):
     client = make_app_client(heartbeat_timeout_override=0.5)
     client.post("/api/capabilities", json=CAPS)
     registry = client.app.state.registry
     time.sleep(0.6)                                    # 心跳超时 → 离线
     assert registry.online("mygame") is False
 
-    client.post("/api/events", json={"mod": "mygame", "events": [hug_event()]})
+    client.post("/api/events", json={"adapter": "mygame", "events": [hug_event()]})
 
     assert registry.online("mygame") is True           # POST /api/events 捎带的心跳
 
@@ -241,11 +241,11 @@ def test_get_events_rejects_traversal_npc_id(tmp_store, make_app_client):
 def test_get_events_filters_game_and_save_id(tmp_store, make_app_client):
     """调试查询支持可选 game / save_id 过滤（与 events.list_events 口径一致）；不给则不过滤。"""
     client = make_app_client()
-    client.post("/api/events", json={"mod": "sims4", "save_id": "slot1",
+    client.post("/api/events", json={"adapter": "sims4", "save_id": "slot1",
                                      "events": [hug_event(merge_key="a")]})
-    client.post("/api/events", json={"mod": "sims4", "save_id": "slot2",
+    client.post("/api/events", json={"adapter": "sims4", "save_id": "slot2",
                                      "events": [hug_event(merge_key="b")]})
-    client.post("/api/events", json={"mod": "other", "save_id": "slot1",
+    client.post("/api/events", json={"adapter": "other", "save_id": "slot1",
                                      "events": [hug_event(merge_key="c")]})
 
     def keys(**params):
@@ -524,7 +524,7 @@ def test_end_to_end_sims4_event_tool_and_reply(tmp_store, write_persona, make_ap
     assert client.post("/api/events", json=SIMS4_PAYLOAD).status_code == 200
 
     res = client.post("/api/talk", json={"npc_id": "cang", "message": "我刚才在干嘛",
-                                         "mod": "sims4"})
+                                         "adapter": "sims4"})
 
     assert kinds(res)[-1] == "done"
     # 1) 提示词带事件块与目录行

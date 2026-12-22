@@ -11,32 +11,32 @@
 `/api/action_result` 只销账，不写卡。理由：
 
 - `done` / `failed` 的结果已经作为工具消息进入本轮上下文，写卡是重复；
-- mod 常只回「已入队 / 已安排」，若写卡会留下「完成: 已让 NPC 去做 X」这类误导文案，模型会把「已安排」读成「已经做完」；
-- 结果未定的 `running` / `unknown` 更不该落成「已完成」；它们进近况层的「进行中 / 待确认」，等 mod 回报或 TTL 到期只告警。
+- 适配器常只回「已入队 / 已安排」，若写卡会留下「完成: 已让 NPC 去做 X」这类误导文案，模型会把「已安排」读成「已经做完」；
+- 结果未定的 `running` / `unknown` 更不该落成「已完成」；它们进近况层的「进行中 / 待确认」，等适配器回报或 TTL 到期只告警。
 
 ### 1.2 白名单即唯一闸门
 
-- mod 必须在 `/api/capabilities` 声明动作，且提供 `execute_url` 并在心跳超时内在线，动作才可能进 LLM 工具定义；
-- 只有声明过的动作才会被大脑同步转发执行；保留字 `remember` / `recall` / `check_player_log` 永远被过滤，mod 不能用同名动作遮蔽；
+- 适配器必须在 `/api/capabilities` 声明动作，且提供 `execute_url` 并在心跳超时内在线，动作才可能进 LLM 工具定义；
+- 只有声明过的动作才会被大脑同步转发执行；保留字 `remember` / `recall` / `check_player_log` 永远被过滤，适配器不能用同名动作遮蔽；
 - 运行时参数校验开关 `NPC_VALIDATE_ACTION_ARGS` 默认开：不合法调用在执行前被拦下、回灌错误让模型重发；设为 `0` 是回到宽松转发的排障出口。
 
 ### 1.3 两条通道严格分离
 
-- 台词只在 SSE `delta` 帧，逐字增量流给 mod；
-- `action` 帧只是「本回合已执行的动作」的记录（带 `ok` / `status` / `call_id` / 原始 `action` 名 / `mod`），mod 不需要照它做任何事；
+- 台词只在 SSE `delta` 帧，逐字增量流给适配器；
+- `action` 帧只是「本回合已执行的动作」的记录（带 `ok` / `status` / `call_id` / 原始 `action` 名 / `adapter`），适配器不需要照它做任何事；
 - `audio` 帧是可选语音通道（`voice=true` 且装了 `edge-tts`），失败/超时不发帧、纯文本保底；
 - 请求级错误（字段非法、角色卡缺失等）返回 400 JSON，不是 SSE —— 别把错误当流解析。
 
-### 1.4 多 mod 命名兼容与路由
+### 1.4 多适配器命名兼容与路由
 
-- 单 mod 回合用裸动作名（兼容老 mod）；多 mod 用 `mod__action` 命名空间，同名动作可共存；
-- 发给 mod 的 `action` 始终是原始声明名，mod 无需理解命名空间；路由信息（`mod` / `execute_url`）随动作条目携带；
-- `/api/talk` 的 `mod` 只用于心跳与事件按 `game` 过滤，不限定动作范围；事件查询同理。
+- 单适配器回合用裸动作名（兼容老适配器）；多适配器用 `adapter__action` 命名空间，同名动作可共存；
+- 发给适配器的 `action` 始终是原始声明名，适配器无需理解命名空间；路由信息（`adapter` / `execute_url`）随动作条目携带；
+- `/api/talk` 的 `adapter` 只用于心跳与事件按 `game` 过滤，不限定动作范围；事件查询同理。
 
 ### 1.5 玩家行为库是事实资料，不替代长期记忆
 
 - `world_events` 只提供「发生了什么」的事实；是否值得记入记忆卡仍由模型通过 `remember` 判断；
-- 可见性在 SQL 层过滤（`by_player` 只看 `public` 或自己是目击者），AI 不能全知；`witnesses=[]` 是合法的保守结果；「不轻易标 `public`」是 Sims 4 mod 的约定（见 [mod 作者指南](mod-guide.md#64-sims-4-约定可见性与-public)）；
+- 可见性在 SQL 层过滤（`by_player` 只看 `public` 或自己是目击者），AI 不能全知；`witnesses=[]` 是合法的保守结果；「不轻易标 `public`」是 Sims 4 适配器的约定（见 [适配器作者指南](adapter-guide.md#64-sims-4-约定可见性与-public)）；
 - 旧库（`npc_interactions` / `player_acts` / `act_witnesses`）自动迁移前先 SQLite backup 到 `events.db.bak`，失败整体回滚。
 
 ### 1.6 其他实现取向
@@ -80,7 +80,7 @@
 | `llm_fallback` | 是否走了角色卡 `rules` 兜底 |
 | `summarized` | 本回合是否启动了后台摘要（不代表已跑完） |
 | `ended_early` | 是否提前收尾（一轮里只有 `remember` 且台词已出 → 当场收尾） |
-| `fast_ack` | 是否先跑了快回复段（仅 `NPC_FAST_ACK` 开启且 mod 在线并声明了动作时可能为 true） |
+| `fast_ack` | 是否先跑了快回复段（仅 `NPC_FAST_ACK` 开启且适配器在线并声明了动作时可能为 true） |
 | `no_dialogue` | 是否一句台词都没产出 |
 | `tools` | 每次工具调用 `{name, kind, ok, status, ms}`；`kind` 取 `action` / `memory` / `log`（`check_player_log`） |
 | `tokens` | `{system, history, state, user, tools, total}` + 实际注入事件块时的 `events`（本地估算口径；`tools` = 工具定义，已计入压缩触发估算） |
@@ -93,7 +93,7 @@
 ## 4. 目录结构
 
 ```
-server.py       HTTP 服务：mod 契约端点（capabilities / talk / action_result / events）+ 应用装配
+server.py       HTTP 服务：适配器契约端点（capabilities / talk / action_result / events）+ 应用装配
 turn.py         回合主体：LLM ↔ 工具多轮循环（产出 SSE 帧 + 回合 trace + 动作同步转发）
 context.py      上下文分层装配（纯函数，可单测）
 memory.py       记忆卡：条目 + 相关度检索 + replaces 更新（支持只读 origin）
@@ -103,7 +103,7 @@ tools.py        remember / recall / check_player_log + 动作工具定义（白�
 pending.py      待定动作登记（长动作回报对账）
 tts.py          语音合成（edge-tts，可选依赖）
 http_util.py    HTTP 层共享小工具（请求体解析，游戏面与控制台共用）
-console_api.py  控制台端点（调试面，不属于 mod 契约）
+console_api.py  控制台端点（调试面，不属于适配器契约）
 core/           LLM 接入、配置、角色卡编译、协议常量和日志
   protocol.py            PROTOCOL_VERSION / parse_major（版本协商单一来源）
   anthropic_provider.py  Claude 原生 Messages API（system/工具/思考块协议转换 + prompt 缓存）
@@ -123,11 +123,11 @@ web/console/     本地控制台（零构建，普通 <script> 按顺序加载�
   index.html / styles.css
   base.js / graph.js / app.js
   model_page.js   模型页（配置向导 + 模型档案卡 + 成本面板）
-  pages/*.js      各页面：overview / mods / memory / chat / play / personas
+  pages/*.js      各页面：overview / adapters / memory / chat / play / personas
 scripts/         工具与验证脚本（均不参与运行时）：
   export_openapi.py           从 FastAPI 导出 spec/openapi.json（端点快照）
-  mock_brain.py               不依赖 LLM 的最小大脑（mod 作者联调）
-  mod_selftest.py             mod 一致性自测（能力协商 / 动作执行 / 事件写入）
+  mock_brain.py               不依赖 LLM 的最小大脑（适配器作者联调）
+  adapter_selftest.py             适配器一致性自测（能力协商 / 动作执行 / 事件写入）
   manual_checks.py            手测：llm-down / disconnect / uncertain（真实 HTTP）
   prompt_compare.py           提示词前后对比：v4 初版 4 条规矩 vs 现行 6 条
   baseline_trace.py           基线采集：真实 key 跑受控会话，统计 trace 的 p50/p95
@@ -151,9 +151,9 @@ pytest
 覆盖回合循环、上下文分层与预算、记忆检索与 replaces 更新、滚动摘要、近况层、动作去重、pending / call_id 对账、
 玩家行为库（world_events 存储/合并/清理/推送/可见性/game 与 save_id 隔离/旧库迁移/API/check_player_log 工具，含 FakeProvider 端到端）、
 回合 trace、控制台 API、Claude 原生协议转换（消息/工具/思考块/流式事件，全零网络）、协议版本协商、参数归一与快照、
-角色卡元字段与记忆 origin、spec schema/示例校验、mock 大脑与 mod 自测工具等。
+角色卡元字段与记忆 origin、spec schema/示例校验、mock 大脑与适配器自测工具等。
 
-MOD 侧离线测试（不依赖游戏运行时，位于**外部仓库** `D:\模拟人生4——MOD`，不随本库提供）：
+ADAPTER 侧离线测试（不依赖游戏运行时，位于**外部仓库** `D:\模拟人生4——ADAPTER`，不随本库提供）：
 `python test_player_events_offline.py` —— 覆盖事件开关、白名单映射、来源过滤、一次 SI 只报一次、纯 JSON 数据、
 events → talk 串行，以及阶段 4 的 by_player 事件与保守目击者。
 
@@ -162,10 +162,10 @@ events → talk 串行，以及阶段 4 的 by_player 事件与保守目击者�
 ```bash
 python scripts/manual_checks.py llm-down --runs 10    # 不配 LLM 的首帧延迟
 python scripts/manual_checks.py disconnect            # 中途断开 SSE 后的服务端状态
-python scripts/manual_checks.py uncertain --runs 3    # mock Mod 超时 → 不确定（需要真实 key）
+python scripts/manual_checks.py uncertain --runs 3    # mock Adapter 超时 → 不确定（需要真实 key）
 python scripts/export_openapi.py                      # 重新生成 spec/openapi.json（重复生成字节一致）
 python scripts/mock_brain.py --port 8765              # 最小大脑（联调 / 自测）
-python scripts/mod_selftest.py --help                 # mod 一致性自测
+python scripts/adapter_selftest.py --help                 # 适配器一致性自测
 ```
 
 ## 6. 已知差异
@@ -179,18 +179,18 @@ T6 拆分时按「**代码是真相**」把文档改成代码口径并在对应�
 | K2 | **`NPC_PROMPT_CACHE_TTL`**：旧 README 只写 `1h`，代码还认 `1hour` / `3600` | `core/anthropic_provider.py:885` | **已补全**于 [配置参考 §1](reference/config.md#1-环境变量全表) |
 | K3 | **记忆条目字段**：旧 README 写死 `{id, content, importance, category, created_at}`；实际 `_normalize_entry` **保留一切未知字段**、只丢 `pinned`（这是 T3 能安全加 `origin` 的前提） | `memory.py:182` 起（`_normalize_entry`） | **已写明**于 [卡片规范 §2.1](spec/cards.md#21-条目字段)「未知字段原样保留」 |
 | K4 | 旧 README 目录结构里 `core/` 只列 2 个文件，实际 19 个（`vendor.py` / `usage_ledger.py` / `paths.py` / `personas.py` / `tokens.py` 等未提） | 旧 `README.md` 目录结构节 | **已补全**于本文 §4 目录结构 |
-| K5 | `/api/capabilities` 会把动作**重建**成 `{name, description, params}`，mod 声明的其它动作级字段**被静默丢弃**（参数级未知键也忽略） | `server.py` capabilities 的 `clean.append(...)`（基线 `server.py:328`） | **已处置（第二轮改为忽略 + 告警）**：第一批收紧曾改为 400；第二轮按「运行时宽容、开发期严格」改为忽略并在响应 `warnings` 告警 `unknown_key`（`x-` 静默），见 [协议规范 §2.1](spec/protocol.md#21-能力协商) 与 [兼容策略 §4.1](compat-policy.md#41-第二轮协议调整被放宽的行为运行时宽容开发期严格) |
-| K6 | 「缺角色卡 → 400」只在游戏面成立；控制台对缺卡回 404（坏了回 400），两套口径旧文档未区分 | 游戏面 `server.py` `load_persona`（基线 `:100-112`） vs 控制台 `console_api.py` `read_persona`（基线 `:98`） | **已分别写明**：[协议规范 §3.2](spec/protocol.md#32-对话端点-post-apitalk)（400 JSON）与 [使用指南 §3](user-guide.md#3-控制台端点调试面不属于-mod-契约)（404/400） |
+| K5 | `/api/capabilities` 会把动作**重建**成 `{name, description, params}`，适配器声明的其它动作级字段**被静默丢弃**（参数级未知键也忽略） | `server.py` capabilities 的 `clean.append(...)`（基线 `server.py:328`） | **已处置（第二轮改为忽略 + 告警）**：第一批收紧曾改为 400；第二轮按「运行时宽容、开发期严格」改为忽略并在响应 `warnings` 告警 `unknown_key`（`x-` 静默），见 [协议规范 §2.1](spec/protocol.md#21-能力协商) 与 [兼容策略 §4.1](compat-policy.md#41-第二轮协议调整被放宽的行为运行时宽容开发期严格) |
+| K6 | 「缺角色卡 → 400」只在游戏面成立；控制台对缺卡回 404（坏了回 400），两套口径旧文档未区分 | 游戏面 `server.py` `load_persona`（基线 `:100-112`） vs 控制台 `console_api.py` `read_persona`（基线 `:98`） | **已分别写明**：[协议规范 §3.2](spec/protocol.md#32-对话端点-post-apitalk)（400 JSON）与 [使用指南 §3](user-guide.md#3-控制台端点调试面不属于适配器契约)（404/400） |
 
 > 另注：动作参数的老字符串写法与 `desc` 别名均已由维护者主动移除（T2 修订；无固定保留期）：报到时只认标准写法
 > `description` 与对象参数，`desc` 或字符串直接 400。当前文档与 `spec/schemas` 均按此现状描述，兼容状态见 [兼容策略](compat-policy.md)。
-> 这是维护者主动移除，不属于「兼容保留」项；取舍理由：后续直接重写 mod，无需为旧写法维持兼容路径。
+> 这是维护者主动移除，不属于「兼容保留」项；取舍理由：后续直接重写适配器，无需为旧写法维持兼容路径。
 > 角色卡、记忆卡等用户本地数据仍保留兼容读取，见 [兼容策略](compat-policy.md)。
 > 能力协商与动作回报的第一批收紧（`protocol_version` 必填、`execute_url`/参数/动作字段严格校验、
 > `call_id` 必填、移除 `note` / `entry` / `legacy` / FIFO 兜底）同属维护者主动移除，清单与取舍理由见
 > [兼容策略 §4](compat-policy.md#4-已发生的移除记录)。
 > 第二轮协议调整（版本仍 `1.0-draft`）把「未知键 400、可选字段 `null` 400、`label` 超长 400」等改为
-> 运行时忽略 / 视为未提供 / 截断并写进响应 `warnings`（`mod_selftest` 默认把非空 `warnings` 当失败），
+> 运行时忽略 / 视为未提供 / 截断并写进响应 `warnings`（`adapter_selftest` 默认把非空 `warnings` 当失败），
 > 另新增事件 `phase`、参数关键字与动作 `timeout_seconds`；见 [兼容策略 §4.1](compat-policy.md#41-第二轮协议调整被放宽的行为运行时宽容开发期严格)。
 
 ## 7. 后续（本步骤明确不做）

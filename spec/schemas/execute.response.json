@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "执行响应（mod 的 execute_url 返回）",
-  "description": "mod 对执行请求的回应。大脑读取 ok / status / note；连不上、超时、非对象回应分别按 failed / unknown / failed 收，绝不假装做成。status 的 enum 保持小写；大脑对大小写/空白宽容（按小写处理），mod_selftest 对非规范小写判 warning。ok:false 会被 mod_selftest 判失败并输出 note。",
+  "title": "执行响应（适配器的 execute_url 返回）",
+  "description": "适配器对执行请求的回应。大脑读取 ok / status / note；连不上、超时、非对象回应分别按 failed / unknown / failed 收，绝不假装做成。status 的 enum 保持小写；大脑对大小写/空白宽容（按小写处理），adapter_selftest 对非规范小写判 warning。ok:false 会被 adapter_selftest 判失败并输出 note。",
   "type": "object",
   "required": ["ok"],
   "properties": {

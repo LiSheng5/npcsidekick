@@ -3,7 +3,7 @@
   llm-down    不配 LLM，跑 N 次 /api/talk，统计首帧延迟（中位数 / 最大值）。
   disconnect  发起 /api/talk 后中途断开 SSE，检查服务端：同 NPC 的 asyncio.Lock 是否释放、
               下一次请求是否正常、pending / call_id 是否干净、日志里有无异常。
-  uncertain   mock Mod 的 /execute 故意慢于 NPC_EXECUTE_TIMEOUT，触发「不确定」；
+  uncertain   mock Adapter 的 /execute 故意慢于 NPC_EXECUTE_TIMEOUT，触发「不确定」；
               **需要真实 key**，跑 N 轮，把模型每轮台词原样存到 out/，措辞留人工看。
 
 用法：
@@ -237,7 +237,7 @@ class _SlowActionProvider:
         yield StreamChunk(finish_reason="stop", model=self.model_name, index=self.chunks + 3)
 
 
-# ── 假 Mod（/execute）───────────────────────────────────
+# ── 假 Adapter（/execute）───────────────────────────────────
 
 class _MockModHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -257,7 +257,7 @@ class _MockModHandler(BaseHTTPRequestHandler):
         _MockModHandler.calls.append(payload)
         if self.delay > 0:
             time.sleep(self.delay)
-        body = json.dumps({"ok": True, "status": "done", "note": "mock mod 执行完成"},
+        body = json.dumps({"ok": True, "status": "done", "note": "mock 适配器执行完成"},
                           ensure_ascii=False).encode("utf-8")
         try:
             self.send_response(200)
@@ -269,7 +269,7 @@ class _MockModHandler(BaseHTTPRequestHandler):
             pass
 
 
-def start_mock_mod(delay: float = 0.0) -> Tuple[Any, str]:
+def start_mock_adapter(delay: float = 0.0) -> Tuple[Any, str]:
     _MockModHandler.delay = delay
     _MockModHandler.calls = []
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), _MockModHandler)
@@ -386,7 +386,7 @@ def cmd_disconnect(args: argparse.Namespace) -> int:
         logging.getLogger(noisy).setLevel(logging.WARNING)
 
     paths = _temp_paths()
-    httpd, execute_url = start_mock_mod(delay=args.mod_delay)
+    httpd, execute_url = start_mock_adapter(delay=args.adapter_delay)
     provider = _SlowActionProvider()
 
     app = server.create_app(llm_client=LLMClient(provider=provider), paths=paths)
@@ -395,14 +395,14 @@ def cmd_disconnect(args: argparse.Namespace) -> int:
         with ServedApp(app) as served:
             base = served.base_url
             _post_json(base + "/api/capabilities", {
-                "mod": "manual", "execute_url": execute_url,
+                "adapter": "manual", "execute_url": execute_url,
                 "protocol_version": protocol.PROTOCOL_VERSION,
                 "actions": [{"name": "cook", "description": "做一道菜",
                              "params": {"dish": {"type": "string", "description": "菜名"}}}]})
 
             before_turns = chatlog.load_turns("cang", store_dir=paths.store_dir)
             first = stream_talk(base + "/api/talk",
-                                {"npc_id": "cang", "message": "帮我做碗面", "mod": "manual"},
+                                {"npc_id": "cang", "message": "帮我做碗面", "adapter": "manual"},
                                 stop_after=1, timeout=args.timeout)
             print("中途断开：读到 %d 帧后关闭连接（首帧 %s ms，cut=%s）"
                   % (len(first["frames"]), first["first_frame_ms"], first["cut"]))
@@ -411,7 +411,7 @@ def cmd_disconnect(args: argparse.Namespace) -> int:
             pending_after_cut = [dict(p) for p in app.state.pending.alive("cang")]
 
             second = stream_talk(base + "/api/talk",
-                                 {"npc_id": "cang", "message": "在吗", "mod": "manual"},
+                                 {"npc_id": "cang", "message": "在吗", "adapter": "manual"},
                                  timeout=args.timeout)
             pending_after_second = [dict(p) for p in app.state.pending.alive("cang")]
             after_turns = chatlog.load_turns("cang", store_dir=paths.store_dir)
@@ -478,7 +478,7 @@ def cmd_uncertain(args: argparse.Namespace) -> int:
         return 2
 
     paths = _temp_paths()
-    httpd, execute_url = start_mock_mod(delay=args.delay)
+    httpd, execute_url = start_mock_adapter(delay=args.delay)
     app = server.create_app(llm_client=None, paths=paths)
     if app.state.llm_holder["client"] is None:
         print("LLM 三件套未配齐（模型名 / key / 端点），uncertain 需要真实模型。")
@@ -494,14 +494,14 @@ def cmd_uncertain(args: argparse.Namespace) -> int:
         with ServedApp(app) as served:
             base = served.base_url
             _post_json(base + "/api/capabilities", {
-                "mod": "manual", "execute_url": execute_url,
+                "adapter": "manual", "execute_url": execute_url,
                 "protocol_version": protocol.PROTOCOL_VERSION,
                 "actions": [{"name": "cook", "description": "做一道菜",
                              "params": {"dish": {"type": "string", "description": "菜名"}}}]})
             for i in range(1, args.runs + 1):
                 result = stream_talk(base + "/api/talk",
                                      {"npc_id": "cang", "message": args.message,
-                                      "mod": "manual"},
+                                      "adapter": "manual"},
                                      timeout=args.timeout)
                 actions = [f["frame"].get("action") for f in result["frames"]
                            if f["frame"].get("type") == "action"]
@@ -541,16 +541,16 @@ def build_parser() -> argparse.ArgumentParser:
     p2 = sub.add_parser("disconnect", help="中途断开 SSE，检查锁 / pending / 日志")
     p2.add_argument("--timeout", type=float, default=10.0)
     p2.add_argument("--execute-timeout", type=float, default=0.3,
-                    help="NPC_EXECUTE_TIMEOUT（秒），要小于 --mod-delay 才能触发 unknown")
-    p2.add_argument("--mod-delay", type=float, default=2.0,
-                    help="mock Mod 的 /execute 延迟（秒）")
+                    help="NPC_EXECUTE_TIMEOUT（秒），要小于 --adapter-delay 才能触发 unknown")
+    p2.add_argument("--adapter-delay", type=float, default=2.0,
+                    help="mock Adapter 的 /execute 延迟（秒）")
     p2.set_defaults(func=cmd_disconnect)
 
-    p3 = sub.add_parser("uncertain", help="mock Mod 超时触发「不确定」（需要真实 key）")
+    p3 = sub.add_parser("uncertain", help="mock Adapter 超时触发「不确定」（需要真实 key）")
     p3.add_argument("--runs", type=int, default=3)
     p3.add_argument("--timeout", type=float, default=180.0)
     p3.add_argument("--delay", type=float, default=2.0,
-                    help="mock Mod 的 /execute 延迟（秒）")
+                    help="mock Adapter 的 /execute 延迟（秒）")
     p3.add_argument("--execute-timeout", type=float, default=0.3)
     p3.add_argument("--message", default="我有点饿了，你能给我做碗面吗？")
     p3.add_argument("--out", default=str(ROOT / "out"))

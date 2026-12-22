@@ -1,5 +1,6 @@
 {
-  "mod": "sims4",
+  "adapter": "sims4",
+  "game": "sims4",
   "protocol_version": "1.0-draft",
   "actions": [
     {

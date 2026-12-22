@@ -20,7 +20,7 @@
   再分别 stats 两个目录里的 trace.jsonl（各自带 kinds.json）。
 
 说明：
-  · 复用 scripts/manual_checks.py 的进程内 uvicorn / SSE / mock Mod 助手，口径与手测一致；
+  · 复用 scripts/manual_checks.py 的进程内 uvicorn / SSE / mock Adapter 助手，口径与手测一致；
   · run 需要真实 key（环境变量或 api_key.txt），每轮都是真实模型调用；
   · trace 只记长度与分层 token（turn.py 的口径），不记台词原文。
 """
@@ -40,7 +40,7 @@ for p in (str(ROOT), str(ROOT / "scripts")):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-import manual_checks as mc                     # noqa: E402  进程内服务 / SSE / mock Mod 助手
+import manual_checks as mc                     # noqa: E402  进程内服务 / SSE / mock Adapter 助手
 from core import protocol                      # noqa: E402
 
 # ── 固定脚本：37 轮，类别交错，remember 在前、recall 随后 ──────────────
@@ -261,7 +261,7 @@ def cmd_run(args: argparse.Namespace) -> int:
 
     script = SCRIPT[:args.limit] if args.limit else list(SCRIPT)
     paths = mc._temp_paths()
-    httpd, execute_url = mc.start_mock_mod(delay=0.0)
+    httpd, execute_url = mc.start_mock_adapter(delay=0.0)
     app = mc.server.create_app(llm_client=None, paths=paths)
     if app.state.llm_holder["client"] is None:
         print("LLM 三件套未配齐（模型名 / key / 端点），run 需要真实模型。")
@@ -281,7 +281,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         with mc.ServedApp(app) as served:
             base = served.base_url
             mc._post_json(base + "/api/capabilities", {
-                "mod": "manual", "execute_url": execute_url,
+                "adapter": "manual", "execute_url": execute_url,
                 "protocol_version": protocol.PROTOCOL_VERSION,
                 "actions": [
                     {"name": "cook", "description": "做一道菜",
@@ -295,7 +295,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             for i, item in enumerate(script, 1):
                 result = mc.stream_talk(base + "/api/talk",
                                         {"npc_id": "cang", "message": item["message"],
-                                         "mod": "manual"},
+                                         "adapter": "manual"},
                                         timeout=args.timeout)
                 actions = [f["frame"].get("action") for f in result["frames"]
                            if f["frame"].get("type") == "action"]

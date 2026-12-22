@@ -1,16 +1,17 @@
-/* 失控NPC Console · 页面：Mod / 能力清单。 */
+/* 失控NPC Console · 页面：适配器 / 能力清单。 */
 'use strict'
-// ── 页面：Mod / 能力清单 ──────────────────────────────────
+// ── 页面：适配器 / 能力清单 ──────────────────────────────────
 
-async function renderMods(view) {
-  view.replaceChildren(pageHead('Mod / 能力清单', '白名单即唯一闸门：只有这里声明过、且给了执行接口的动作，大脑才可能调用'))
+async function renderAdapters(view) {
+  view.replaceChildren(pageHead('适配器 / 能力清单', '白名单即唯一闸门：只有这里声明过、且给了执行接口的动作，大脑才可能调用'))
   const box = h('div', { class: 'mem-list' }, stateBlock('', '加载中…'))
   view.append(box)
 
-  const modName = h('input', { class: 'input narrow', placeholder: 'mod 名，如 mygame' })
+  const adapterName = h('input', { class: 'input narrow', placeholder: '适配器名，如 mygame' })
+  const gameName = h('input', { class: 'input narrow', placeholder: '游戏，如 sims4（可选）' })
   const executeUrl = h('input', {
     class: 'input',
-    placeholder: 'http://127.0.0.1:8766/execute（执行接口；不填 = 该 mod 没有可执行的动作）',
+    placeholder: 'http://127.0.0.1:8766/execute（执行接口；不填 = 该适配器没有可执行的动作）',
   })
   const actionsJson = h('textarea', {
     class: 'input', rows: '6',
@@ -18,19 +19,22 @@ async function renderMods(view) {
   })
   const compose = h('div', { class: 'mem-compose' },
     h('div', { class: 'fld-row' },
-      h('label', { class: 'fld' }, h('span', { text: '模拟报到（POST /api/capabilities）' }), modName),
+      h('label', { class: 'fld' }, h('span', { text: '模拟报到（POST /api/capabilities）' }), adapterName),
+      h('label', { class: 'fld' }, h('span', { text: '游戏（可选）' }), gameName),
       h('button', {
         class: 'btn primary', icon: 'broadcast', text: '报到',
         onclick: async (ev) => {
           try {
             const actions = JSON.parse(actionsJson.value || '[]')
             const info = await api('/api/capabilities')
-            const body = { mod: modName.value.trim(),
+            const body = { adapter: adapterName.value.trim(),
                            protocol_version: info.protocol_version, actions }
+            // game（哪个游戏）：可选，只接收 / 记录 / 回显，不参与路由与隔离
+            if (gameName.value.trim()) body.game = gameName.value.trim()
             if (executeUrl.value.trim()) body.execute_url = executeUrl.value.trim()
             const r = await api('/api/capabilities', { method: 'POST', body })
             const warnings = Array.isArray(r.warnings) ? r.warnings : []
-            const summary = `已登记 ${r.mod}：${r.actions.join(' / ')}`
+            const summary = `已登记 ${r.adapter}${r.game ? `（游戏 ${r.game}）` : ''}：${r.actions.join(' / ')}`
             // 走全局 flash + route()：直接 bannerFlash(box) 会被下面整页重渲染冲掉
             if (warnings.length) {
               const detail = warnings
@@ -52,10 +56,10 @@ async function renderMods(view) {
 
   try {
     const data = await api('/api/capabilities')
-    const mods = Object.entries(data.mods || {})
+    const adapters = Object.entries(data.adapters || {})
     box.replaceChildren(
       compose,
-      ...(mods.length ? mods.map(([name, m]) => card(
+      ...(adapters.length ? adapters.map(([name, m]) => card(
         h('div', { class: 'sec-title' },
           h('span', { class: 'dot', style: m.online ? 'background:var(--green)' : 'background:var(--text-faint)' }),
           ` ${name}　${m.online ? '在线' : '离线（心跳超时 → 不调任何动作）'}　最后心跳 ${fmtAgo(m.last_seen_s_ago)}`),
@@ -67,7 +71,7 @@ async function renderMods(view) {
           h('span', { class: 'k', text: a.name }),
           h('span', { class: 'v', text: `${a.description || ''}${a.params && Object.keys(a.params).length ? `　参数：${Object.entries(a.params).map(([k, v]) => `${k}=${typeof v === 'object' && v !== null ? JSON.stringify(v) : v}`).join('，')}` : ''}` })))))
         : [card(
-            h('div', { class: 'hint', text: `还没有 mod 报到（心跳超时 ${data.heartbeat_timeout_s}s）。上面表单可以模拟一次报到。` }))]))
+            h('div', { class: 'hint', text: `还没有适配器报到（心跳超时 ${data.heartbeat_timeout_s}s）。上面表单可以模拟一次报到。` }))]))
   } catch (e) {
     box.replaceChildren(loadFail(e))
   }

@@ -608,21 +608,21 @@ def test_get_capabilities_view(tmp_store, write_persona, make_app_client):
 
     data = client.get("/api/capabilities").json()
 
-    assert data["mods"]["mygame"]["online"] is True
-    assert data["mods"]["mygame"]["actions"][0]["name"] == "cook"
+    assert data["adapters"]["mygame"]["online"] is True
+    assert data["adapters"]["mygame"]["actions"][0]["name"] == "cook"
     assert data["heartbeat_timeout_s"] == 60.0
 
 
 def test_get_capabilities_empty(tmp_store, write_persona, make_app_client):
     client = make_app_client()
-    assert client.get("/api/capabilities").json()["mods"] == {}
+    assert client.get("/api/capabilities").json()["adapters"] == {}
 
 
 # ── 与游戏面互不干扰 ─────────────────────────────────────
 
 def test_console_router_does_not_shadow_game_endpoints(tmp_store, write_persona,
                                                        make_app_client, make_provider):
-    """调试面新增端点不影响协议四端点（mod 契约不变）。"""
+    """调试面新增端点不影响协议四端点（adapter 契约不变）。"""
     write_persona("cang")
     client = make_app_client(provider=make_provider(turns=[{"text": "嗯。"}]))
 

@@ -1,12 +1,12 @@
 """待定动作登记 —— 结果还没定的动作按 `call_id` 存一张关联表。
 
 同步做完的动作（`status: "done"` / 失败）结果已作为工具消息回到上下文，**不写卡**、不经过这里；本模块只管"还没定论"的：
-  · mod 回 `status: "running"`（协议 §3）→ 登记，等 §4 的 `/api/action_result` 回报
-  · 同步等待超时（不知道 mod 到底做没做）→ 登记，等回报；TTL 到点还没回报就只告警并移除登记
+  · 适配器回 `status: "running"`（协议 §3）→ 登记，等 §4 的 `/api/action_result` 回报
+  · 同步等待超时（不知道适配器到底做没做）→ 登记，等回报；TTL 到点还没回报就只告警并移除登记
 
 关联规则（协议 §4）：
   · 回报必须带 `call_id` → 精确取出（同一 NPC 同名动作并发也不会串）
-  · 不再提供「按 `(npc_id, action)` 取最早一条」的 FIFO 兜底（旧 mod 兼容路径已移除）
+  · 不再提供「按 `(npc_id, action)` 取最早一条」的 FIFO 兜底（旧适配器兼容路径已移除）
 
 存活上限用 `NPC_PENDING_TTL`（秒，默认 120，现读可热切）。纯内存、无锁：
 只在事件循环里同步改，方法内不留 `await`（同一实例挂在 `app.state.pending`）。
@@ -48,9 +48,9 @@ def _norm_params(params: Any) -> str:
 
 
 class PendingActions:
-    """`call_id -> {call_id, npc_id, action, params, mod, state, created_at}`，插入序即 FIFO 序。
+    """`call_id -> {call_id, npc_id, action, params, adapter, state, created_at}`，插入序即 FIFO 序。
 
-    `state`：`running`（mod 已受理、还在做）/ `unknown`（同步等待超时、
+    `state`：`running`（适配器已受理、还在做）/ `unknown`（同步等待超时、
     没收到回应，不确定做没做成）—— 近况层据此把两类**分开写**（「进行中」/「待确认」）。
     """
 
@@ -67,16 +67,16 @@ class PendingActions:
 
     def register(self, call_id: str, npc_id: str, action: str,
                  params: Optional[Dict[str, Any]] = None,
-                 mod: Optional[str] = None,
+                 adapter: Optional[str] = None,
                  state: str = "unknown") -> Dict[str, Any]:
         """登记一条待定动作。同 id 重复登记 = 覆盖。
 
-        `state` = `running`（mod 回了「还在做」）或 `unknown`（同步等待超时）。
+        `state` = `running`（适配器回了「还在做」）或 `unknown`（同步等待超时）。
         """
         info: Dict[str, Any] = {
             "call_id": call_id, "npc_id": npc_id, "action": action,
             "params": dict(params) if isinstance(params, dict) else {},
-            "mod": mod, "state": state, "created_at": time.time(),
+            "adapter": adapter, "state": state, "created_at": time.time(),
         }
         self._items[call_id] = info
         log.info("pending_registered", call_id=call_id, npc_id=npc_id, action=action,
@@ -98,16 +98,16 @@ class PendingActions:
 
     def find_in_flight(self, npc_id: str, action: str,
                        params: Optional[Dict[str, Any]] = None,
-                       mod: Optional[str] = None) -> Optional[Dict[str, Any]]:
+                       adapter: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """同 NPC 下「动作名 + 参数都相同」的在途条目（`running` / `unknown` 都算），没有 → None。
 
         重复动作保护：LLM 自己重发同一动作会生成**新的** `call_id`，
         `call_id` 幂等拦不住，只能按名 + 参（规范化 JSON 比较）识别。只读，不移除。
-        给了 `mod` 就只匹配同一 mod 的条目 —— 多 mod 同名动作（如都有 cook）互不误判。
+        给了 `adapter` 就只匹配同一适配器的条目 —— 多适配器同名动作（如都有 cook）互不误判。
         """
         target = _norm_params(params)
         for info in self.alive(npc_id):
-            if mod is not None and info.get("mod") != mod:
+            if adapter is not None and info.get("adapter") != adapter:
                 continue
             if info["action"] == action and _norm_params(info.get("params")) == target:
                 return info

@@ -2,7 +2,7 @@
 
 口径：
   · 开关默认关；关 = 原行为（第一轮就带工具、不插快回复）；
-  · 开且 mod 在线声明了动作：先跑一段「思考显式关、不带工具」的快回复，台词先于 action 帧到达，
+  · 开且 adapter 在线声明了动作：先跑一段「思考显式关、不带工具」的快回复，台词先于 action 帧到达，
     随后的工具循环带着这句话继续；
   · 没有动作可用 / 快回复失败 → 退回原行为，不拖垮回合。
 """
@@ -35,7 +35,7 @@ async def _run(provider, store_dir, *, capabilities=ACTIONS, execute_url=URL, ex
     async for raw in turn.stream_turn(
             llm=LLMClient(provider=provider), npc_id="shu", message="去做碗面",
             persona=PERSONA, capabilities=capabilities, execute_url=execute_url,
-            mod="mygame", executor=executor or FakeExecutor(), lock=asyncio.Lock(),
+            adapter="mygame", executor=executor or FakeExecutor(), lock=asyncio.Lock(),
             store_dir=store_dir, execute_timeout=lambda: 5.0,
             summary_scheduler=turn.SummaryScheduler()):
         out.append(json.loads(raw.split("data: ", 1)[1]))
@@ -82,7 +82,7 @@ def test_fast_ack_speaks_before_action(tmp_store, monkeypatch):
 
 
 def test_fast_ack_skipped_without_actions(tmp_store, monkeypatch):
-    """mod 没报到 / 没给执行接口：没有动作可决策，不插快回复。"""
+    """adapter 没报到 / 没给执行接口：没有动作可决策，不插快回复。"""
     monkeypatch.setenv("NPC_FAST_ACK", "1")
     provider = FakeProvider(turns=[{"text": "嗯。"}])
     asyncio.run(_run(provider, tmp_store, capabilities=None, execute_url=None))

@@ -1,5 +1,5 @@
 {
-  "mod": "sims4",
+  "adapter": "sims4",
   "save_id": "default",
   "events": [
     {

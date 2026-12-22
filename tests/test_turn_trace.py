@@ -40,7 +40,7 @@ def test_turn_trace_two_tool_calls_records_rounds_and_tools(tmp_store, write_per
     client.post("/api/capabilities", json=CAPS)
 
     res = client.post("/api/talk", json={"npc_id": "cang", "message": "做碗面",
-                                         "mod": "mygame"})
+                                         "adapter": "mygame"})
 
     assert kinds(res)[-1] == "done"
     traces = read_traces(trace_file)
@@ -92,7 +92,7 @@ def test_chatlog_gets_turn_tools_for_console(tmp_store, write_persona, make_app_
     client.post("/api/capabilities", json=CAPS)
 
     res = client.post("/api/talk", json={"npc_id": "cang", "message": "做碗面",
-                                         "mod": "mygame"})
+                                         "adapter": "mygame"})
 
     assert kinds(res)[-1] == "done"
     assistant = chatlog.load_turns("cang", store_dir=tmp_store)[-1]
@@ -116,7 +116,7 @@ def test_turn_trace_tools_tokens_grow_with_actions(tmp_store, write_persona,
     client.post("/api/talk", json={"npc_id": "cang", "message": "在吗"})   # 只有 remember/recall
     client.post("/api/capabilities", json=CAPS)                           # 再声明 3 个动作
     client.post("/api/talk", json={"npc_id": "cang", "message": "在吗",
-                                   "mod": "mygame"})
+                                   "adapter": "mygame"})
 
     first, second = read_traces(trace_file)
     assert first["tokens"]["tools"] > 0
@@ -146,12 +146,12 @@ def test_turn_trace_tools_tokens_follow_changed_params(tmp_store, write_persona,
                           "note": {"type": "string",
                                    "description": "备注：口味轻重、忌口、要不要加辣",
                                    "optional": True}}}
-    client.post("/api/capabilities", json={"mod": "mygame",
+    client.post("/api/capabilities", json={"adapter": "mygame",
                                            "execute_url": CAPS["execute_url"],
                                            "protocol_version": CAPS["protocol_version"],
                                            "actions": [brief]})
     client.post("/api/talk", json={"npc_id": "cang", "message": "在吗"})
-    client.post("/api/capabilities", json={"mod": "mygame",
+    client.post("/api/capabilities", json={"adapter": "mygame",
                                            "execute_url": CAPS["execute_url"],
                                            "protocol_version": CAPS["protocol_version"],
                                            "actions": [verbose]})
@@ -332,7 +332,7 @@ def test_turn_trace_events_tokens_and_log_tool_kind(tmp_store, write_persona,
         {"text": "你在做饭。"},
     ])
     client = make_app_client(provider=provider)
-    client.post("/api/events", json={"mod": "sims4", "events": [
+    client.post("/api/events", json={"adapter": "sims4", "events": [
         {"kind": "to_npc", "npc_id": "cang", "type": "hug_started",
          "summary": "玩家对你发起了拥抱互动"},
         {"kind": "by_player", "type": "cook_started", "label": "开始做饭",

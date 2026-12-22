@@ -1,12 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "POST /api/capabilities 成功响应",
-  "description": "报到成功（200）。warnings 为告警数组（无告警为空数组 []），元素形如 {code, path, message}；服务端对 mod 的小偏差尽量放行并把偏差写进 warnings。",
+  "description": "报到成功（200）。warnings 为告警数组（无告警为空数组 []），元素形如 {code, path, message}；服务端对适配器的小偏差尽量放行并把偏差写进 warnings。game 原样回显请求里的 game（未提供时为 null），不参与任何路由或隔离逻辑。",
   "type": "object",
-  "required": ["ok", "mod", "actions", "protocol_version", "warnings"],
+  "required": ["ok", "adapter", "game", "actions", "protocol_version", "warnings"],
   "properties": {
     "ok": {"const": true},
-    "mod": {"type": "string", "pattern": "\\S"},
+    "adapter": {"type": "string", "pattern": "\\S", "description": "去空白后的适配器标识"},
+    "game": {"type": ["string", "null"], "description": "回显请求里的 game（哪个游戏）；本次不参与任何路由或隔离逻辑"},
     "actions": {
       "type": "array",
       "items": {"type": "string", "pattern": "\\S"},

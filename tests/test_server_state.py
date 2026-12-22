@@ -20,7 +20,7 @@ def test_state_endpoint(tmp_store, write_persona, make_app_client, monkeypatch):
     assert state["model"] == "fake-model"
     assert state["store_dir"] == str(tmp_store)
     assert state["npcs"] == 1
-    assert state["mods"]["mygame"]["online"] is True
+    assert state["adapters"]["mygame"]["online"] is True
     assert state["heartbeat_timeout_s"] == 60.0
     assert state["avatar_max_bytes"] == 2 * 1024 * 1024
     assert "删卡不该连带删记忆" in state["delete_kept_note"]

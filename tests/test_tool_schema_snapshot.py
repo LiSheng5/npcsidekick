@@ -9,7 +9,7 @@
 **例外（有意变更，不在本快照里）**：
   · 老字符串参数写法与 `desc` 别名已移除：capabilities 报到直接 400
   · `description` / `minimum` / `maximum` 这几个键改动前被 `_parse_param_spec` 静默忽略，
-    T2 起开始生效 —— 声明了它们的 mod 的工具定义会变（方向是变好）。见 tests/test_tools.py。
+    T2 起开始生效 —— 声明了它们的 adapter 的工具定义会变（方向是变好）。见 tests/test_tools.py。
 """
 from __future__ import annotations
 

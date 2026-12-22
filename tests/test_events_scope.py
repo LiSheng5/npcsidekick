@@ -89,7 +89,7 @@ def test_game_isolation_and_default_fallback(tmp_store):
                      by_player(merge_key="c", summary="默认 做饭", witnesses=["cang"])],
          now, game="default")
 
-    # 给了 game → 该游戏 + game='default'（旧数据/无 mod 数据），不含别的游戏
+    # 给了 game → 该游戏 + game='default'（旧数据/无 adapter 数据），不含别的游戏
     a = events.select_push("cang", store_dir=tmp_store, now=now + 1, game="gameA")
     assert len(a) == 2
     assert any("A 拥抱" in r["text"] for r in a)
@@ -170,7 +170,7 @@ def cook_event(**kw):
 def test_post_events_scope_fields_and_save_id_validation(tmp_store, make_app_client):
     client = make_app_client()
     res = client.post("/api/events", json={
-        "mod": "sims4", "save_id": "save_01", "events": [hug_event(), cook_event()]})
+        "adapter": "sims4", "save_id": "save_01", "events": [hug_event(), cook_event()]})
     assert res.status_code == 200
     client.post("/api/events", json={"events": [hug_event(merge_key="d")]})   # 全缺省
 
@@ -204,35 +204,35 @@ def test_talk_rejects_invalid_save_id(tmp_store, write_persona, make_app_client)
         assert res.status_code == 400, bad
 
 
-# ── API / 回合链路：推送、目录行、查询工具都按 save_id + mod 过滤 ──
+# ── API / 回合链路：推送、目录行、查询工具都按 save_id + adapter 过滤 ──
 
 def test_talk_scope_filters_push_digest_and_tool(tmp_store, write_persona,
                                                  make_app_client, make_provider):
     write_persona("cang")
     client = make_app_client()
     assert client.post("/api/events", json={
-        "mod": "sims4", "save_id": "s1",
+        "adapter": "sims4", "save_id": "s1",
         "events": [hug_event(summary="s1 的拥抱", merge_key="h1"),
                    cook_event(summary="s1 的做饭", merge_key="c1")]}).status_code == 200
     assert client.post("/api/events", json={
-        "mod": "sims4", "save_id": "s2",
+        "adapter": "sims4", "save_id": "s2",
         "events": [hug_event(summary="s2 的拥抱", merge_key="h2"),
                    cook_event(summary="s2 的做饭", merge_key="c2")]}).status_code == 200
     assert client.post("/api/events", json={
-        "mod": "other", "save_id": "s1",
+        "adapter": "other", "save_id": "s1",
         "events": [hug_event(summary="other 的拥抱", merge_key="h3"),
                    cook_event(summary="other 的做饭", merge_key="c3")]}).status_code == 200
     assert client.post("/api/events", json={
         "events": [hug_event(summary="默认的拥抱", merge_key="h0")]}).status_code == 200
 
-    # 1) mod=sims4 + save_id=s1：推送/目录行/查询工具都只看到 s1 + sims4
+    # 1) adapter=sims4 + save_id=s1：推送/目录行/查询工具都只看到 s1 + sims4
     provider = make_provider(turns=[
         {"text": "", "tool_calls": [{"name": "check_player_log", "arguments": {}}]},
         {"text": "好。"},
     ])
     client = make_app_client(provider=provider)
     res = client.post("/api/talk", json={"npc_id": "cang", "message": "我刚才干嘛了",
-                                         "mod": "sims4", "save_id": "s1"})
+                                         "adapter": "sims4", "save_id": "s1"})
     assert kinds(res)[-1] == "done"
     first_user = [m for m in provider.stream_calls[0]["messages"]
                   if m["role"] == "user"][-1]["content"]
@@ -254,17 +254,17 @@ def test_talk_scope_filters_push_digest_and_tool(tmp_store, write_persona,
     assert delivered[("s1", "other 的拥抱")] is False
     assert delivered[("default", "默认的拥抱")] is False
 
-    # 2) mod=sims4 + save_id 缺省（default）：能看到 game='default' 的旧/无 mod 数据
+    # 2) adapter=sims4 + save_id 缺省（default）：能看到 game='default' 的旧/无 adapter 数据
     p2 = make_provider(turns=[{"text": "嗯。"}])
     client2 = make_app_client(provider=p2)
     res = client2.post("/api/talk", json={"npc_id": "cang", "message": "在吗",
-                                          "mod": "sims4"})
+                                          "adapter": "sims4"})
     assert kinds(res)[-1] == "done"
     user2 = [m for m in p2.stream_calls[0]["messages"] if m["role"] == "user"][-1]["content"]
     assert "默认的拥抱" in user2
     assert "s1 的拥抱" not in user2 and "s2 的拥抱" not in user2
 
-    # 3) 不带 mod + save_id=s1：不按游戏过滤 → s1 里 sims4 与 other 都能看到
+    # 3) 不带 adapter + save_id=s1：不按游戏过滤 → s1 里 sims4 与 other 都能看到
     p3 = make_provider(turns=[{"text": "嗯。"}])
     client3 = make_app_client(provider=p3)
     res = client3.post("/api/talk", json={"npc_id": "cang", "message": "在吗",

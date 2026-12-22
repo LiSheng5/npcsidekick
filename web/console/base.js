@@ -206,9 +206,9 @@ async function refreshGlobals() {
     footModel.title = llm.title || llm.text
   }
   $('#foot-effort').textContent = s ? (s.reasoning_effort || '默认') : '—'
-  const mods = s && s.mods ? Object.keys(s.mods) : []
-  const online = mods.filter((m) => s.mods[m].online)
-  $('#foot-mod').textContent = mods.length ? `${online.length}/${mods.length} 在线` : '未报到'
+  const adapters = s && s.adapters ? Object.keys(s.adapters) : []
+  const online = adapters.filter((m) => s.adapters[m].online)
+  $('#foot-adapter').textContent = adapters.length ? `${online.length}/${adapters.length} 在线` : '未报到'
 }
 
 // ── 通用组件 ──────────────────────────────────────────────

@@ -112,7 +112,7 @@
         "summary": "Get Events"
       },
       "post": {
-        "description": "mod 写入玩家行为事件（Sims 4 用 `\"mod\": \"sims4\"`；数据格式见 docs/spec/protocol.md §4）。\n\n整批原子：任何一条非法 → 400（detail 指明 `events[i].字段`），整批不落库；\n数据库异常 → 整批回滚并回明确 5xx，不得假成功。`mod` 可选，带上即刷新心跳。",
+        "description": "适配器写入玩家行为事件（Sims 4 用 `\"adapter\": \"sims4\"`；数据格式见 docs/spec/protocol.md §4）。\n\n整批原子：任何一条非法 → 400（detail 指明 `events[i].字段`），整批不落库；\n数据库异常 → 整批回滚并回明确 5xx，不得假成功。`adapter` 可选，带上即刷新心跳。",
         "operationId": "post_events_api_events_post",
         "responses": {
           "200": {

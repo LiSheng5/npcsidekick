@@ -521,7 +521,7 @@ def test_whitelist_red_line():
     assert tools.is_action_tool("cook", ACTIONS)
 
 
-def test_offline_mod_gets_memory_tools_only():
+def test_offline_adapter_gets_memory_tools_only():
     defs = _defs_by_name(tools.build_tool_definitions([]))
     assert set(defs) == {"remember", "recall"}
     assert set(_defs_by_name(tools.build_tool_definitions(None))) == {"remember", "recall"}
@@ -610,7 +610,7 @@ def test_run_recall_passes_synonyms(tmp_store):
 
 
 def test_action_tool_is_not_executed(tmp_store):
-    """动作工具不在 tools 里执行 —— 由 server 转发 mod 的 /execute（协议 §3）。"""
+    """动作工具不在 tools 里执行 —— 由 server 转发 adapter 的 /execute（协议 §3）。"""
     res = tools.run_tool("cook", {"dish": "面"}, "cang", capabilities=ACTIONS,
                          store_dir=tmp_store)
 

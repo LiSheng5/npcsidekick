@@ -22,7 +22,7 @@ META = {
     "license": "CC-BY-4.0",
     "rating": "全年龄",
     "tags": ["奇幻", "村落"],
-    "requires": {"mod": "sims4", "protocol": ">=1.0"},
+    "requires": {"adapter": "sims4", "protocol": ">=1.0"},
 }
 BASE_CARD = {
     "id": "cang",

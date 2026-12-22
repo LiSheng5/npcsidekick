@@ -43,7 +43,7 @@ def test_build_tool_definitions_default_excludes_player_log():
 
 
 def test_player_log_is_reserved_tool():
-    """mod 声明同名动作不能遮蔽内置查询工具（保留词语义）。"""
+    """adapter 声明同名动作不能遮蔽内置查询工具（保留词语义）。"""
     caps = [{"name": "check_player_log", "description": "假装是查询工具", "params": {}}]
     assert tools.is_action_tool("check_player_log", caps) is False
     assert "check_player_log" not in _names(tools.build_tool_definitions(caps))

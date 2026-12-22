@@ -2,7 +2,7 @@
 
 动作结果**不写记忆卡**（2026-12-14 用户拍板「全不记」）：回报只把 pending 里那条销掉，
 让它离开近况层的「进行中 / 待确认」。
-`call_id` 必填（非空字符串），旧 mod 的 FIFO 兜底与 `note` 兼容路径均已移除。
+`call_id` 必填（非空字符串），旧 adapter 的 FIFO 兜底与 `note` 兼容路径均已移除。
 """
 
 from __future__ import annotations
@@ -77,7 +77,7 @@ def test_action_result_mismatch_still_resolves_with_warning(tmp_store, write_per
     executor = FakeExecutor(result={"ok": False, "status": "running", "note": ""})
     client = make_app_client(provider=provider, executor=executor)
     client.post("/api/capabilities", json=CAPS)
-    client.post("/api/talk", json={"npc_id": "cang", "message": "做饭", "mod": "mygame"})
+    client.post("/api/talk", json={"npc_id": "cang", "message": "做饭", "adapter": "mygame"})
     call_id = executor.calls[0]["payload"]["call_id"]
     pending = client.app.state.pending
     assert len(pending) == 1
@@ -137,7 +137,7 @@ def test_action_result_call_id_match_does_not_mix_same_action(tmp_store, write_p
     client.post("/api/capabilities", json=CAPS)
 
     for message in ("做点面", "再弄碗汤"):
-        client.post("/api/talk", json={"npc_id": "cang", "message": message, "mod": "mygame"})
+        client.post("/api/talk", json={"npc_id": "cang", "message": message, "adapter": "mygame"})
 
     pending = client.app.state.pending
     first_id = executor.calls[0]["payload"]["call_id"]
@@ -172,7 +172,7 @@ def test_pending_ttl_expiry_clears_without_card(tmp_store, write_persona, make_a
     client = make_app_client(provider=provider, executor=executor)
     client.post("/api/capabilities", json=CAPS)
 
-    client.post("/api/talk", json={"npc_id": "cang", "message": "做饭", "mod": "mygame"})
+    client.post("/api/talk", json={"npc_id": "cang", "message": "做饭", "adapter": "mygame"})
     call_id = executor.calls[0]["payload"]["call_id"]
     assert len(client.app.state.pending) == 1
     assert memory.load_card("cang", store_dir=tmp_store) == []
@@ -203,7 +203,7 @@ def test_action_result_at_ttl_boundary_still_matches(tmp_store, write_persona,
     executor = FakeExecutor(delay=0.5)
     client = make_app_client(provider=provider, executor=executor)
     client.post("/api/capabilities", json=CAPS)
-    client.post("/api/talk", json={"npc_id": "cang", "message": "做饭", "mod": "mygame"})
+    client.post("/api/talk", json={"npc_id": "cang", "message": "做饭", "adapter": "mygame"})
     call_id = executor.calls[0]["payload"]["call_id"]
 
     res = client.post("/api/action_result", json={
@@ -213,11 +213,11 @@ def test_action_result_at_ttl_boundary_still_matches(tmp_store, write_persona,
     assert memory.load_card("cang", store_dir=tmp_store) == []
 
 
-def test_action_result_with_mod_refreshes_heartbeat(tmp_store, write_persona, make_app_client):
-    """回报结果时捎带 mod 也算一次心跳（协议 §1 / 简报 §3）。
+def test_action_result_with_adapter_refreshes_heartbeat(tmp_store, write_persona, make_app_client):
+    """回报结果时捎带 adapter 也算一次心跳（协议 §1 / 简报 §3）。
 
-    场景：mod 执行长动作（>60s 没说话）后回报 —— 不该被判离线，否则大脑不再调动作。
-    口径：只刷新**已报到过**的 mod；不带 mod 不猜是哪一个，心跳不动。
+    场景：adapter 执行长动作（>60s 没说话）后回报 —— 不该被判离线，否则大脑不再调动作。
+    口径：只刷新**已报到过**的 adapter；不带 adapter 不猜是哪一个，心跳不动。
     """
     write_persona("cang")
     client = make_app_client()
@@ -225,19 +225,19 @@ def test_action_result_with_mod_refreshes_heartbeat(tmp_store, write_persona, ma
     registry = client.app.state.registry
 
     def online():
-        return client.get("/api/state").json()["mods"]["mygame"]["online"]
+        return client.get("/api/state").json()["adapters"]["mygame"]["online"]
 
-    registry._mods["mygame"]["last_seen"] = 0.0            # 伪造成很久以前的心跳 = 已离线
+    registry._adapters["mygame"]["last_seen"] = 0.0            # 伪造成很久以前的心跳 = 已离线
     assert online() is False
 
     res = client.post("/api/action_result", json={
-        "npc_id": "cang", "action": "cook", "ok": True, "call_id": "c1", "mod": "mygame"})
+        "npc_id": "cang", "action": "cook", "ok": True, "call_id": "c1", "adapter": "mygame"})
 
     assert res.status_code == 200
-    assert online() is True                               # 回报捎带 mod → 心跳刷新、重新在线
+    assert online() is True                               # 回报捎带 adapter → 心跳刷新、重新在线
 
-    registry._mods["mygame"]["last_seen"] = 0.0
+    registry._adapters["mygame"]["last_seen"] = 0.0
     client.post("/api/action_result", json={
-        "npc_id": "cang", "action": "cook", "ok": True, "call_id": "c2"})   # 不带 mod
+        "npc_id": "cang", "action": "cook", "ok": True, "call_id": "c2"})   # 不带 adapter
 
-    assert online() is False                              # 不带 mod 不刷新（不猜是哪个 mod）
+    assert online() is False                              # 不带 adapter 不刷新（不猜是哪个 adapter）

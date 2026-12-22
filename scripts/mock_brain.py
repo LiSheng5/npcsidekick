@@ -1,6 +1,6 @@
-"""Mock 大脑 —— 不依赖 LLM 的最小协议对端，供 mod 作者本地联调 / 自测。
+"""Mock 大脑 —— 不依赖 LLM 的最小协议对端，供适配器作者本地联调 / 自测。
 
-实现 mod 面的四个端点（行为与真实大脑同口径，但**不调用任何 LLM**）：
+实现适配器面的四个端点（行为与真实大脑同口径，但**不调用任何 LLM**）：
   POST /api/capabilities   报到：记录能力清单 / execute_url，按与真实大脑同一口径校验协议版本与动作声明（宽容项写进 warnings）
   POST /api/talk           对话：SSE 四类帧（delta / action / audio / done），台词固定
   POST /api/action_result  动作结果回报：按 call_id 接受并回 `{ok, npc_id, call_id, matched: false}`
@@ -17,8 +17,8 @@
 
 命令行参数：
   --audio          在 /api/talk 的 SSE 里输出占位 audio 帧（默认不出）
-  --call-execute   mod 报到时给了 execute_url → 后台对其发起**一次**样例执行请求
-                   （payload 形状同 execute.request），把回应打到 stdout，供 mod 作者调试
+  --call-execute   适配器报到时给了 execute_url → 后台对其发起**一次**样例执行请求
+                   （payload 形状同 execute.request），把回应打到 stdout，供适配器作者调试
 
 用法：
   python scripts/mock_brain.py --port 8765
@@ -65,7 +65,7 @@ class MockBrainState:
         self.execute_timeout = execute_timeout
         self.reply = reply
         self.lock = threading.Lock()
-        self.mod: Optional[str] = None
+        self.adapter: Optional[str] = None
         self.actions: List[Dict[str, Any]] = []
         self.execute_url: Optional[str] = None
         self.execute_triggered = False
@@ -74,10 +74,10 @@ class MockBrainState:
     def first_action_name(self) -> Optional[str]:
         return str(self.actions[0]["name"]) if self.actions else None
 
-    def trigger_execute_once(self, url: str, mod: str, action: str) -> None:
-        """后台对 mod 的 execute_url 发一次样例执行请求并打印回应（只调一次）。"""
+    def trigger_execute_once(self, url: str, adapter: str, action: str) -> None:
+        """后台对适配器的 execute_url 发一次样例执行请求并打印回应（只调一次）。"""
         payload = {"npc_id": "mock_npc", "action": action, "params": {},
-                   "mod": mod, "call_id": uuid.uuid4().hex}
+                   "adapter": adapter, "call_id": uuid.uuid4().hex}
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         req = Request(url, data=data, method="POST",
                       headers={"Content-Type": "application/json"})
@@ -102,15 +102,23 @@ def _protocol_version_error(raw_version: Any) -> Optional[str]:
     if not isinstance(raw_version, str):
         return (f'字段 protocol_version 必须是字符串（当前大脑协议版本为 '
                 f'{protocol.PROTOCOL_VERSION}）')
-    mod_major = protocol.parse_major(raw_version)
-    if mod_major is None:
+    adapter_major = protocol.parse_major(raw_version)
+    if adapter_major is None:
         return (f'字段 protocol_version 无法解析出主版本号（收到 '
                 f'{raw_version[:80]!r}）；当前大脑协议版本为 '
                 f'{protocol.PROTOCOL_VERSION}')
-    if mod_major != protocol.PROTOCOL_MAJOR:
-        return (f'mod 声明的协议主版本 {mod_major} 与大脑的 '
+    if adapter_major != protocol.PROTOCOL_MAJOR:
+        return (f'适配器声明的协议主版本 {adapter_major} 与大脑的 '
                 f'{protocol.PROTOCOL_MAJOR} 不兼容（大脑协议版本为 '
                 f'{protocol.PROTOCOL_VERSION}）')
+    return None
+
+
+def _legacy_adapter_key_error(body: Dict[str, Any], endpoint: str) -> Optional[str]:
+    """旧 `mod` 字段已移除：出现即 400（与真实大脑同口径，不留别名）。"""
+    if "mod" in body:
+        return (f"字段 mod 已移除：请改用 adapter（{endpoint} 请求里写 "
+                f'"adapter": "..."；旧字段不留别名、不设弃用期）')
     return None
 
 
@@ -121,16 +129,24 @@ def _validate_capabilities(body: Dict[str, Any]
     运行时宽容、开发期严格（同 server.py）：未知键忽略 + warning（x- 静默）、
     可选字段 null 视为未提供、约束写在不适用的类型上忽略 + warning。
     """
-    mod = body.get("mod")
-    if not isinstance(mod, str) or not mod.strip():
-        return None, "字段 mod 必填且必须是非空字符串"
-    mod = mod.strip()
+    legacy = _legacy_adapter_key_error(body, "/api/capabilities")
+    if legacy:
+        return None, legacy
+    adapter = body.get("adapter")
+    if not isinstance(adapter, str) or not adapter.strip():
+        return None, "字段 adapter 必填且必须是非空字符串"
+    adapter = adapter.strip()
+    # game（哪个游戏）：可选；只接收 / 回显，不参与任何路由或隔离逻辑
+    raw_game = body.get("game")
+    if raw_game is not None and not isinstance(raw_game, str):
+        return None, "字段 game 必须是字符串（不写表示未提供）"
+    game = raw_game.strip() if isinstance(raw_game, str) and raw_game.strip() else None
     version_problem = _protocol_version_error(body.get("protocol_version"))
     if version_problem:
         return None, version_problem
     warnings = unknown_key_warnings(
-        body, ("mod", "protocol_version", "execute_url", "actions"),
-        hint="允许的字段：mod / protocol_version / execute_url / actions")
+        body, ("adapter", "game", "protocol_version", "execute_url", "actions"),
+        hint="允许的字段：adapter / game / protocol_version / execute_url / actions")
     raw_url = body.get("execute_url")
     url: Optional[str] = None
     if raw_url is not None:
@@ -188,7 +204,8 @@ def _validate_capabilities(body: Dict[str, Any]
             entry["timeout_seconds"] = action["timeout_seconds"]
         clean.append(entry)
     return {
-        "ok": True, "mod": mod, "actions": [a["name"] for a in clean],
+        "ok": True, "adapter": adapter, "game": game,
+        "actions": [a["name"] for a in clean],
         "protocol_version": protocol.PROTOCOL_VERSION, "warnings": warnings,
     }, None
 
@@ -240,14 +257,14 @@ class _Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:                  # noqa: N802 - BaseHTTPRequestHandler 约定
         path = urlparse(self.path).path
         if path == "/api/state":
-            mods: Dict[str, Any] = {}
-            if self.state.mod:
-                mods[self.state.mod] = {
+            adapters: Dict[str, Any] = {}
+            if self.state.adapter:
+                adapters[self.state.adapter] = {
                     "online": True,
                     "actions": len(self.state.actions),
                     "execute_url": self.state.execute_url,
                 }
-            self._send_json(200, {"ok": True, "mock": True, "mods": mods,
+            self._send_json(200, {"ok": True, "mock": True, "adapters": adapters,
                                   "protocol_version": protocol.PROTOCOL_VERSION})
             return
         self._send_json(404, {"detail": f"mock 大脑未实现 GET {path}"})
@@ -276,13 +293,13 @@ class _Handler(BaseHTTPRequestHandler):
         if problem:
             return self._bad(problem)
         state = self.state
-        mod = result["mod"]
+        adapter = result["adapter"]
         raw_url = (body or {}).get("execute_url")
         url = raw_url.strip() if isinstance(raw_url, str) else None
         actions = [dict(a) for a in ((body or {}).get("actions") or [])]
         # 存档 / 同步状态（存进 state 供 talk 的 action 帧与 --call-execute 用）
         with state.lock:
-            state.mod = mod
+            state.adapter = adapter
             state.actions = actions
             state.execute_url = url
             trigger = bool(state.call_execute and state.execute_triggered is False
@@ -293,30 +310,33 @@ class _Handler(BaseHTTPRequestHandler):
         if trigger and url:
             # 回复已写出，再在后台触发一次执行调用（不阻塞报到响应）
             threading.Thread(target=state.trigger_execute_once,
-                             args=(url, mod, str(actions[0].get("name", "ping"))),
+                             args=(url, adapter, str(actions[0].get("name", "ping"))),
                              daemon=True).start()
 
     def _talk(self) -> None:
         body, err = self._read_json()
         if err:
             return self._bad(err)
-        npc_id = (body or {}).get("npc_id")
+        data = body or {}
+        legacy = _legacy_adapter_key_error(data, "/api/talk")
+        if legacy:
+            return self._bad(legacy)
+        npc_id = data.get("npc_id")
         if not isinstance(npc_id, str) or not npc_id.strip():
             return self._bad("字段 npc_id 必填且必须是非空字符串")
-        message = (body or {}).get("message")
+        message = data.get("message")
         if not isinstance(message, str) or not message.strip():
             return self._bad("字段 message 必填且必须是非空字符串")
         # 未知键与真实大脑同口径：忽略；/api/talk 是 SSE 没有 JSON 响应体，告警只打到 stderr
-        data = body or {}
         for w in unknown_key_warnings(
-                data, ("npc_id", "message", "observation", "mod", "save_id",
+                data, ("npc_id", "message", "observation", "adapter", "save_id",
                        "channel", "voice"),
-                hint="允许的字段：npc_id / message / observation / mod / save_id / channel / voice"):
+                hint="允许的字段：npc_id / message / observation / adapter / save_id / channel / voice"):
             print(f"[mock_brain] request_warning endpoint=/api/talk code={w['code']} "
                   f"path={w['path']} message={w['message']}", file=sys.stderr, flush=True)
         # 可选字段与真实大脑同口径：不写 / null 用默认；非 null 必须是标准类型
-        if data.get("mod") is not None and not isinstance(data["mod"], str):
-            return self._bad("字段 mod 必须是字符串（不写表示不带 mod）")
+        if data.get("adapter") is not None and not isinstance(data["adapter"], str):
+            return self._bad("字段 adapter 必须是字符串（不写表示不带 adapter）")
         if data.get("save_id") is not None:
             save_id = data["save_id"]
             if not isinstance(save_id, str) or not events_mod.valid_save_id(save_id.strip()):
@@ -333,7 +353,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-cache")
         self.send_header("X-Accel-Buffering", "no")
-        self.send_header("X-Mod-Heartbeat-Timeout", str(HEARTBEAT_TIMEOUT_S))
+        self.send_header("X-Adapter-Heartbeat-Timeout", str(HEARTBEAT_TIMEOUT_S))
         self.send_header("X-Protocol-Version", protocol.PROTOCOL_VERSION)
         self.end_headers()
 
@@ -347,11 +367,11 @@ class _Handler(BaseHTTPRequestHandler):
         # 结构化通道：已报到过动作 → 固定把第一个动作记为一次已执行（done）
         with state.lock:
             first = state.first_action_name()
-            mod = state.mod
+            adapter = state.adapter
         if first:
             self._sse_frame({"type": "action", "action": {
                 "name": first, "action": first, "params": {}, "ok": True,
-                "status": "done", "call_id": uuid.uuid4().hex, "mod": mod,
+                "status": "done", "call_id": uuid.uuid4().hex, "adapter": adapter,
             }})
 
         # 语音通道：仅 --audio 时输出占位帧（真实大脑要 edge-tts + voice=true）
@@ -366,6 +386,9 @@ class _Handler(BaseHTTPRequestHandler):
         if err:
             return self._bad(err)
         data = body or {}
+        legacy = _legacy_adapter_key_error(data, "/api/action_result")
+        if legacy:
+            return self._bad(legacy)
         npc_id = data.get("npc_id")
         if not isinstance(npc_id, str) or not npc_id.strip():
             return self._bad("字段 npc_id 必填且必须是非空字符串")
@@ -387,12 +410,15 @@ class _Handler(BaseHTTPRequestHandler):
         if err:
             return self._bad(err)
         data = body or {}
+        legacy = _legacy_adapter_key_error(data, "/api/events")
+        if legacy:
+            return self._bad(legacy)
         warnings = unknown_key_warnings(
-            data, ("mod", "save_id", "events"),
-            hint="允许的字段：mod / save_id / events")
-        mod = data.get("mod")
-        if mod is not None and not isinstance(mod, str):
-            return self._bad("字段 mod 必须是字符串")
+            data, ("adapter", "save_id", "events"),
+            hint="允许的字段：adapter / save_id / events")
+        adapter = data.get("adapter")
+        if adapter is not None and not isinstance(adapter, str):
+            return self._bad("字段 adapter 必须是字符串")
         save_id = data.get("save_id")
         if save_id is not None and not isinstance(save_id, str):
             return self._bad("字段 save_id 必须是字符串")
@@ -420,7 +446,7 @@ def make_server(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT, *,
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         description="Mock 大脑：不依赖 LLM 的最小协议对端（实现 capabilities / talk / "
-                    "action_result / events 四个 mod 面端点，台词固定）",
+                    "action_result / events 四个适配器面端点，台词固定）",
         epilog=(
             "与真实大脑的有意差异：\n"
             "  · /api/talk 对任意非空 npc_id 放行（真实大脑缺角色卡回 400；mock 不复刻，"
@@ -437,7 +463,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--audio", action="store_true",
                         help="在 /api/talk 的 SSE 里输出占位 audio 帧（默认不出）")
     parser.add_argument("--call-execute", action="store_true",
-                        help="mod 报到时给了 execute_url → 后台对其发起一次样例执行请求并打印回应")
+                        help="适配器报到时给了 execute_url → 后台对其发起一次样例执行请求并打印回应")
     parser.add_argument("--execute-timeout", type=float, default=5.0,
                         help="--call-execute 调用的等待上限（秒，默认 5）")
     parser.add_argument("--reply", default=DEFAULT_REPLY, help="固定台词（默认「行啊，我这就去办。」）")

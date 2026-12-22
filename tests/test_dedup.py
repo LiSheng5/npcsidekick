@@ -1,10 +1,10 @@
 """重复动作保护 —— 在途（进行中 / 待确认）的同名同参动作不重复下发。
 
 `call_id` 幂等只保护「同一个 `call_id` 被重发」；LLM 自己再调一次同名动作会生成
-**新的** `call_id`，Mod 无从识别。默认策略：动作名 + 参数都相同才拦截
+**新的** `call_id`，Adapter 无从识别。默认策略：动作名 + 参数都相同才拦截
 （参数按规范化 JSON 比较），参数不同 = 新指令（如"再砍 3 根"），正常放行。
 
-被拦截的调用：不发给 mod、不写记忆、不进 action 帧（executed），trace 的 tools 里
+被拦截的调用：不发给 adapter、不写记忆、不进 action 帧（executed），trace 的 tools 里
 `status` 记 `deduped`。
 """
 from __future__ import annotations
@@ -28,12 +28,12 @@ def test_timeout_then_same_action_is_not_resent(tmp_store, write_persona, make_a
     client = make_app_client(provider=provider, executor=executor)
     client.post("/api/capabilities", json=CAPS)
 
-    client.post("/api/talk", json={"npc_id": "cang", "message": "做饭", "mod": "mygame"})
+    client.post("/api/talk", json={"npc_id": "cang", "message": "做饭", "adapter": "mygame"})
     assert len(executor.calls) == 1 and len(client.app.state.pending) == 1
 
-    res = client.post("/api/talk", json={"npc_id": "cang", "message": "再做一次", "mod": "mygame"})
+    res = client.post("/api/talk", json={"npc_id": "cang", "message": "再做一次", "adapter": "mygame"})
 
-    assert len(executor.calls) == 1                    # 重复调用没有发给 mod
+    assert len(executor.calls) == 1                    # 重复调用没有发给 adapter
     tool_msg = provider.stream_calls[-1]["messages"][-1]
     assert tool_msg["role"] == "tool"
     assert "没有重复下达" in tool_msg["content"]        # LLM 收到"这次没重复下达"的提示
@@ -56,9 +56,9 @@ def test_same_name_different_params_goes_through(tmp_store, write_persona, make_
     client.app.state.pending.register("c1", "cang", "cook", {"dish": "面"}, "mygame",
                                       state="unknown")   # 只有「煮面」在途
 
-    res = client.post("/api/talk", json={"npc_id": "cang", "message": "再煮个汤", "mod": "mygame"})
+    res = client.post("/api/talk", json={"npc_id": "cang", "message": "再煮个汤", "adapter": "mygame"})
 
-    assert len(executor.calls) == 1                    # 煮汤正常下发给 mod
+    assert len(executor.calls) == 1                    # 煮汤正常下发给 adapter
     record = [f["action"] for f in frames(res) if f["type"] == "action"][0]
     assert record["params"] == {"dish": "汤"} and record["status"] == "done"
     assert memory.load_card("cang", store_dir=tmp_store) == []      # 动作结果不写卡
@@ -85,10 +85,10 @@ def test_running_action_also_deduped_with_trace_status(tmp_store, write_persona,
     client = make_app_client(provider=provider, executor=executor)
     client.post("/api/capabilities", json=CAPS)
 
-    client.post("/api/talk", json={"npc_id": "cang", "message": "做饭", "mod": "mygame"})
+    client.post("/api/talk", json={"npc_id": "cang", "message": "做饭", "adapter": "mygame"})
     assert len(client.app.state.pending) == 1          # running 也登记在途
 
-    res = client.post("/api/talk", json={"npc_id": "cang", "message": "好了没", "mod": "mygame"})
+    res = client.post("/api/talk", json={"npc_id": "cang", "message": "好了没", "adapter": "mygame"})
 
     assert len(executor.calls) == 1                    # running 的同名同参照样拦
     assert kinds(res).count("action") == 0

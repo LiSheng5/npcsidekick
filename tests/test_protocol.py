@@ -16,7 +16,7 @@ NEW_ACTIONS = [{"name": "cook", "description": "做饭",
 
 
 def _caps(version="__absent__", actions=None):
-    payload = {"mod": "mygame", "execute_url": "http://127.0.0.1:8766/execute",
+    payload = {"adapter": "mygame", "execute_url": "http://127.0.0.1:8766/execute",
                "actions": list(actions or NEW_ACTIONS)}
     if version != "__absent__":
         payload["protocol_version"] = version
@@ -59,11 +59,11 @@ def test_capabilities_with_compatible_version(write_persona, make_app_client):
 
     assert res.status_code == 200
     data = res.json()
-    assert data["ok"] is True and data["mod"] == "mygame"
+    assert data["ok"] is True and data["adapter"] == "mygame"
     assert data["protocol_version"] == protocol.PROTOCOL_VERSION   # 大脑的版本
     assert data["warnings"] == []
     assert "legacy" not in data
-    assert client.get("/api/state").json()["mods"]["mygame"]["actions"] == 1
+    assert client.get("/api/state").json()["adapters"]["mygame"]["actions"] == 1
 
 
 def test_capabilities_same_major_other_minor_is_compatible(write_persona, make_app_client):
@@ -86,7 +86,7 @@ def test_capabilities_missing_or_null_version_400(write_persona, make_app_client
     assert res.status_code == 400
     detail = res.json()["detail"]
     assert "protocol_version" in detail and protocol.PROTOCOL_VERSION in detail
-    assert "mygame" not in client.get("/api/state").json()["mods"]
+    assert "mygame" not in client.get("/api/state").json()["adapters"]
 
 
 def test_capabilities_incompatible_major_400(write_persona, make_app_client):
@@ -99,7 +99,7 @@ def test_capabilities_incompatible_major_400(write_persona, make_app_client):
     detail = res.json()["detail"]
     assert "2" in detail and str(protocol.PROTOCOL_MAJOR) in detail
     assert protocol.PROTOCOL_VERSION in detail
-    assert "mygame" not in client.get("/api/state").json()["mods"]
+    assert "mygame" not in client.get("/api/state").json()["adapters"]
 
 
 @pytest.mark.parametrize("bad", ["abc", "", "v1.0", 1, {"v": 1}, ["1.0"], True])
@@ -112,7 +112,7 @@ def test_capabilities_unparseable_version_400(write_persona, make_app_client, ba
     assert res.status_code == 400
     detail = res.json()["detail"]
     assert "protocol_version" in detail and protocol.PROTOCOL_VERSION in detail
-    assert "mygame" not in client.get("/api/state").json()["mods"]
+    assert "mygame" not in client.get("/api/state").json()["adapters"]
 
 
 # ── /api/talk：响应头带协议版本 ──────────────────────────
@@ -126,5 +126,5 @@ def test_talk_response_has_protocol_version_header(tmp_store, write_persona, mak
 
     assert res.status_code == 200
     assert res.headers["x-protocol-version"] == protocol.PROTOCOL_VERSION
-    assert res.headers["x-mod-heartbeat-timeout"] == "60.0"   # 既有响应头仍在
+    assert res.headers["x-adapter-heartbeat-timeout"] == "60.0"   # 既有响应头仍在
     assert kinds(res)[-1] == "done"

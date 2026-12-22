@@ -4,15 +4,15 @@
   · remember / recall —— 记忆通道，本模块**直接执行**（memory.py）
   · check_player_log —— 玩家行为记录查询（只读，events.py 按 NPC 可见性过滤），
     服务端保留工具，按回合条件提供（该 NPC 有可见行为时才进工具定义）
-  · 动作工具 —— 由 server **同步转发** mod 的 execute_url 执行（协议 §3）；
+  · 动作工具 —— 由 server **同步转发**适配器的 execute_url 执行（协议 §3）；
     本模块只负责"把声明变成工具定义"，不碰 HTTP
 
-白名单即唯一闸门：只有 mod 在 /api/capabilities 声明过的动作才会
+白名单即唯一闸门：只有适配器在 /api/capabilities 声明过的动作才会
 变成工具定义，LLM 不可能调用未声明的动作。
 
-多 mod：`capabilities` 条目由 Registry.tool_capabilities() 合并而来 ——
-`name` 是进 LLM 的工具名（单 mod 裸名；多 mod 为 `mod__action`，见 action_tool_name），
-`action` 是发给 mod 的原始动作名，`mod` / `execute_url` 标明路由目标。
+多适配器：`capabilities` 条目由 Registry.tool_capabilities() 合并而来 ——
+`name` 是进 LLM 的工具名（单适配器裸名；多适配器为 `adapter__action`，见 action_tool_name），
+`action` 是发给适配器的原始动作名，`adapter` / `execute_url` 标明路由目标。
 老调用方只传裸声明（name/description/params）+ 回合级 execute_url 时照旧工作。
 """
 from __future__ import annotations
@@ -34,7 +34,7 @@ from core.warnings import (CODE_BOUND_IGNORED, join_path, make_warning,
 import events
 import memory
 
-# 记忆/查询工具名（保留字：mod 不能声明同名动作来遮蔽它们）
+# 记忆/查询工具名（保留字：适配器不能声明同名动作来遮蔽它们）
 TOOL_REMEMBER = "remember"
 TOOL_RECALL = "recall"
 TOOL_CHECK_LOG = "check_player_log"
@@ -54,23 +54,23 @@ def _safe_tool_part(text: str) -> str:
     return "x" + hashlib.sha1(str(text).encode("utf-8")).hexdigest()[:6]
 
 
-def action_tool_name(mod: str, action: str, namespaced: bool,
+def action_tool_name(adapter: str, action: str, namespaced: bool,
                      taken: Optional[Set[str]] = None) -> str:
-    """mod 声明的动作 → 进 LLM 的工具名。
+    """适配器声明的动作 → 进 LLM 的工具名。
 
-    - 单 mod（namespaced=False）：裸动作名（老行为，向后兼容）
-    - 多 mod（namespaced=True）：`mod__action` —— 不同 mod 的同名动作可共存
-    - 超长截断并加 6 位哈希（确定性）；与 `taken` 撞名时再加 mod 的 4 位哈希后缀
+    - 单适配器（namespaced=False）：裸动作名（老行为，向后兼容）
+    - 多适配器（namespaced=True）：`adapter__action` —— 不同适配器的同名动作可共存
+    - 超长截断并加 6 位哈希（确定性）；与 `taken` 撞名时再加 adapter 的 4 位哈希后缀
     """
     if namespaced:
-        base = f"{_safe_tool_part(mod)}__{_safe_tool_part(action)}"
+        base = f"{_safe_tool_part(adapter)}__{_safe_tool_part(action)}"
     else:
         base = str(action).strip()
     if len(base) > _TOOL_NAME_MAX:
         digest = hashlib.sha1(base.encode("utf-8")).hexdigest()[:6]
         base = f"{base[:_TOOL_NAME_MAX - 7]}_{digest}"
     if taken is not None and base in taken:
-        digest = hashlib.sha1(str(mod).encode("utf-8")).hexdigest()[:4]
+        digest = hashlib.sha1(str(adapter).encode("utf-8")).hexdigest()[:4]
         candidate = f"{base[:_TOOL_NAME_MAX - 5]}_{digest}"
         n = 2
         while candidate in taken:
@@ -92,7 +92,7 @@ def action_execute_url(action: Optional[Dict[str, Any]],
 # check_player_log 不是静默工具：占用工具轮数，调完照常要多跑一轮拿台词。
 _SILENT_TOOLS = frozenset({TOOL_REMEMBER})
 
-# 动作参数的声明形态（mod 报到的 params 值必须是对象）：
+# 动作参数的声明形态（适配器报到的 params 值必须是对象）：
 #   · 对象写法：{type, description, enum, minimum, maximum, optional,
 #               default, examples, minLength, maxLength, pattern,
 #               exclusiveMinimum, exclusiveMaximum}
@@ -109,7 +109,7 @@ _SILENT_TOOLS = frozenset({TOOL_REMEMBER})
 #     · 可选键写 null → 视为未提供（type: null → 默认 string）
 #     · 约束写在不适用的类型上（minimum/maximum/exclusive* 对非数值；
 #       minLength/maxLength/pattern 对非字符串）→ 忽略 + warning bound_ignored
-#     · default / examples 只写进工具定义供模型参考，大脑不替 mod 自动补默认值
+#     · default / examples 只写进工具定义供模型参考，大脑不替适配器自动补默认值
 #     · pattern 防 ReDoS：长度 ≤ 200、静态拒绝反向引用与嵌套量词、
 #       被匹配值 ≤ 256 字符、用 re.fullmatch 整串匹配
 _PARAM_TYPES = frozenset({"string", "integer", "number", "boolean"})
@@ -475,7 +475,7 @@ def _parse_param_spec(value: Any) -> Tuple[Dict[str, Any], bool]:
 
 
 def action_tool_schema(action: Dict[str, Any]) -> ToolSchema:
-    """把 mod 声明的动作变成工具定义（只认 /api/capabilities 报上来的动作）。
+    """把适配器声明的动作变成工具定义（只认 /api/capabilities 报上来的动作）。
 
     描述只认 `description`。params 的值统一是对象
     `{type, description, enum, minimum, maximum, optional, default, examples,
@@ -512,7 +512,7 @@ def declared_action_names(capabilities: Optional[List[dict]]) -> List[str]:
 
 
 def is_action_tool(name: str, capabilities: Optional[List[dict]]) -> bool:
-    """该工具名是不是 mod 声明过的动作。"""
+    """该工具名是不是适配器声明过的动作。"""
     return name in declared_action_names(capabilities)
 
 
@@ -526,7 +526,7 @@ def is_silent_tool(name: str) -> bool:
 
 
 def find_action(name: str, capabilities: Optional[List[dict]]) -> Optional[Dict[str, Any]]:
-    """按名字取 mod 声明的动作定义（validate_action_args 拿它当校验依据）；没声明 → None。"""
+    """按名字取适配器声明的动作定义（validate_action_args 拿它当校验依据）；没声明 → None。"""
     for action in capabilities or []:
         if str((action or {}).get("name", "")).strip() == name:
             return action
@@ -539,10 +539,10 @@ def build_tool_definitions(capabilities: Optional[List[dict]] = None,
 
     固定顺序（remember / recall 恒在前，check_player_log 紧随 recall、动作之前，
     动作按名排序）让工具定义前缀稳定，同一套能力反复出现时利于前缀缓存。
-    capabilities 为空（mod 离线 / 未报到 / 没给执行接口）→ 只给记忆工具（不给动作工具）。
+    capabilities 为空（适配器离线 / 未报到 / 没给执行接口）→ 只给记忆工具（不给动作工具）。
     include_player_log 由调用方（turn 装配段）按 events.digest_info 的可见性决定 ——
     该 NPC 没有任何可见玩家行为时不带查询工具。
-    多 mod 时动作条目已由 Registry 起好不重名的工具名（`mod__action`）；
+    多适配器时动作条目已由 Registry 起好不重名的工具名（`adapter__action`）；
     这里仍按 name 去重（同名取先声明的，白名单口径）。
     """
     tools = [REMEMBER_TOOL.to_openai_function(), RECALL_TOOL.to_openai_function()]
@@ -562,12 +562,12 @@ def build_tool_definitions(capabilities: Optional[List[dict]] = None,
 # 开关 NPC_VALIDATE_ACTION_ARGS（现读可热切，默认开）：
 #   · 缺必填、类型不符、不在枚举内、越出声明边界（minimum / maximum /
 #     exclusiveMinimum / exclusiveMaximum）、字符串长度（minLength / maxLength）或
-#     pattern 不匹配 → 不下发给 mod，回灌错误让模型重发
+#     pattern 不匹配 → 不下发给适配器，回灌错误让模型重发
 #   · integer / number / boolean 接受可无损转换的字符串并转型
 #   · string 接受数字（3 → "3"、2.5 → "2.5"）；bool 与其他类型仍拒绝
 #   · 未声明的多余参数丢弃并记警告，不拒绝
-#   · default / examples 只是给模型看的注解：大脑不替 mod 自动补默认值，
-#     模型没填的可选参数照样不出现在下发给 mod 的 params 里
+#   · default / examples 只是给模型看的注解：大脑不替适配器自动补默认值，
+#     模型没填的可选参数照样不出现在下发给适配器的 params 里
 
 def validate_action_args(action: Dict[str, Any],
                          args: Dict[str, Any]) -> Tuple[Dict[str, Any], Optional[str]]:
@@ -817,9 +817,9 @@ def run_tool(name: str, args: Dict[str, Any], npc_id: str,
         return _run_check_player_log(args, npc_id, started, store_dir, game, save_id)
 
     if is_action_tool(name, capabilities):
-        # 动作执行由 server 同步转发 mod 的 execute_url（协议 §3）；本模块不碰 HTTP
+        # 动作执行由 server 同步转发适配器的 execute_url（协议 §3）；本模块不碰 HTTP
         return _result(name, ToolResultStatus.REJECTED,
-                       error="动作由 server 转发给 mod 执行，本模块不代劳", started=started)
+                       error="动作由 server 转发给适配器执行，本模块不代劳", started=started)
 
     return _result(name, ToolResultStatus.ERROR, error=f"未知工具: {name}", started=started)
 

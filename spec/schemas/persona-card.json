@@ -80,10 +80,10 @@
     "requires": {
       "type": "object",
       "properties": {
-        "mod": {"type": "string"},
+        "adapter": {"type": "string"},
         "protocol": {"type": "string"}
       },
-      "description": "元字段：依赖声明，如 {\"mod\": \"sims4\", \"protocol\": \">=1.0\"}"
+      "description": "元字段：依赖声明，如 {\"adapter\": \"sims4\", \"protocol\": \">=1.0\"}。旧键 mod 已随术语统一移除（不留别名）；磁盘上已有的旧卡不受影响 —— 角色卡读取对未知字段一律原样保留、不进提示词、不改写"
     }
   }
 }

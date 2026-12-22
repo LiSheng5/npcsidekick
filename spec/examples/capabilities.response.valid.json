@@ -1,7 +1,11 @@
 {
   "ok": true,
-  "mod": "sims4",
-  "actions": ["cook", "give"],
+  "adapter": "sims4",
+  "game": "sims4",
+  "actions": [
+    "cook",
+    "give"
+  ],
   "protocol_version": "1.0-draft",
   "warnings": [
     {

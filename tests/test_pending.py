@@ -19,7 +19,7 @@ def test_register_and_resolve_exact():
     info = table.resolve("c2")                          # 按 id 精确取，不吃 FIFO 的亏
 
     assert info["call_id"] == "c2" and info["params"] == {"dish": "汤"}
-    assert info["npc_id"] == "cang" and info["action"] == "cook" and info["mod"] == "mygame"
+    assert info["npc_id"] == "cang" and info["action"] == "cook" and info["adapter"] == "mygame"
     assert info["created_at"] > 0
     assert len(table) == 1
     assert table.resolve("c2") is None                  # 取过就移除（重复回报取不到）

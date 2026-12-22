@@ -32,11 +32,11 @@ uvicorn server:app --host 127.0.0.1 --port 8000
 
 ## 2. 控制台页面
 
-左侧导航（`web/console/app.js` 注册）：**总览 / 模型 / 关系网 / Mod / 能力 / 记忆卡 / 聊天记录 / 试对话 / 角色卡**。
+左侧导航（`web/console/app.js` 注册）：**总览 / 模型 / 关系网 / 适配器 / 能力 / 记忆卡 / 聊天记录 / 试对话 / 角色卡**。
 
 ### 2.1 总览
 
-显示服务器概况：当前模型名、思考档位、NPC 数、记忆总条数、聊天消息总数、心跳超时秒数，以及各 mod 在线状态、
+显示服务器概况：当前模型名、思考档位、NPC 数、记忆总条数、聊天消息总数、心跳超时秒数，以及各适配器在线状态、
 摘要阈值等（数据来自 `GET /api/state` 与 `GET /api/npcs`）。
 
 ### 2.2 模型
@@ -84,9 +84,9 @@ uvicorn server:app --host 127.0.0.1 --port 8000
 控制台会补成合成节点。节点可上传头像（`POST /api/npcs/{npc_id}/avatar`，前端转 data URI 提交，单张上限 2MB，
 落 `avatars/{id}.<ext>`，静态挂在 `/avatars`）。
 
-### 2.5 Mod / 能力
+### 2.5 适配器 / 能力
 
-只读查看已报到 mod 的能力清单与在线状态（`GET /api/capabilities`：每个 mod 的 `online`、`last_seen_s_ago`、`actions`、
+只读查看已报到适配器的能力清单与在线状态（`GET /api/capabilities`：每个适配器的 `online`、`last_seen_s_ago`、`actions`、
 `execute_url`），并提供「模拟报到」表单（直接调 `POST /api/capabilities`，用于没有游戏时调试动作声明与协议响应）。
 
 ### 2.6 记忆卡
@@ -118,9 +118,9 @@ uvicorn server:app --host 127.0.0.1 --port 8000
   不提供写入控件，保存仍走整个 JSON 文本，元字段原样保存。
 - 删除卡只删 `personas/{id}.json`，**记忆卡与聊天记录保留**（重建同名角色卡可接着用）；以 `_` 开头的模板/说明文件不允许删。
 
-## 3. 控制台端点（调试面，不属于 mod 契约）
+## 3. 控制台端点（调试面，不属于适配器契约）
 
-以下端点只供控制台使用（前缀 `/api`），与 [协议规范](spec/protocol.md) 的 mod 契约分开，不属于对外协议：
+以下端点只供控制台使用（前缀 `/api`），与 [协议规范](spec/protocol.md) 的适配器契约分开，不属于对外协议：
 
 | 资源 | 端点 |
 |---|---|

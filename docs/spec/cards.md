@@ -61,7 +61,7 @@
 | `license` | string | 许可协议；角色卡统一使用 `CC-BY-4.0` |
 | `rating` | string | 内容分级 / 适龄提示（如 `全年龄`） |
 | `tags` | string[] | 标签 |
-| `requires` | object | 依赖声明，如 `{"mod": "sims4", "protocol": ">=1.0"}` |
+| `requires` | object | 依赖声明，如 `{"adapter": "sims4", "protocol": ">=1.0"}` |
 
 约定：
 

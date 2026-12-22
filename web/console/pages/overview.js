@@ -10,7 +10,7 @@ async function renderOverview(view) {
     const state = store.state                      // route() 已 refreshGlobals() 拉过 /api/state
     if (!state) throw new Error('服务器状态不可用（/api/state 获取失败）')
     const npcs = await api('/api/npcs')
-    const mods = Object.entries(state.mods || {})
+    const adapters = Object.entries(state.adapters || {})
     const totalMem = npcs.npcs.reduce((a, n) => a + (n.memory_entries || 0), 0)
     const totalMsg = npcs.npcs.reduce((a, n) => a + (n.chat_messages || 0), 0)
     const llm = llmSummary(state)
@@ -34,8 +34,8 @@ async function renderOverview(view) {
         h('div', { class: 'kv' }, h('span', { class: 'k', text: 'LLM 端点' }), h('span', { class: 'v', text: llmEndpointText(state) })),
         h('div', { class: 'kv' }, h('span', { class: 'k', text: '已运行' }),
           h('span', { class: 'v', text: fmtUptime(state.uptime_s), title: `${state.uptime_s}s` })),
-        h('div', { class: 'kv' }, h('span', { class: 'k', text: 'mod' }),
-          h('span', { class: 'v', text: mods.length ? mods.map(([m, v]) => `${m}（${v.online ? '在线' : '离线'}，${v.actions} 动作）`).join('　') : '未报到' }))),
+        h('div', { class: 'kv' }, h('span', { class: 'k', text: '适配器' }),
+          h('span', { class: 'v', text: adapters.length ? adapters.map(([m, v]) => `${m}（${v.online ? '在线' : '离线'}，${v.actions} 动作）`).join('　') : '未报到' }))),
       card(
         h('div', { class: 'sec-title', text: '各 NPC' }),
         npcs.npcs.length

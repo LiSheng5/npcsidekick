@@ -107,3 +107,55 @@
   `scripts/mock_brain.py` 与真实大脑保持同口径；`docs/compat-policy.md` §3.1 / §4.1 / §5 记录本轮放宽行为与建议。
 - **后续事项**：`docs/design-notes.md` §7 记入本轮不做项（`array` / `object` 参数类型、NPC 自主事件与世界事件的事件归属
   `kind`、事件 `merge: false`、动作 `long_running` 提示、参数条件依赖），等第二个游戏适配后再评估。
+
+## [1.0-draft] — 2026-12-22
+
+术语统一：把「接入大脑的程序」从 `mod` 统一改名为「适配器（`adapter`）」。协议版本保持 `1.0-draft`。
+移除流程与取舍理由见 [docs/compat-policy.md §4.2](docs/compat-policy.md#42-术语统一mod--适配器adapter)。
+
+### Changed
+
+- **协议字段改名**（请求 / 响应 / SSE 帧）：`mod` → `adapter`
+
+  | 位置 | 旧 | 新 |
+  |---|---|---|
+  | `POST /api/capabilities` 请求与响应 | `mod` | `adapter` |
+  | `POST /api/talk` 请求 | `mod` | `adapter` |
+  | `POST /api/action_result` 请求 | `mod` | `adapter` |
+  | `POST /api/events` 请求 | `mod` | `adapter` |
+  | 大脑 → `execute_url` 的执行请求体 | `mod` | `adapter` |
+  | SSE `action` 帧记录 | `mod` | `adapter` |
+  | 工具命名空间 | `mod__action` | `adapter__action` |
+  | `POST /api/talk` 响应头 | `X-Mod-Heartbeat-Timeout` | `X-Adapter-Heartbeat-Timeout` |
+  | `GET /api/state` / 控制台 `GET /api/capabilities` | `mods` | `adapters` |
+  | 环境变量 | `NPC_MOD_HEARTBEAT_TIMEOUT` | `NPC_ADAPTER_HEARTBEAT_TIMEOUT` |
+  | 角色卡元字段 `requires` | `mod` | `adapter` |
+
+- **报到新增可选字段 `game`**（哪个游戏），与 `adapter`（哪个接入实现）分开：本次**只接收、记录并在响应中回显**，
+  不参与任何路由或隔离逻辑。示例：`{"game": "sims4", "adapter": "sims4", ...}`。
+  不写 / `null` / 空白串 = 未提供（回显 `null`）；非 `null` 非字符串 → 400。
+- **文件改名**：`docs/mod-guide.md` → `docs/adapter-guide.md`；`scripts/mod_selftest.py` → `scripts/adapter_selftest.py`
+  （CLI 参数 `--mod` → `--adapter`）；`web/console/pages/mods.js` → `adapters.js`（控制台路由 `#/mods` → `#/adapters`）；
+  `tests/test_multi_mod.py` → `tests/test_multi_adapter.py`。
+- **文档与界面文案**：中文统一用「适配器」；协议标题改为「适配器 ↔ 大脑」；`docs/spec/protocol.md` §0 新增术语表
+  （游戏 / 游戏 mod / 适配器 / 大脑）；适配器开发指南开头加「如果你在写游戏 mod 来接入大脑，看的就是这篇。」
+- **自测工具新增检查项 a3**：`scripts/adapter_selftest.py` 现在会发一个带旧 `mod` 字段的报到请求，
+  断言大脑回 400（通过数由 6 变 7）。
+- **机器可读规范同步**：`spec/schemas/*.json`、`spec/examples/` 与 `spec/openapi.json`（`python scripts/export_openapi.py` 重新生成）已对齐。
+
+### Removed
+
+- **旧字段 `mod`**：直接移除，**不留别名、不设弃用期、不能静默忽略**。四个契约端点
+  （`/api/capabilities`、`/api/talk`、`/api/action_result`、`/api/events`）的请求体里出现 `mod` 一律返回 **400**，
+  报错提示改用 `adapter`。旧字段在「未知键忽略 + 告警」的宽容口径**之前**就被拒绝
+  （`server.py` `_reject_legacy_adapter_key()`；`scripts/mock_brain.py` 同口径）。
+- **旧工具命名空间** `mod__action`：不再产生。
+
+### 兼容与保留
+
+- **事件库无需迁移**：`world_events` 只有 `game` 列、没有 `mod` 列。
+- **角色卡 `requires` 只认 `adapter`**（旧键 `mod` 已移除，不留别名）。磁盘上已有的旧卡**不受影响** ——
+  角色卡读取对未知字段一律原样保留、不进提示词、不改写，**不需要迁移**。
+- **环境变量改名**：`NPC_MOD_HEARTBEAT_TIMEOUT` → `NPC_ADAPTER_HEARTBEAT_TIMEOUT`（不留别名、不设弃用期）。
+  ⚠️ 现有部署若设过旧变量名，改名后会静默回落默认值 60 秒 —— **需要同步改启动脚本 / 环境变量**。
+- 指**游戏社区第三方内容 mod** 的地方仍写「游戏 mod」；历史记录（本文件与 `docs/compat-policy.md` §4 / §4.1）不回改。

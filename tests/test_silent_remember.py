@@ -177,7 +177,7 @@ def test_forced_round_keeps_action_tools_drops_memory_tools(tmp_store, write_per
     client.post("/api/capabilities", json=CAPS)
 
     res = client.post("/api/talk", json={"npc_id": "cang", "message": "记住我爱吃面，顺便做一碗",
-                                         "mod": "mygame"})
+                                         "adapter": "mygame"})
 
     def names(call: dict) -> list:
         return [t["function"]["name"] for t in (call["tools"] or [])]

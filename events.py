@@ -610,7 +610,7 @@ def maybe_cleanup(store_dir: Optional[Path] = None,
 
 def _scope_sql(game: Optional[str], save_id: Optional[str]) -> Tuple[str, List[Any]]:
     """归属过滤（SQL 层）：save_id 恒过滤；game 给了才按游戏过滤（并包含
-    game='default' 的旧数据，避免带 mod 的对话看不到迁移过来的旧事件）。"""
+    game='default' 的旧数据，避免带适配器的对话看不到迁移过来的旧事件）。"""
     sid = save_id or DEFAULT_SAVE_ID
     parts = ["save_id=?"]
     args: List[Any] = [sid]

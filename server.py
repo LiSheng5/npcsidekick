@@ -1,27 +1,27 @@
-"""HTTP 服务 —— 大脑 ↔ mod 的契约实现。
+"""HTTP 服务 —— 大脑 ↔ 适配器的契约实现。
 
 端点：
-  POST /api/capabilities   mod 报到：声明能力清单（白名单唯一闸门）+ 执行接口 + 心跳
+  POST /api/capabilities   适配器报到：声明能力清单（白名单唯一闸门）+ 执行接口 + 心跳
   POST /api/talk           对话：SSE 流式（delta / action / audio / done 帧）
   POST /api/action_result  动作结果回报 → 只销账，不写记忆卡（可选通道，长动作才用）
-  POST /api/events         玩家行为库写入（Sims 4 mod：对这个 NPC 的互动 + 一般行为）
+  POST /api/events         玩家行为库写入（Sims 4 适配器：对这个 NPC 的互动 + 一般行为）
   GET  /api/events         玩家行为库调试查询（kind=to_npc / by_player）
-  POST /api/tts            语音合成（独立输出通道，不属于 mod 契约）
+  POST /api/tts            语音合成（独立输出通道，不属于适配器契约）
   POST /api/usage/reset    清空花费统计（控制台「重置统计」用，幂等）
   GET  /api/state          服务器概况（调试）
   GET  /api/npcs           各 NPC 状态摘要（调试）
 
 执行模型：**动作 = LLM 直接调用的工具**。
-  记忆工具由本进程执行；动作工具由本服务**同步调用**该动作所属 mod 的 `execute_url`（协议 §3），
+  记忆工具由本进程执行；动作工具由本服务**同步调用**该动作所属适配器的 `execute_url`（协议 §3），
   结果作为工具消息回上下文继续推理（**不写记忆卡**，完整约定见 docs/spec/protocol.md §3.3）；
   长动作 / 结果不确定（running / 超时 unknown）除外，按 call_id 走 `/api/action_result`
   回报销账（详见 docs/spec/protocol.md §3.4）。
-  多 mod：每回合合并全部在线且给了 execute_url 的 mod 的动作（单 mod 裸名，多 mod `mod__action`），
-  调用按条目自带的路由信息发回各自 mod。
+  多适配器：每回合合并全部在线且给了 execute_url 的适配器的动作（单适配器裸名，多适配器 `adapter__action`），
+  调用按条目自带的路由信息发回各自适配器。
 
 两条通道严格分离（台词只走 delta 帧，流末尾的 action 帧只是"已执行动作"的记录）：
   · 台词通道 = SSE 的 delta 帧，只有角色说的话
-  · 结构化通道 = action 帧，在流末尾，mod **不需要**照它做任何事（仅记录/展示）
+  · 结构化通道 = action 帧，在流末尾，适配器 **不需要**照它做任何事（仅记录/展示）
   · 语音通道 = audio 帧（仅 voice=true 时），在 done 之前，缺依赖/超时则不出帧
 
 本文件只留"契约端点 + 应用装配"：
@@ -79,17 +79,20 @@ CONSOLE_DIR = Path(__file__).resolve().parent / "web" / "console"
 
 # 不预设厂商：模型名 / key / 端点三件套由用户自配（AGENT_MODEL / NPC_API_KEY / NPC_BASE_URL）
 
-# mod 心跳超时（秒）：超时视该 mod 离线，不再调用任何动作
+# 适配器心跳超时（秒）：超时视该适配器离线，不再调用任何动作
 DEFAULT_HEARTBEAT_TIMEOUT = 60.0
-_ENV_HEARTBEAT_TIMEOUT = "NPC_MOD_HEARTBEAT_TIMEOUT"
+_ENV_HEARTBEAT_TIMEOUT = "NPC_ADAPTER_HEARTBEAT_TIMEOUT"
 
-# 动作执行等待上限（秒）：大脑同步调 mod 的 execute_url 时最多等这么久
+# 动作执行等待上限（秒）：大脑同步调适配器的 execute_url 时最多等这么久
 DEFAULT_EXECUTE_TIMEOUT = 30.0
 _ENV_EXECUTE_TIMEOUT = "NPC_EXECUTE_TIMEOUT"
 
 
 def heartbeat_timeout() -> float:
-    """mod 心跳超时（现读，可热切）：NPC_MOD_HEARTBEAT_TIMEOUT 秒，默认 60。"""
+    """适配器心跳超时（现读，可热切）：NPC_ADAPTER_HEARTBEAT_TIMEOUT 秒，默认 60。
+
+    旧名 `NPC_MOD_HEARTBEAT_TIMEOUT` 已随术语统一一并移除（不留别名、不设弃用期）。
+    """
     return env_float(_ENV_HEARTBEAT_TIMEOUT, DEFAULT_HEARTBEAT_TIMEOUT, minimum=0.0)
 
 
@@ -118,96 +121,97 @@ def load_persona(persona_dir: Path, npc_id: str) -> Dict[str, Any]:
 # ── 能力清单登记 + 心跳 ───────────────────────────────────
 
 class Registry:
-    """mod 能力清单与心跳状态（每个 app 一个实例）。"""
+    """适配器能力清单与心跳状态（每个 app 一个实例）。"""
 
     def __init__(self, timeout: Optional[float] = None):
-        self._mods: Dict[str, Dict[str, Any]] = {}
+        self._adapters: Dict[str, Dict[str, Any]] = {}
         self._timeout_override = timeout
 
     def timeout(self) -> float:
         return heartbeat_timeout() if self._timeout_override is None else self._timeout_override
 
-    def declare(self, mod: str, actions: List[dict],
-                execute_url: Optional[str] = None) -> None:
+    def declare(self, adapter: str, actions: List[dict],
+                execute_url: Optional[str] = None,
+                game: Optional[str] = None) -> None:
         url = execute_url.strip() if isinstance(execute_url, str) else ""
-        self._mods[mod] = {"actions": list(actions), "execute_url": url or None,
-                           "last_seen": time.time()}
+        self._adapters[adapter] = {"actions": list(actions), "execute_url": url or None,
+                           "game": game, "last_seen": time.time()}
 
-    def touch(self, mod: str) -> None:
-        entry = self._mods.get(mod)
+    def touch(self, adapter: str) -> None:
+        entry = self._adapters.get(adapter)
         if entry is not None:
             entry["last_seen"] = time.time()
 
-    def online(self, mod: str) -> bool:
-        entry = self._mods.get(mod)
+    def online(self, adapter: str) -> bool:
+        entry = self._adapters.get(adapter)
         if entry is None:
             return False
         return (time.time() - entry["last_seen"]) <= self.timeout()
 
-    def online_mods(self) -> List[str]:
-        return [m for m in self._mods if self.online(m)]
+    def online_adapters(self) -> List[str]:
+        return [m for m in self._adapters if self.online(m)]
 
-    def actions(self, mod: Optional[str]) -> List[dict]:
-        """该 mod 声明且在线时的动作清单；离线/未知 → 空（不调用动作）。
+    def actions(self, adapter: Optional[str]) -> List[dict]:
+        """该适配器声明且在线时的动作清单；离线/未知 → 空（不调用动作）。
 
         **测试/兼容专用**：生产 `/api/talk` 走 `tool_capabilities()` 的条目级路由，
-        不调用本方法。`mod=None` 只在恰好一个在线 mod 时兜底。
+        不调用本方法。`adapter=None` 只在恰好一个在线适配器时兜底。
         """
-        if mod:
-            return list(self._mods[mod]["actions"]) if self.online(mod) else []
-        online = self.online_mods()
-        if len(online) == 1:                     # 只有一个在线 mod → 就是它
-            return list(self._mods[online[0]]["actions"])
+        if adapter:
+            return list(self._adapters[adapter]["actions"]) if self.online(adapter) else []
+        online = self.online_adapters()
+        if len(online) == 1:                     # 只有一个在线适配器 → 就是它
+            return list(self._adapters[online[0]]["actions"])
         return []
 
     def tool_capabilities(self) -> List[dict]:
-        """本回合可用的全部动作：所有在线、给了 execute_url 且声明了动作的 mod 合并。
+        """本回合可用的全部动作：所有在线、给了 execute_url 且声明了动作的适配器合并。
 
         命名规则（见 tools.action_tool_name）：
-          · 只有一个 mod 有可执行动作 → 工具名保持裸动作名（老行为，向后兼容）
-          · 多个 mod 有可执行动作 → 工具名 `mod__action`，不同 mod 的同名动作可共存
-        每条 = 原动作声明 + `{name: 工具名, action: 原始动作名, mod, execute_url}`：
-        turn 按条目里的 execute_url / mod 把调用路由回各自的 mod，发给 mod 的 `action`
-        仍是原始动作名（mod 不需要认识命名空间）。
-        保留字动作（remember / recall / check_player_log）始终过滤；同 mod 内同名动作
-        取先声明的。返回顺序 = 注册表顺序（按 mod、按声明序），build_tool_definitions
+          · 只有一个适配器有可执行动作 → 工具名保持裸动作名（老行为，向后兼容）
+          · 多个适配器有可执行动作 → 工具名 `adapter__action`，不同适配器的同名动作可共存
+        每条 = 原动作声明 + `{name: 工具名, action: 原始动作名, adapter, execute_url}`：
+        turn 按条目里的 execute_url / adapter 把调用路由回各自的适配器，发给适配器的 `action`
+        仍是原始动作名（适配器不需要认识命名空间）。
+        保留字动作（remember / recall / check_player_log）始终过滤；同适配器内同名动作
+        取先声明的。返回顺序 = 注册表顺序（按适配器、按声明序），build_tool_definitions
         会再按工具名排序保证工具定义前缀稳定。
         """
         entries: List[dict] = []
-        mods = [m for m in self.online_mods()
-                if self._mods[m].get("execute_url") and self._mods[m].get("actions")]
-        namespaced = len(mods) > 1
+        adapters = [m for m in self.online_adapters()
+                if self._adapters[m].get("execute_url") and self._adapters[m].get("actions")]
+        namespaced = len(adapters) > 1
         taken: set = set()
-        for mod in mods:
+        for adapter in adapters:
             seen_bare: set = set()
-            for action in self._mods[mod]["actions"]:
+            for action in self._adapters[adapter]["actions"]:
                 bare = str((action or {}).get("name", "")).strip()
                 if not bare or bare in tools.RESERVED_TOOLS or bare in seen_bare:
                     continue
                 seen_bare.add(bare)
-                tool_name = tools.action_tool_name(mod, bare, namespaced, taken)
+                tool_name = tools.action_tool_name(adapter, bare, namespaced, taken)
                 taken.add(tool_name)
                 entry = dict(action)
-                entry.update({"name": tool_name, "action": bare, "mod": mod,
-                              "execute_url": self._mods[mod]["execute_url"]})
+                entry.update({"name": tool_name, "action": bare, "adapter": adapter,
+                              "execute_url": self._adapters[adapter]["execute_url"]})
                 entries.append(entry)
         return entries
 
-    def execute_url(self, mod: Optional[str]) -> Optional[str]:
-        """该 mod 的执行接口地址（协议 §1）；离线 / 未知 / 没给 → None。
+    def execute_url(self, adapter: Optional[str]) -> Optional[str]:
+        """该适配器的执行接口地址（协议 §1）；离线 / 未知 / 没给 → None。
 
-        没给执行接口 = 该 mod 没有可执行的动作 —— 动作工具不进 LLM 的工具定义。
+        没给执行接口 = 该适配器没有可执行的动作 —— 动作工具不进 LLM 的工具定义。
         **测试/兼容专用**：生产 `/api/talk` 走 `tool_capabilities()` 的条目级路由，
-        不调用本方法。`mod=None` 只在恰好一个在线 mod 时兜底。
+        不调用本方法。`adapter=None` 只在恰好一个在线适配器时兜底。
         """
-        if mod:
-            entry = self._mods.get(mod)
-            if entry is None or not self.online(mod):
+        if adapter:
+            entry = self._adapters.get(adapter)
+            if entry is None or not self.online(adapter):
                 return None
             return entry.get("execute_url")
-        online = self.online_mods()
-        if len(online) == 1:                     # 只有一个在线 mod → 就是它
-            return self._mods[online[0]].get("execute_url")
+        online = self.online_adapters()
+        if len(online) == 1:                     # 只有一个在线适配器 → 就是它
+            return self._adapters[online[0]].get("execute_url")
         return None
 
     def state(self) -> Dict[str, Any]:
@@ -217,18 +221,19 @@ class Registry:
                 "online": self.online(m),
                 "actions": len(e["actions"]),
                 "execute_url": e.get("execute_url"),
+                "game": e.get("game"),
                 "last_seen_s_ago": round(now - e["last_seen"], 1),
             }
-            for m, e in self._mods.items()
+            for m, e in self._adapters.items()
         }
 
     def dump(self) -> Dict[str, Dict[str, Any]]:
         """全部登记条目的只读视图（含完整动作清单）。
 
         控制台的能力清单页用这个（要展示每条动作的 desc/params）；
-        /api/state 用 state()（只报数量，更紧凑）。控制台不直接访问 `_mods`。
+        /api/state 用 state()（只报数量，更紧凑）。控制台不直接访问 `_adapters`。
         """
-        return {m: dict(e) for m, e in self._mods.items()}
+        return {m: dict(e) for m, e in self._adapters.items()}
 
 
 # ── 请求校验（字段缺失/非法 → 400，响亮失败）────────────────
@@ -257,6 +262,39 @@ def _parse_save_id(raw: Any) -> str:
     if not events.valid_save_id(value):
         raise HTTPException(status_code=400, detail=f"非法的 save_id: {raw}")
     return value
+
+
+# 旧字段名（术语统一前）：出现即 400，不留别名、不设弃用期、不静默忽略。
+LEGACY_ADAPTER_KEYS = ("mod",)
+
+
+def _reject_legacy_adapter_key(body: Dict[str, Any], endpoint: str) -> None:
+    """请求体里出现已移除的 `mod` 字段 → 400，提示改用 `adapter`。
+
+    必须在「未知键忽略 + 告警」的宽容口径**之前**调用：旧字段不能被当成
+    未知键静默忽略（那样老适配器会以为一切正常，实际请求语义已变）。
+    """
+    for key in LEGACY_ADAPTER_KEYS:
+        if key in body:
+            raise HTTPException(
+                status_code=400,
+                detail=(f"字段 {key} 已移除：请改用 adapter"
+                        f"（{endpoint} 请求里写 \"adapter\": \"...\"；"
+                        f"旧字段不留别名、不设弃用期）"))
+
+
+def _parse_optional_game(body: Dict[str, Any]) -> Optional[str]:
+    """报到请求的可选 `game`（哪个游戏）：只接收 / 记录 / 回显，不参与路由与隔离。
+
+    不写或 `null` = 未提供；非 `null` 必须是字符串，空白串视为未提供；
+    非 `null` 的错误类型 → 400。
+    """
+    raw = body.get("game")
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        raise HTTPException(status_code=400, detail="字段 game 必须是字符串（不写表示未提供）")
+    return raw.strip() or None
 
 
 # ── 应用 ─────────────────────────────────────────────────
@@ -289,16 +327,20 @@ class _GameCtx:
 
 
 def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
-    """mod 契约端点：报到（capabilities）/ 对话（talk）/ 动作结果回报（action_result）。"""
+    """适配器契约端点：报到（capabilities）/ 对话（talk）/ 动作结果回报（action_result）。"""
 
     @app.post("/api/capabilities")
     async def capabilities(request: Request):
         body = await json_body(request)
+        # 旧 `mod` 字段：出现即 400（必须先于「未知键忽略」口径）
+        _reject_legacy_adapter_key(body, "/api/capabilities")
         # 未知键 → 忽略 + warning（x- 开头静默）；运行时宽容、开发期严格
         warnings: List[Dict[str, str]] = unknown_key_warnings(
-            body, ("mod", "protocol_version", "execute_url", "actions"),
-            hint="允许的字段：mod / protocol_version / execute_url / actions")
-        mod = _require_text(body, "mod")
+            body, ("adapter", "game", "protocol_version", "execute_url", "actions"),
+            hint="允许的字段：adapter / game / protocol_version / execute_url / actions")
+        adapter = _require_text(body, "adapter")
+        # game（哪个游戏）：可选；只接收 / 记录 / 回显，不参与任何路由或隔离逻辑
+        game = _parse_optional_game(body)
 
         # 协议版本必填：解析不出主版本 / 主版本不兼容 → 直接 400（v1 草案期已收紧）
         raw_version = body.get("protocol_version")
@@ -313,17 +355,17 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
                 status_code=400,
                 detail=(f"字段 protocol_version 必须是字符串（当前大脑协议版本为 "
                         f"{protocol.PROTOCOL_VERSION}）"))
-        mod_major = protocol.parse_major(raw_version)
-        if mod_major is None:
+        adapter_major = protocol.parse_major(raw_version)
+        if adapter_major is None:
             raise HTTPException(
                 status_code=400,
                 detail=(f"字段 protocol_version 无法解析出主版本号（收到 "
                         f"{raw_version[:80]!r}）；当前大脑协议版本为 "
                         f"{protocol.PROTOCOL_VERSION}"))
-        if mod_major != protocol.PROTOCOL_MAJOR:
+        if adapter_major != protocol.PROTOCOL_MAJOR:
             raise HTTPException(
                 status_code=400,
-                detail=(f"mod 声明的协议主版本 {mod_major} 与大脑的 "
+                detail=(f"适配器声明的协议主版本 {adapter_major} 与大脑的 "
                         f"{protocol.PROTOCOL_MAJOR} 不兼容（大脑协议版本为 "
                         f"{protocol.PROTOCOL_VERSION}）"))
 
@@ -402,38 +444,43 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
                 entry["timeout_seconds"] = action["timeout_seconds"]
             clean.append(entry)
 
-        ctx.registry.declare(mod, clean, execute_url=execute_url)
-        log.info("capabilities_declared", mod=mod, actions=len(clean),
+        ctx.registry.declare(adapter, clean, execute_url=execute_url, game=game)
+        log.info("capabilities_declared", adapter=adapter, game=game,
+                 actions=len(clean),
                  execute_url=bool(execute_url), warnings=len(warnings))
-        return {"ok": True, "mod": mod, "actions": [a["name"] for a in clean],
+        # game 原样回显（本次不参与任何路由或隔离逻辑）
+        return {"ok": True, "adapter": adapter, "game": game,
+                "actions": [a["name"] for a in clean],
                 "protocol_version": protocol.PROTOCOL_VERSION,
                 "warnings": warnings}
 
     @app.post("/api/talk")
     async def talk(request: Request):
         body = await json_body(request)
+        # 旧 `mod` 字段：出现即 400（必须先于「未知键忽略」口径）
+        _reject_legacy_adapter_key(body, "/api/talk")
         # 未知键 → 忽略 + warning：/api/talk 是 SSE，没有 JSON 响应体可带 warnings，
         # 所以只记结构化日志（不改协议；x- 开头静默）
         for w in unknown_key_warnings(
-                body, ("npc_id", "message", "observation", "mod", "save_id",
+                body, ("npc_id", "message", "observation", "adapter", "save_id",
                        "channel", "voice"),
-                hint="允许的字段：npc_id / message / observation / mod / save_id / channel / voice"):
+                hint="允许的字段：npc_id / message / observation / adapter / save_id / channel / voice"):
             log.warning("request_warning", endpoint="/api/talk",
                         code=w["code"], path=w["path"], message=w["message"])
         npc_id = _require_npc_id(_require_text(body, "npc_id"))
         message = _require_text(body, "message")
         # 可选字段写 null → 视为未提供（observation 为 null 时下游按空观测处理）
         observation = body.get("observation")
-        # mod：可选；不写 / null = 不带；非 null 必须是字符串；空白视为未带
-        mod = None
-        raw_mod = body.get("mod")
-        if raw_mod is not None:
-            if not isinstance(raw_mod, str):
+        # adapter：可选；不写 / null = 不带；非 null 必须是字符串；空白视为未带
+        adapter = None
+        raw_adapter = body.get("adapter")
+        if raw_adapter is not None:
+            if not isinstance(raw_adapter, str):
                 raise HTTPException(status_code=400,
-                                    detail="字段 mod 必须是字符串（不写表示不带 mod）")
-            mod = raw_mod.strip() or None
-            if mod:
-                ctx.registry.touch(mod)
+                                    detail="字段 adapter 必须是字符串（不写表示不带 adapter）")
+            adapter = raw_adapter.strip() or None
+            if adapter:
+                ctx.registry.touch(adapter)
 
         persona = load_persona(ctx.persona_dir, npc_id)
         # save_id：可选；不写 / null 缺省 default；非 null 必须是合法字符串
@@ -463,9 +510,9 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
                                 detail="字段 voice 必须是布尔值（true / false）")
         else:
             wants_voice = raw_voice
-        # 动作要"能执行"才进 LLM 的工具定义：合并所有在线 + 给了执行接口的 mod。
-        # 单 mod → 裸动作名（兼容）；多 mod → `mod__action`，每条动作自带 execute_url / mod
-        # 由 turn 按条目路由（协议 §1/§3）。请求里的 mod 只用于心跳与事件按 game 过滤。
+        # 动作要"能执行"才进 LLM 的工具定义：合并所有在线 + 给了执行接口的适配器。
+        # 单适配器 → 裸动作名（兼容）；多适配器 → `adapter__action`，每条动作自带 execute_url / adapter
+        # 由 turn 按条目路由（协议 §1/§3）。请求里的 adapter 只用于心跳与事件按 game 过滤。
         capabilities = ctx.registry.tool_capabilities()
         llm = ctx.llm_holder["client"]     # 页面换过脑就拿到新的
         timeout = ctx.registry.timeout()
@@ -474,14 +521,14 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
         return StreamingResponse(
             turn.stream_turn(llm=llm, npc_id=npc_id, message=message, persona=persona,
                              observation=observation, capabilities=capabilities,
-                             execute_url=None, mod=mod, executor=ctx.executor,
+                             execute_url=None, adapter=adapter, executor=ctx.executor,
                              lock=ctx.lock_for(npc_id), pending_actions=ctx.pending_actions,
                              wants_voice=wants_voice, save_id=save_id,
                              store_dir=ctx.store_dir, execute_timeout=execute_timeout,
                              summary_scheduler=ctx.summary_scheduler, channel=channel),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no",
-                     "X-Mod-Heartbeat-Timeout": str(timeout),
+                     "X-Adapter-Heartbeat-Timeout": str(timeout),
                      "X-Protocol-Version": protocol.PROTOCOL_VERSION},
         )
 
@@ -494,6 +541,8 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
         2. 没命中（重复回报 / 未知 / 已被 TTL 清掉）→ 仍返回 200，`matched=false`
         """
         body = await json_body(request)
+        # 旧 `mod` 字段：出现即 400（必须先于「未知键忽略」口径）
+        _reject_legacy_adapter_key(body, "/api/action_result")
         npc_id = _require_npc_id(_require_text(body, "npc_id"))
         action = _require_text(body, "action")
         ok = body.get("ok")
@@ -505,12 +554,12 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
                                 detail="字段 call_id 必填且必须是非空字符串")
         call_id = raw_call_id.strip()
 
-        mod = body.get("mod")
-        mod_value = mod.strip() if isinstance(mod, str) and mod.strip() else None
-        if mod_value:
-            # 捎带 mod 也算一次心跳（协议 §1）：长动作执行完回报时，mod 不该被判离线。
-            # 只刷新已报到过的 mod；不带 mod 就不猜是哪一个。
-            ctx.registry.touch(mod_value)
+        adapter = body.get("adapter")
+        adapter_value = adapter.strip() if isinstance(adapter, str) and adapter.strip() else None
+        if adapter_value:
+            # 捎带 adapter 也算一次心跳（协议 §1）：长动作执行完回报时，适配器不该被判离线。
+            # 只刷新已报到过的适配器；不带 adapter 就不猜是哪一个。
+            ctx.registry.touch(adapter_value)
 
         # 按 call_id 精确销账（call_id 首尾空白已在上方归一，见 docs/spec/protocol.md §3.4）。
         # npc_id / action 与登记条目不一致时仍按 call_id 销账（不丢真实执行结果），
@@ -548,26 +597,28 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
 
 
 def _routes_events(app: FastAPI, ctx: _GameCtx) -> None:
-    """玩家行为库端点：POST /api/events（mod 写入，两个库共用）/ GET /api/events（调试）。"""
+    """玩家行为库端点：POST /api/events（适配器写入，两个库共用）/ GET /api/events（调试）。"""
 
     @app.post("/api/events")
     async def post_events(request: Request):
-        """mod 写入玩家行为事件（Sims 4 用 `"mod": "sims4"`；数据格式见 docs/spec/protocol.md §4）。
+        """适配器写入玩家行为事件（Sims 4 用 `"adapter": "sims4"`；数据格式见 docs/spec/protocol.md §4）。
 
         整批原子：任何一条非法 → 400（detail 指明 `events[i].字段`），整批不落库；
-        数据库异常 → 整批回滚并回明确 5xx，不得假成功。`mod` 可选，带上即刷新心跳。
+        数据库异常 → 整批回滚并回明确 5xx，不得假成功。`adapter` 可选，带上即刷新心跳。
         """
         body = await json_body(request)
+        # 旧 `mod` 字段：出现即 400（必须先于「未知键忽略」口径）
+        _reject_legacy_adapter_key(body, "/api/events")
         warnings: List[Dict[str, str]] = unknown_key_warnings(
-            body, ("mod", "save_id", "events"),
-            hint="允许的字段：mod / save_id / events")
-        mod = body.get("mod")
-        if mod is not None and not isinstance(mod, str):
-            raise HTTPException(status_code=400, detail="字段 mod 必须是字符串")
-        mod_value = mod.strip() if isinstance(mod, str) and mod.strip() else None
-        if mod_value:
-            ctx.registry.touch(mod_value)     # 捎带心跳（只刷新已报到过的 mod）
-        game = mod_value or events.DEFAULT_GAME
+            body, ("adapter", "save_id", "events"),
+            hint="允许的字段：adapter / save_id / events")
+        adapter = body.get("adapter")
+        if adapter is not None and not isinstance(adapter, str):
+            raise HTTPException(status_code=400, detail="字段 adapter 必须是字符串")
+        adapter_value = adapter.strip() if isinstance(adapter, str) and adapter.strip() else None
+        if adapter_value:
+            ctx.registry.touch(adapter_value)     # 捎带心跳（只刷新已报到过的适配器）
+        game = adapter_value or events.DEFAULT_GAME
         save_id = _parse_save_id(body.get("save_id"))
         try:
             normalized, event_warnings = events.validate_events(body.get("events"))
@@ -584,7 +635,7 @@ def _routes_events(app: FastAPI, ctx: _GameCtx) -> None:
             raise HTTPException(status_code=500,
                                 detail="事件写入失败，整批已回滚") from exc
         log.info("events_recorded", accepted=accepted, merged=merged,
-                 mod=mod_value, game=game, save_id=save_id, warnings=len(warnings))
+                 adapter=adapter_value, game=game, save_id=save_id, warnings=len(warnings))
         return {"ok": True, "accepted": accepted, "merged": merged,
                 "warnings": warnings}
 
@@ -665,7 +716,7 @@ def _routes_status(app: FastAPI, ctx: _GameCtx) -> None:
             "store_dir": str(ctx.store_dir),
             "persona_dir": str(ctx.persona_dir),
             "npcs": len(persona_ids(ctx.persona_dir)),
-            "mods": ctx.registry.state(),
+            "adapters": ctx.registry.state(),
             "heartbeat_timeout_s": ctx.registry.timeout(),
             # 双端共享值经这里下发（与 heartbeat_timeout_s 同口径）：前端只渲染，不各抄一份
             "avatar_max_bytes": console_api.AVATAR_MAX_BYTES,
@@ -710,7 +761,7 @@ def create_app(llm_client: Optional[LLMClient] = None,
     """组装应用。llm_client 可注入（测试用假 Provider）；None 时按环境自动创建。
 
     executor 可注入（测试用假执行器）：`async (url, payload, timeout) -> dict`；
-    缺省走真实 HTTP（`turn._http_execute`）请求 mod 的 execute_url。
+    缺省走真实 HTTP（`turn._http_execute`）请求适配器的 execute_url。
     paths 可注入（运行时数据目录：store / personas / avatars）；None 时用工程默认。
     """
     app = FastAPI(title="失控NPC v4", version="4.0")
@@ -744,7 +795,7 @@ def create_app(llm_client: Optional[LLMClient] = None,
     app.state.llm_holder = llm_holder
     app.state.pending = ctx.pending_actions
 
-    # ── 控制台（调试面，见 console_api.py，不属于 mod 契约）──
+    # ── 控制台（调试面，见 console_api.py，不属于适配器契约）──
     avatar_dir.mkdir(parents=True, exist_ok=True)
     app.include_router(console_api.build_router(
         ctx.persona_dir, ctx.lock_for, registry, avatar_dir,

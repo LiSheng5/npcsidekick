@@ -59,7 +59,7 @@ async function renderPlay(view) {
   }
 
   view.replaceChildren(pageHead('试对话（独立窗口）',
-    'POST /api/talk 真流式（delta / action / audio / done）；试对话单独存 store/{id}_play_chat.jsonl，不混入主「聊天记录」；动作由大脑同步调 mod 执行（结果不写记忆卡，只回到本轮上下文）',
+    'POST /api/talk 真流式（delta / action / audio / done）；试对话单独存 store/{id}_play_chat.jsonl，不混入主「聊天记录」；动作由大脑同步调适配器执行（结果不写记忆卡，只回到本轮上下文）',
     h('button', { class: 'btn', icon: 'eraser', text: '清屏', onclick: () => { clearPlay() } })))
 
   const input = h('textarea', { class: 'input', rows: '2', placeholder: '玩家说的话（Ctrl+Enter 发送）' })
@@ -81,31 +81,31 @@ async function renderPlay(view) {
   const voiceOn = h('input', { type: 'checkbox' })
   if (!ttsReady) voiceOn.disabled = true
 
-  // mod 选择：只把在线 mod 传给 /api/talk。
-  // 传离线 mod 会刷新它的心跳（后端 touch），页面上会假装在线 —— 离线项直接禁用。
-  const modsState = (store.state && store.state.mods) || {}
-  const modNames = Object.keys(modsState)
-  const onlineMods = modNames.filter((m) => modsState[m].online)
-  let modChoice = onlineMods[0] || ''
-  const modSelect = modNames.length
+  // 适配器选择：只把在线适配器传给 /api/talk。
+  // 传离线适配器会刷新它的心跳（后端 touch），页面上会假装在线 —— 离线项直接禁用。
+  const adaptersState = (store.state && store.state.adapters) || {}
+  const adapterNames = Object.keys(adaptersState)
+  const onlineAdapters = adapterNames.filter((m) => adaptersState[m].online)
+  let adapterChoice = onlineAdapters[0] || ''
+  const adapterSelect = adapterNames.length
     ? h('select', { class: 'input', style: 'width:100%' },
-        h('option', { value: '', text: onlineMods.length ? '不指定（仅一个在线 mod 时自动用它）' : '不指定（当前没有在线 mod）' }),
-        ...modNames.map((m) => h('option', {
+        h('option', { value: '', text: onlineAdapters.length ? '不指定（仅一个在线适配器时自动用它）' : '不指定（当前没有在线适配器）' }),
+        ...adapterNames.map((m) => h('option', {
           value: m,
-          text: `${m}（${modsState[m].online ? '在线' : '离线'} · ${modsState[m].actions} 动作）`,
-          disabled: !modsState[m].online,
+          text: `${m}（${adaptersState[m].online ? '在线' : '离线'} · ${adaptersState[m].actions} 动作）`,
+          disabled: !adaptersState[m].online,
         })))
-    : h('span', { class: 'hint', text: '还没有 mod 报到 —— 去「Mod / 能力」页模拟一次' })
-  if (modNames.length) {
-    modSelect.value = modChoice
-    modSelect.addEventListener('change', () => { modChoice = modSelect.value })
+    : h('span', { class: 'hint', text: '还没有适配器报到 —— 去「适配器 / 能力」页模拟一次' })
+  if (adapterNames.length) {
+    adapterSelect.value = adapterChoice
+    adapterSelect.addEventListener('change', () => { adapterChoice = adapterSelect.value })
   }
 
   const debug = h('div', { class: 'play-debug', id: 'play-debug' },
     h('div', { class: 'sec-title', text: '调试' }),
     h('div', { class: 'kv' }, h('span', { class: 'k', text: 'NPC' }),
       h('span', { class: 'v' }, npcSelect((id) => { loadHistory(id) }))),
-    h('div', { class: 'kv' }, h('span', { class: 'k', text: 'Mod' }), h('span', { class: 'v', style: 'flex:1' }, modSelect)),
+    h('div', { class: 'kv' }, h('span', { class: 'k', text: '适配器' }), h('span', { class: 'v', style: 'flex:1' }, adapterSelect)),
     h('label', { class: 'fld' }, h('span', { text: 'observation' }), obs),
     h('label', { class: 'fld' },
       h('span', { text: `语音播报${ttsReady ? '' : '（未装 edge-tts）'}` }),
@@ -169,7 +169,7 @@ async function renderPlay(view) {
     try {
       await apiSSE('/api/talk',
         { npc_id: npcId, message, observation, voice: voiceOn.checked,
-          mod: modChoice || undefined, channel: 'play' },
+          adapter: adapterChoice || undefined, channel: 'play' },
         (frame) => {
           frameLog.push(frame.type)
           if (frame.type === 'delta') {
@@ -239,9 +239,9 @@ function actionReportCard(npcId, act) {
   const pending = status === 'running' || status === 'unknown'
   const desc = {
     done: act.ok ? '已完成 —— 结果已作为工具消息回到本轮上下文（不写记忆卡）' : '已执行但失败 —— 结果已回到本轮上下文',
-    failed: '没做成（mod 连不上 / 响应非法）—— 结果已回到本轮上下文',
-    running: 'mod 说还在做 —— 已登记为待定动作，等 mod 回报后销账',
-    unknown: '同步等待超时 —— 不代表没做成，已登记为待定动作，等 mod 回报后销账',
+    failed: '没做成（适配器连不上 / 响应非法）—— 结果已回到本轮上下文',
+    running: '适配器说还在做 —— 已登记为待定动作，等适配器回报后销账',
+    unknown: '同步等待超时 —— 不代表没做成，已登记为待定动作，等适配器回报后销账',
   }[status] || `状态：${status}`
   const report = h('div', { class: 'card', style: 'padding:12px 14px;margin-top:10px' },
     h('div', { class: 'sec-title', text: `本回合动作：${act.name}（${status}${act.ok ? ' · ok' : ''}）` }),

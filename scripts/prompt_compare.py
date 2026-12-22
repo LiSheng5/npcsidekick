@@ -24,7 +24,7 @@
   python scripts/prompt_compare.py --out out/pc   # 指定输出目录
 
 说明：
-  · 动作工具只**声明**不执行（脚本不碰 mod，也不写记忆卡）；
+  · 动作工具只**声明**不执行（脚本不碰适配器，也不写记忆卡）；
   · 没有 key / 三件套不齐 → 提示该配什么后退出（退出码 2）；`--dry` 不需要 key；
   · 思考档位取现有设置（与 /api/talk 一致），不另配。
 """
@@ -68,7 +68,7 @@ INPUTS: List[str] = [
     "明天见，晚安。",
 ]
 
-# 只用来让动作工具进工具定义（脚本不执行它们；也不会发给任何 mod）
+# 只用来让动作工具进工具定义（脚本不执行它们；也不会发给任何适配器）
 CAPABILITIES: List[Dict[str, Any]] = [
     {"name": "cook", "description": "做一道菜",
      "params": {"dish": {"type": "string", "description": "菜名"}}},

@@ -215,7 +215,7 @@ select {
 
 /* ── 侧栏底部 ── */
 
-/* 侧栏底部状态（模型 / 思考档位 / mod 在线数）：
+/* 侧栏底部状态（模型 / 思考档位 / 适配器在线数）：
    左右内边距与导航行同一条基线；小字统一 12px；
    单行放不下的长值（模型名等）折成省略号，靠 title 补全信息。 */
 .sidebar-foot .kv {
@@ -823,7 +823,7 @@ input[type='checkbox'] {
   flex: none;
 }
 
-/* 模拟报到：mod 名输入框要能完整显示 placeholder 示例（narrow 默认 120px 会截掉 "ygame"） */
+/* 模拟报到：适配器名输入框要能完整显示 placeholder 示例（narrow 默认 120px 会截掉 "ygame"） */
 .mem-compose .fld-row .input.narrow {
   width: 200px;
 }

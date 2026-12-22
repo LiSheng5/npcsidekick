@@ -5,11 +5,11 @@
 
 ## 1. 总原则
 
-- 本项目为自用项目（维护者本人是唯一使用者、也是唯一 mod 作者），不面向外部用户承诺固定兼容期，**不设「至少保留一个次版本（MINOR）」或任何固定保留期**。
+- 本项目为自用项目（维护者本人是唯一使用者、也是唯一适配器作者），不面向外部用户承诺固定兼容期，**不设「至少保留一个次版本（MINOR）」或任何固定保留期**。
 - **无固定保留期**：旧写法留到维护者主动移除为止；移除即记入 [§4 已发生的移除记录](#4-已发生的移除记录)，并同步改代码、测试、schema 与文档。
 - **v1 冻结前允许破坏性变更**：经维护者拍板可直接删除旧写法，不设弃用期、不留兼容别名（本次 T2 修订已移除老字符串参数写法与 `desc` 别名，见 §4）。
 - 两类对象分开对待：
-  - **mod 旧写法**（报到 / 对话 / 执行结果 / events 的请求与响应形态）：可随 mod 重写随时清理，不受等待期约束；改了 mod 就一起改大脑侧。
+  - **适配器旧写法**（报到 / 对话 / 执行结果 / events 的请求与响应形态）：可随适配器重写随时清理，不受等待期约束；改了适配器就一起改大脑侧。
   - **用户本地数据**（角色卡、记忆卡、事件库等磁盘数据）：**保留兼容读取**，旧数据不迁移也能继续读；确需改格式时先提供迁移或保留旧格式读取路径。
 - 真正移除时仍按 [协议规范 §1.3](spec/protocol.md#13-什么算破坏性变更) 判断是否属于破坏性变更，并在 `CHANGELOG.md` 记 `Removed` / `Changed`；这里的「提升 MAJOR」只是版本标注规则，不附带等待期。
 - 文档写错但代码正确时，按「代码是真相」修正文档，不因文档错误改代码（误差条目见 [设计说明 · 已知差异](design-notes.md#6-已知差异)）。
@@ -26,16 +26,17 @@
 | 4. 本地数据兜底 | 若波及角色卡、记忆卡或事件库等磁盘格式：保留旧数据可读，或先写迁移；不得让已有存档读不出来 |
 
 - 不需要先「宣布弃用」并等待若干版本；提前在 `warnings` / 日志 / `CHANGELOG.md` 给提示可以，但不是必须流程。
-- 能一次性改完 mod 与大脑时，直接同步改完即可。
+- 能一次性改完适配器与大脑时，直接同步改完即可。
 
 ## 3. 当前既有写法与兼容状态
 
-按对象分两组：**mod 旧写法**可随 mod 重写随时清理；**用户本地数据**保留兼容读取。
+按对象分两组：**适配器旧写法**可随适配器重写随时清理；**用户本地数据**保留兼容读取。
 
-### 3.1 mod 旧写法（可随 mod 重写随时清理）
+### 3.1 适配器旧写法（可随适配器重写随时清理）
 
 | 写法 / 行为 | 状态 | 说明 |
 |---|---|---|
+| 请求里用旧字段名 `mod`（报到 / talk / action_result / events） | **已移除** | 见 §4.2：改用 `adapter`；请求体里出现 `mod` 一律 400（提示改用 `adapter`），不留别名、不设弃用期、不静默忽略 |
 | `/api/capabilities` 不带 `protocol_version` | **已移除** | 见 §4：`protocol_version` 必填；缺省 / `null` → 400 |
 | `protocol_version` 解析不出 / 主版本不兼容 | **已移除** | 见 §4：不再只告警放行，直接 400 |
 | `/api/capabilities` 响应的 `legacy` 字段 | **已移除** | 见 §4：响应不再含 `legacy`；`warnings` 保留为告警数组（无告警 `[]`，第二轮起承载真实告警，见 §4.1） |
@@ -48,7 +49,7 @@
 | `params` / `type` / 边界 / `optional` / 新关键字等可选字段写 `null`、大小写与空白宽容写法 | **部分放宽** | 见 §4.1：可选字段写 `null` 视为未提供（`type: null` → 默认 `string`）；`type` 仍必须精确小写、非 `null` 的错误类型仍 400；`protocol_version: null` 仍 400 |
 | `execute_url` 传 `null` / 空串 / 空白串视为没给 | **部分放宽** | 见 §4.1：`null` 按不写处理；空串 / 空白串 / 非 `http(s)` URL 仍 400 |
 | `/api/talk` 不带 `channel` / `save_id` / `voice` | 兼容保留 | 缺省 `main` / `default` / 不合成语音（属于默认语义，不是旧写法）；写了（非 `null`）必须写对，见下一行 |
-| `/api/talk` 的 `mod` / `save_id` / `channel` / `voice` / `observation` 传 `null` 或错误类型 | **部分放宽** | 见 §4.1：`null` 视为未提供（走缺省）；非 `null` 的错误类型仍 400（`voice` 不再按真值强转） |
+| `/api/talk` 的 `adapter` / `save_id` / `channel` / `voice` / `observation` 传 `null` 或错误类型 | **部分放宽** | 见 §4.1：`null` 视为未提供（走缺省）；非 `null` 的错误类型仍 400（`voice` 不再按真值强转） |
 | `/api/action_result` 不带 `call_id` | **已移除** | 见 §4：`call_id` 必填；FIFO 兜底已删除 |
 | `/api/action_result` 的 `note` 字段与响应里的 `entry: null` | **已移除** | 见 §4：`note` 不再定义（服务端忽略未知字段）；响应为 `{ok, npc_id, call_id, matched, warnings}`；`call_id` 忽略首尾空白后精确匹配，`npc_id` / `action` 不一致仍销账但告警 `action_result_mismatch` |
 | `events` 的 `label` 超过 8 字符 | **已放宽（截断 + 告警）** | 见 §4.1：截断到 8 字符并告警 `label_truncated`，不再整批 400 |
@@ -61,6 +62,7 @@
 | `/api/events` 的 `game` / `save_id` 缺省 | 兼容保留 | 均为 `default`；旧库自动迁移到 `world_events` 时也填 `default`，旧数据继续可查 |
 | 角色卡只写结构化老字段（无 `profile`） | 兼容保留 | 老卡不用迁移；`identity` / `personality` / `speech_style` / `voice_samples` / `taboos` 照旧生效 |
 | 角色卡未知字段 / 元字段 | 兼容保留 | 原样保留、不进提示词、不改运行时 id 规则 |
+| 角色卡元字段 `requires.mod` | **已移除** | 见 §4.2：只认 `requires.adapter`。磁盘上已有的旧卡**不受影响** —— 角色卡读取对未知字段一律原样保留、不进提示词、不改写，不需要迁移 |
 | 记忆条目无 `origin` | 兼容保留 | 缺省不写该键；读取容忍任何取值 |
 | 记忆条目无 `importance` / `category` / `created_at` / `id` | 兼容保留 | 读卡时按默认值归一化（5 / `general` / 当前时间 / uuid） |
 | 记忆条目 `category: "action"`（旧动作结果卡） | 兼容保留 | 可读、不进 `recall`；新版动作结果不再写卡 |
@@ -119,15 +121,43 @@
   默认失败把问题挡在开发期；`spec/schemas/*.json`、`scripts/mock_brain.py`、`scripts/mod_selftest.py`、
   `tests/` 与协议规范已同步。
 
-## 5. 给 mod / 工具作者的建议
+### 4.2 术语统一：`mod` → 适配器（`adapter`）
+
+由维护者主动移除、不设弃用期（提交见 `git log` 中「术语统一」相关提交）。
+
+- **写法**：协议里指「接入大脑的程序」的所有字段、命名空间、端点与内部标识符统一改名——
+  - 请求 / 响应 / SSE 帧字段：`mod` → `adapter`（`POST /api/capabilities` 请求与响应、`POST /api/talk`、
+    `POST /api/action_result`、`POST /api/events` 顶层；大脑发往 `execute_url` 的执行请求体；SSE `action` 帧记录）。
+  - 工具命名空间：`mod__action` → `adapter__action`（规则不变：适配器 id + `__` + 动作名）。
+  - 响应头：`X-Mod-Heartbeat-Timeout` → `X-Adapter-Heartbeat-Timeout`。
+  - 调试面：`/api/state` 与控制台 `GET /api/capabilities` 的 `mods` 键 → `adapters`。
+- **旧字段直接移除，不留别名**：请求体里出现旧 `mod` 字段一律返回 **400**，报错提示改用 `adapter`；
+  **不能静默忽略**——旧字段在「未知键忽略 + 告警」的宽容口径**之前**就被拒绝（`server.py`
+  `_reject_legacy_adapter_key()`；`scripts/mock_brain.py` 同口径）。`capabilities.request` / `events.request`
+  的 schema 用 `not: {"required": ["mod"]}` 同步拒绝。
+- **新增可选字段 `game`**（报到请求）：哪个游戏，与 `adapter`（哪个接入实现）分开。本次**只接收、记录并在响应中回显**，
+  不参与任何路由或隔离逻辑。示例：`{"game": "sims4", "adapter": "sims4", ...}`。
+- **文件改名**：`docs/mod-guide.md` → `docs/adapter-guide.md`；`scripts/mod_selftest.py` → `scripts/adapter_selftest.py`；
+  `web/console/pages/mods.js` → `adapters.js`；`tests/test_multi_mod.py` → `tests/test_multi_adapter.py`。
+- **环境变量一并改名**：`NPC_MOD_HEARTBEAT_TIMEOUT` → `NPC_ADAPTER_HEARTBEAT_TIMEOUT`（不留别名、不设弃用期）。
+  **注意**：现有部署若设过旧变量名，改名后会静默回落默认值 60 秒 —— 需要同步改启动脚本 / 环境变量。
+- **本地数据兜底**：事件库 `world_events` 只有 `game` 列、没有 `mod` 列，**无需迁移**；
+  角色卡元字段 `requires` 只认 `adapter`（旧键 `mod` 已移除）；磁盘上已有的旧卡**不受影响** ——
+  `core/personas.read_persona()` 对未知字段一律原样保留、不进提示词、不改写，**不需要迁移**（见 §3.2）。
+- **保留不改**：`CHANGELOG.md` 与本文件 §4 / §4.1 的历史记录不回改；
+  指**游戏社区第三方内容 mod** 的地方仍写「游戏 mod」。
+- **取舍理由**：唯一调用方是维护者自己的适配器，收紧后旧字段会在第一时间 400，而不是被静默忽略导致
+  请求语义悄悄改变；协议版本保持 `1.0-draft`。
+
+## 5. 给适配器 / 工具作者的建议
 
 - 报到时 MUST 带当前 `protocol_version`；响应里的 `warnings` MUST 检查（`{code, path, message}`；无告警为 `[]`）。
-  开发期请把非空 `warnings` 当失败：`scripts/mod_selftest.py` 默认如此，`--allow-warnings` 才放行；
+  开发期请把非空 `warnings` 当失败：`scripts/adapter_selftest.py` 默认如此，`--allow-warnings` 才放行；
 - 忽略响应中不认识的字段；按标准形态写请求（`type` 精确小写、不依赖未知键、`execute_url` 不写或写合法 `http(s)` URL）；
   可选字段写 `null` 虽按未提供处理，仍建议不写或写对，别依赖宽容口径；
 - 动作与参数一律写 `description`（`desc` 已移除，直接 400）；参数值一律写对象；数值参数写
   `minimum` / `maximum` / `exclusiveMinimum` / `exclusiveMaximum`，字符串参数按需写 `minLength` / `maxLength` / `pattern`；
-  `default` / `examples` 只供模型参考，缺省值仍由 mod 自己处理；
+  `default` / `examples` 只供模型参考，缺省值仍由适配器自己处理；
 - 长动作回 `running` 并保存 `call_id`，完成时用 `/api/action_result` 带回同一个 `call_id`（必填，忽略首尾空白后精确匹配）；
 - 事件上报遵守「先事件、后 talk」串行约定与「只报实测白名单、只报游戏侧实际观察到的事实（不得伪造结果）」的语义边界；
-  `type` + 可选 `phase` 描述发生了什么、到哪一步（见 [mod 作者指南](mod-guide.md) 与 [词表规范](spec/vocab.md)）。
+  `type` + 可选 `phase` 描述发生了什么、到哪一步（见 [适配器作者指南](adapter-guide.md) 与 [词表规范](spec/vocab.md)）。

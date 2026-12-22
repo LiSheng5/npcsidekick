@@ -4,7 +4,7 @@ const PAGES = [
   { key: 'overview', label: '总览', icon: 'overview', render: renderOverview },
   { key: 'model', label: '模型', icon: 'cpu', render: renderModel },
   { key: 'graph', label: '关系网', icon: 'network', render: renderGraph },
-  { key: 'mods', label: 'Mod / 能力', icon: 'plug', render: renderMods },
+  { key: 'adapters', label: '适配器 / 能力', icon: 'plug', render: renderAdapters },
   { key: 'memory', label: '记忆卡', icon: 'note', render: renderMemory },
   { key: 'chat', label: '聊天记录', icon: 'message', render: renderChat },
   { key: 'play', label: '试对话', icon: 'play', render: renderPlay },

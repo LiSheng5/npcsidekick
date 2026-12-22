@@ -2,7 +2,7 @@
 
 | 路径 | 是什么 | 怎么来 |
 |---|---|---|
-| `spec/openapi.json` | **端点清单 / 版本快照**（只列 mod 面端点，不是请求响应契约） | `python scripts/export_openapi.py` 生成，**不手改**；重复生成逐字节一致 |
+| `spec/openapi.json` | **端点清单 / 版本快照**（只列适配器面端点，不是请求响应契约） | `python scripts/export_openapi.py` 生成，**不手改**；重复生成逐字节一致 |
 | `spec/schemas/*.json` | **请求 / 响应 / 帧 / 卡片的契约**（手写 JSON Schema，Draft 2020-12） | 手写；与代码对齐口径见下 |
 | `spec/examples/<schema>.valid.json` | 每个 schema 至少一个合法示例 | 测试会校验它必须通过对应 schema |
 | `spec/examples/<schema>.invalid.json` | 每个 schema 至少一个非法示例 | 测试会校验它必须被对应 schema 拒绝 |
@@ -34,9 +34,9 @@ JSON Schema 规范文本要求 ECMA-262 正则，其 `\w` 只认 ASCII —— �
 
 ### 3. 需要额外约定的服务端行为
 
-- **运行时宽容、开发期严格**：大脑对 mod 的小偏差尽量放行并把偏差写进响应 `warnings`
+- **运行时宽容、开发期严格**：大脑对适配器的小偏差尽量放行并把偏差写进响应 `warnings`
   （元素形如 `{code, path, message}`；schema：`capabilities.response` / `events.response` /
-  `action_result.response`）。`scripts/mod_selftest.py` 默认把非空 `warnings` 当失败（`--allow-warnings` 放行）。
+  `action_result.response`）。`scripts/adapter_selftest.py` 默认把非空 `warnings` 当失败（`--allow-warnings` 放行）。
 - **未知键忽略 + 告警**：`/api/capabilities` 顶层 / `actions[]` / 参数级与 `/api/events` 顶层的未知键
   服务端忽略并在 `warnings` 告警 `unknown_key`；以 `x-` 开头的私有键静默忽略。schema **不用**
   `additionalProperties: false`，同步放行未知键；`desc` 别名仍用 `not: {"required": ["desc"]}` 拒绝。
@@ -57,13 +57,18 @@ JSON Schema 规范文本要求 ECMA-262 正则，其 `\w` 只认 ASCII —— �
   schema 只约束 `pattern` 是字符串且 ≤ 200 字符、`minLength`/`maxLength` 是非负整数，测试单独断言。
 - **`timeout_seconds`**：动作级可选正数（schema：`number`，`exclusiveMinimum: 0`，可为 `null`）；运行时取
   `min(timeout_seconds, NPC_EXECUTE_TIMEOUT)`，不进 LLM 工具定义。
+- **旧字段 `mod` 已移除**：请求里出现旧 `mod` 字段一律 400（提示改用 `adapter`），不静默忽略；
+  `capabilities.request` / `events.request` 的 schema 用 `not: {"required": ["mod"]}` 同步拒绝。
+  报到请求另有可选 `game`（哪个游戏）：只接收、记录并在响应中回显，不参与任何路由或隔离逻辑。
+  角色卡元字段 `requires` 只认 `adapter`（旧键 `mod` 已移除）；磁盘上已有的旧卡不受影响 ——
+  角色卡读取对未知字段一律原样保留、不进提示词、不改写。
 - **旧写法已移除**：动作级 / 参数级出现 `desc` 别名、参数值写成老字符串、`type` 大写或带空白、
   `execute_url` 写空串 / 空白串 / 非 `http(s)` URL，服务端一律 400；schema 用 `not required desc`、`enum`、
   `required` 与类型约束同步拒绝，精选用例矩阵逐条对齐。
 - **`protocol_version` 必填且主版本须兼容**：schema 写 `required` 并用 `pattern` 限定当前只接受主版本 `1`；
   缺省 / `null` / 非字符串 / 解析不出 / 主版本不兼容均 400。
 - **`execute.response.json` 的 `status` enum 保持小写**（`done` / `running` / `failed`）：大脑对大小写 / 空白
-  宽容（按规范小写处理），但 `mod_selftest` 对非规范小写判 warning，建议 mod 直接写小写。
+  宽容（按规范小写处理），但 `adapter_selftest` 对非规范小写判 warning，建议适配器直接写小写。
 
 ## 重新生成 openapi.json
 

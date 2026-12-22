@@ -667,7 +667,7 @@ class AnthropicProvider(ProviderProtocol):
     def _alias(self, name: str) -> str:
         """工具名合规化 → [A-Za-z0-9_-]{1,64}。
 
-        动作名来自 mod，可能是中文（"拥抱"），Anthropic 会直接 400。别名用**确定性**
+        动作名来自适配器，可能是中文（"拥抱"），Anthropic 会直接 400。别名用**确定性**
         哈希生成：同一个名字永远同一个别名，工具定义前缀稳定（利于前缀缓存），
         响应里再用 _real_name 映射回原名（上层只认原名）。
         """

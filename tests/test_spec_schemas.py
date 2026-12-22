@@ -81,7 +81,7 @@ def _action(name: str = "cook", description: str = "做饭", **extra: Any) -> Di
 
 def _caps(actions: Any = None, **over: Any) -> Dict[str, Any]:
     data: Dict[str, Any] = {
-        "mod": "m", "protocol_version": "1.0-draft",
+        "adapter": "m", "protocol_version": "1.0-draft",
         "actions": [_action()] if actions is None else actions,
     }
     data.update(over)
@@ -93,7 +93,7 @@ CAPS_POSITIVE: List[Tuple[str, Dict[str, Any]]] = [
     ("protocol_minor_compatible", _caps(protocol_version="1.7")),
     ("protocol_version_with_spaces", _caps(protocol_version=" 1.5 ")),
     ("execute_url_http", _caps(execute_url="http://127.0.0.1:8766/execute")),
-    ("execute_url_https", _caps(execute_url="https://mod.example/execute")),
+    ("execute_url_https", _caps(execute_url="https://adapter.example/execute")),
     ("empty_params_object", _caps([_action(params={})])),
     ("param_object_full", _caps([_action("give", "给钱", params={"amount": {
         "type": "integer", "description": "金额", "minimum": 1, "maximum": 99,
@@ -155,9 +155,9 @@ CAPS_POSITIVE: List[Tuple[str, Dict[str, Any]]] = [
 ]
 
 CAPS_NEGATIVE: List[Tuple[str, Dict[str, Any]]] = [
-    ("missing_mod", {"protocol_version": "1.0-draft", "actions": [_action()]}),
-    ("blank_mod", _caps(mod="   ")),
-    ("missing_protocol_version", {"mod": "m", "actions": [_action()]}),
+    ("missing_adapter", {"protocol_version": "1.0-draft", "actions": [_action()]}),
+    ("blank_adapter", _caps(adapter="   ")),
+    ("missing_protocol_version", {"adapter": "m", "actions": [_action()]}),
     ("protocol_version_null", _caps(protocol_version=None)),
     ("protocol_version_number", _caps(protocol_version=1)),
     ("protocol_version_boolean", _caps(protocol_version=True)),
@@ -165,7 +165,7 @@ CAPS_NEGATIVE: List[Tuple[str, Dict[str, Any]]] = [
     ("protocol_version_prefixed", _caps(protocol_version="v1.0")),
     ("protocol_version_empty", _caps(protocol_version="")),
     ("protocol_version_incompatible", _caps(protocol_version="2.0")),
-    ("missing_actions", {"mod": "m", "protocol_version": "1.0-draft"}),
+    ("missing_actions", {"adapter": "m", "protocol_version": "1.0-draft"}),
     ("actions_empty", _caps(actions=[])),
     ("actions_not_array", _caps(actions="cook")),
     ("action_not_object", _caps(actions=["cook"])),
@@ -275,8 +275,8 @@ EVENTS_POSITIVE: List[Tuple[str, Dict[str, Any]]] = [
     ("by_player_witnesses_null", _ev({**_BY, "witnesses": None})),
     ("both_kinds_one_batch", _ev(
         dict(_EVT),
-        {**_BY, "mod": "sims4", "save_id": "default", "location": "厨房", "witnesses": ["cang"]},
-        mod="sims4", save_id="default")),
+        {**_BY, "adapter": "sims4", "save_id": "default", "location": "厨房", "witnesses": ["cang"]},
+        adapter="sims4", save_id="default")),
     ("severity_zero", _ev({**_EVT, "severity": 0})),
     ("severity_nine", _ev({**_EVT, "severity": 9})),
     ("label_8_chars", _ev({**_EVT, "label": "一二三四五六七八"})),
@@ -295,7 +295,7 @@ EVENTS_POSITIVE: List[Tuple[str, Dict[str, Any]]] = [
     ("detail_4092_bytes", _ev({**_EVT, "detail": {"note": "汉" * 1360}})),
     ("event_unknown_field", _ev({**_EVT, "extra": 1})),        # 服务端忽略未知字段但放行
     ("save_id_chinese", _ev(dict(_EVT), save_id="存档一")),
-    ("mod_empty_string", _ev(dict(_EVT), mod="")),
+    ("adapter_empty_string", _ev(dict(_EVT), adapter="")),
     ("events_50", _ev(*[_EVT] * 50)),
 ]
 
@@ -339,7 +339,7 @@ EVENTS_NEGATIVE: List[Tuple[str, Dict[str, Any]]] = [
     ("merge_key_129_chars", _ev({**_EVT, "merge_key": "a" * 129})),
     ("location_129_chars", _ev({**_EVT, "location": "a" * 129})),
     ("game_time_number", _ev({**_EVT, "game_time": 5})),
-    ("mod_number", _ev(dict(_EVT), mod=5)),
+    ("adapter_number", _ev(dict(_EVT), adapter=5)),
     ("save_id_bad_char", _ev(dict(_EVT), save_id="bad/save")),
     ("save_id_65_chars", _ev(dict(_EVT), save_id="a" * 65)),
     ("save_id_number", _ev(dict(_EVT), save_id=5)),
@@ -484,7 +484,7 @@ def test_openapi_export_reproducible_and_matches_snapshot(tmp_path):
     assert generated == committed                              # 仓内快照与脚本输出一致
 
 
-def test_openapi_covers_all_mod_face_endpoints_only():
+def test_openapi_covers_all_adapter_face_endpoints_only():
     doc = _load(ROOT / "spec" / "openapi.json")
     got = {(method, path) for path, ops in doc["paths"].items() for method in ops}
     expected = {
@@ -499,7 +499,7 @@ def test_openapi_covers_all_mod_face_endpoints_only():
         ("post", "/api/usage/reset"),
     }
     assert got == expected
-    # 控制台端点（调试面）不进 mod 面快照
+    # 控制台端点（调试面）不进 adapter 面快照
     assert "/api/personas" not in doc["paths"]
     assert "/api/llm" not in doc["paths"]
     assert "/api/relationships" not in doc["paths"]

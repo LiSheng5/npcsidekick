@@ -1,4 +1,4 @@
-"""控制台端点（**调试面**）—— 与给 mod 用的游戏面端点分开（本文件的端点不属于 mod 契约）。
+"""控制台端点（**调试面**）—— 与给适配器用的游戏面端点分开（本文件的端点不属于适配器契约）。
 
 游戏面端点（报到 / 对话 / 动作结果回报 / 玩家行为库 / TTS / 状态 / 用量重置）见 server.py 模块头；
 本文件只服务于本地控制台 UI：
@@ -151,22 +151,22 @@ class _ConsoleCtx:
 
 
 def _routes_capabilities(router: APIRouter, ctx: _ConsoleCtx) -> None:
-    """能力清单只读视图（POST /api/capabilities 那个是 mod 报到用的，这里只是给控制台看）。"""
+    """能力清单只读视图（POST /api/capabilities 那个是适配器报到用的，这里只是给控制台看）。"""
     if ctx.registry is None:
         return
 
     @router.get("/capabilities")
     async def get_capabilities():
         now = time.time()
-        mods = {}
-        for mod, entry in ctx.registry.dump().items():
-            mods[mod] = {
-                "online": ctx.registry.online(mod),
+        adapters = {}
+        for adapter, entry in ctx.registry.dump().items():
+            adapters[adapter] = {
+                "online": ctx.registry.online(adapter),
                 "last_seen_s_ago": round(now - entry["last_seen"], 1),
                 "actions": entry["actions"],
                 "execute_url": entry.get("execute_url"),
             }
-        return {"mods": mods, "heartbeat_timeout_s": ctx.registry.timeout(),
+        return {"adapters": adapters, "heartbeat_timeout_s": ctx.registry.timeout(),
                 "protocol_version": protocol.PROTOCOL_VERSION}
 
 

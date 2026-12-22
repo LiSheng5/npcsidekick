@@ -6,7 +6,7 @@
 三部分：
   1. 最近动作结果：category == "action" 的记忆条目，最近 N 条（NPC_RECENT_RESULTS=5）
      且在最近 M 分钟内（NPC_RECENT_MINUTES=30）
-  2. 进行中：pending 里 mod 已受理（state=running）且未过期 —— 「…— 进行中，已 X 秒」
+  2. 进行中：pending 里 adapter 已受理（state=running）且未过期 —— 「…— 进行中，已 X 秒」
   3. 待确认：同步等待超时、至今没回报（state=unknown）—— 「…— 没收到回应，
      不确定是否已做成，已 X 秒」
 两类分开写；保留优先级 = 观测 > 待确认 > 进行中 > 最近结果；
@@ -43,7 +43,7 @@ def test_timeout_action_lands_in_unknown_not_failure_card(tmp_store, write_perso
     client = make_app_client(provider=provider, executor=executor)
     client.post("/api/capabilities", json=CAPS)
 
-    client.post("/api/talk", json={"npc_id": "cang", "message": "做饭", "mod": "mygame"})
+    client.post("/api/talk", json={"npc_id": "cang", "message": "做饭", "adapter": "mygame"})
     assert memory.load_card("cang", store_dir=tmp_store) == []     # 超时 ≠ 没做成
 
     res = client.post("/api/talk", json={"npc_id": "cang", "message": "好了没"})
@@ -74,7 +74,7 @@ def test_running_leaves_in_progress_after_report(tmp_store, write_persona,
     client = make_app_client(provider=provider, executor=executor)
     client.post("/api/capabilities", json=CAPS)
 
-    client.post("/api/talk", json={"npc_id": "cang", "message": "做饭", "mod": "mygame"})
+    client.post("/api/talk", json={"npc_id": "cang", "message": "做饭", "adapter": "mygame"})
     assert len(client.app.state.pending) == 1
 
     res = client.post("/api/talk", json={"npc_id": "cang", "message": "好了没"})
@@ -88,7 +88,7 @@ def test_running_leaves_in_progress_after_report(tmp_store, write_persona,
     call_id = executor.calls[0]["payload"]["call_id"]
     client.post("/api/action_result", json={
         "npc_id": "cang", "action": "cook", "ok": True,
-        "call_id": call_id, "mod": "mygame"})
+        "call_id": call_id, "adapter": "mygame"})
 
     res = client.post("/api/talk", json={"npc_id": "cang", "message": "成了吗"})
 
@@ -117,7 +117,7 @@ def test_expired_pending_leaves_unknown_without_card(tmp_store, write_persona,
     client = make_app_client(provider=provider, executor=executor)
     client.post("/api/capabilities", json=CAPS)
 
-    client.post("/api/talk", json={"npc_id": "cang", "message": "做饭", "mod": "mygame"})
+    client.post("/api/talk", json={"npc_id": "cang", "message": "做饭", "adapter": "mygame"})
     assert len(client.app.state.pending) == 1
 
     res = client.post("/api/talk", json={"npc_id": "cang", "message": "好了没"})   # 开头顺手 expire

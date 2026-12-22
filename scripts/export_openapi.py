@@ -7,7 +7,7 @@ Pydantic 模型，FastAPI 自动导出的 OpenAPI 没有任何 requestBody，只
   · 不 import 模块级 `server.app`（那样 import 就会建 avatars/、读 store/、打日志）——
     本脚本自建 app：`server.create_app(llm_client=<桩>, paths=Paths(root=<临时目录>))`，
     运行期数据全落在临时目录里，跑完即删，不碰真实 store/ 与 avatars/
-  · 只导出 mod 面端点（显式清单见 MOD_FACE_ENDPOINTS）；控制台端点是调试面，不属于契约
+  · 只导出适配器面端点（显式清单见 ADAPTER_FACE_ENDPOINTS）；控制台端点是调试面，不属于契约
   · 输出稳定：sort_keys=True、固定缩进、末尾换行 —— 重复生成逐字节一致
 
 用法：
@@ -30,10 +30,10 @@ if str(ROOT) not in sys.path:
 import server                                    # noqa: E402
 from core.paths import Paths                     # noqa: E402
 
-# 导出范围（唯一清单，别靠猜）：mod 面 / 游戏面端点，含非契约的调试端点（说明见 docs/spec/protocol.md）。
+# 导出范围（唯一清单，别靠猜）：适配器面 / 游戏面端点，含非契约的调试端点（说明见 docs/spec/protocol.md）。
 # 控制台端点（console_api：/api/personas、/api/llm、/api/npcs/{id}/memory、/api/relationships…）
 # 是本地调试面，不在本清单里 → 导出时过滤掉。
-MOD_FACE_ENDPOINTS: Tuple[Tuple[str, str], ...] = (
+ADAPTER_FACE_ENDPOINTS: Tuple[Tuple[str, str], ...] = (
     ("post", "/api/capabilities"),
     ("post", "/api/talk"),
     ("post", "/api/action_result"),
@@ -56,9 +56,9 @@ class _StubLLM:
     model = "stub"
 
 
-def _filter_mod_face(doc: Dict[str, Any]) -> Dict[str, Any]:
-    """只留 MOD_FACE_ENDPOINTS 里的操作（其余端点整体丢弃），并标注本快照的定位。"""
-    allowed = set(MOD_FACE_ENDPOINTS)
+def _filter_adapter_face(doc: Dict[str, Any]) -> Dict[str, Any]:
+    """只留 ADAPTER_FACE_ENDPOINTS 里的操作（其余端点整体丢弃），并标注本快照的定位。"""
+    allowed = set(ADAPTER_FACE_ENDPOINTS)
     kept_paths: Dict[str, Any] = {}
     for path, ops in (doc.get("paths") or {}).items():
         if not isinstance(ops, dict):
@@ -76,11 +76,11 @@ def _filter_mod_face(doc: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def build_document() -> Dict[str, Any]:
-    """自建 app（临时数据目录 + 桩 LLM）→ openapi() → 过滤为 mod 面端点。"""
+    """自建 app（临时数据目录 + 桩 LLM）→ openapi() → 过滤为适配器面端点。"""
     with tempfile.TemporaryDirectory(prefix="npc-openapi-") as tmp:
         app = server.create_app(llm_client=_StubLLM(), paths=Paths(root=Path(tmp)))
         doc = app.openapi()
-    return _filter_mod_face(doc)
+    return _filter_adapter_face(doc)
 
 
 def render(doc: Dict[str, Any]) -> str:
@@ -98,7 +98,7 @@ def export(out_path: Path = DEFAULT_OUT) -> int:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
-        description="导出 mod 面端点的 OpenAPI 端点清单 / 版本快照（spec/openapi.json）")
+        description="导出适配器面端点的 OpenAPI 端点清单 / 版本快照（spec/openapi.json）")
     parser.add_argument("--out", default=str(DEFAULT_OUT),
                         help=f"输出路径（默认 {DEFAULT_OUT.relative_to(ROOT)}）")
     args = parser.parse_args(argv)

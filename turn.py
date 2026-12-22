@@ -4,7 +4,7 @@
 工具循环、动作同步转发、上下文装配与收尾帧。
 
 结果没定的两种情况（`running` / 同步等待超时 `unknown`）登记 `pending`（见 `pending.py`），
-等 mod 带 `call_id` 回报时销账；TTL 到点仍没回报就只告警并移除登记。
+等适配器带 `call_id` 回报时销账；TTL 到点仍没回报就只告警并移除登记。
 动作结果一律**不写记忆卡**：只作为工具消息回到本轮上下文（完整约定见 docs/spec/protocol.md §3.3）。
 
 同步文件 IO（记忆卡读写 / 聊天记录读写）一律 `asyncio.to_thread` ——
@@ -52,14 +52,14 @@ RECALL_TOP_K = 5
 _ENV_SILENT_REMEMBER = "NPC_SILENT_REMEMBER"
 
 # 动作参数校验开关（现读环境变量、可热切，默认开）。
-# 开：执行前按声明校验—— 非法参数不下发给 mod，回灌错误让模型重发；
+# 开：执行前按声明校验—— 非法参数不下发给适配器，回灌错误让模型重发；
 # 关：排障出口，回到宽松行为（声明只当说明，拿到什么发什么）。
 _ENV_VALIDATE_ACTION_ARGS = "NPC_VALIDATE_ACTION_ARGS"
 
 # 快回复开关（现读环境变量、可热切，默认关）。
-# 开：回合里先跑一段「关思考、不带动作工具」的快回复，台词马上流给 mod；
+# 开：回合里先跑一段「关思考、不带动作工具」的快回复，台词马上流给适配器；
 # 随后才进入主工具循环（按玩家设的思考档位 + 动作工具）决定动作。
-# 只在 mod 在线且声明了可执行动作时启用，其余情况保持原行为。
+# 只在适配器在线且声明了可执行动作时启用，其余情况保持原行为。
 _ENV_FAST_ACK = "NPC_FAST_ACK"
 
 # 快回复后接工具循环时补的中性续话标记：避免请求以 assistant 消息结尾
@@ -244,10 +244,10 @@ class _ToolCallBuffer:
         return call
 
 
-# ── 动作执行：同步调用 mod 的 execute_url（协议 §3）──────────
+# ── 动作执行：同步调用适配器的 execute_url（协议 §3）──────────
 
 async def _http_execute(url: str, payload: Dict[str, Any], timeout: float) -> Dict[str, Any]:
-    """默认执行器：POST 给 mod 的 execute_url，返回 JSON 对象（失败由调用方统一处理）。"""
+    """默认执行器：POST 给适配器的 execute_url，返回 JSON 对象（失败由调用方统一处理）。"""
     import httpx
 
     async with httpx.AsyncClient(timeout=timeout) as client:
@@ -258,35 +258,35 @@ async def _http_execute(url: str, payload: Dict[str, Any], timeout: float) -> Di
 
 
 async def invoke_action(execute_url: str, npc_id: str, name: str, args: Dict[str, Any],
-                        mod: Optional[str], timeout: float,
+                        adapter: Optional[str], timeout: float,
                         executor: Optional[Any] = None,
                         pending_actions: Optional[pending.PendingActions] = None) -> Dict[str, Any]:
-    """同步请求 mod 执行一个动作，返回统一形态 `{ok, status, note, call_id}`。
+    """同步请求适配器执行一个动作，返回统一形态 `{ok, status, note, call_id}`。
 
-    - 连不上 / 响应非法 → `ok=False` 的失败（请求大概率没到 mod），**绝不假装做成**（协议 §3）
-    - **超时** → `status="unknown"`：请求可能已经到 mod 并被执行了，只是没等到回应，
+    - 连不上 / 响应非法 → `ok=False` 的失败（请求大概率没到适配器），**绝不假装做成**（协议 §3）
+    - **超时** → `status="unknown"`：请求可能已经到适配器并被执行了，只是没等到回应，
       故不当作失败，由调用方登记待定（`pending`）等回报；TTL 到点仍没回报就只告警并移除登记
-    - **重复动作保护**：`pending_actions` 里已有同 NPC 同名同参、**同一 mod** 的在途条目
-      （`running` / `unknown`）→ 不发给 mod，直接回 `status="deduped"`（调用方据此
+    - **重复动作保护**：`pending_actions` 里已有同 NPC 同名同参、**同一适配器** 的在途条目
+      （`running` / `unknown`）→ 不发给适配器，直接回 `status="deduped"`（调用方据此
       不登记、不进 action 帧）。LLM 重发同一动作会生成新的 `call_id`，幂等拦不住，
-      只能按名 + 参识别；参数不同 = 新指令，正常放行；不同 mod 的同名动作互不误判
-    - `status`：`done`（已做完，默认）/ `running`（mod 说还在做）/ `unknown`（超时未定）
+      只能按名 + 参识别；参数不同 = 新指令，正常放行；不同适配器的同名动作互不误判
+    - `status`：`done`（已做完，默认）/ `running`（适配器说还在做）/ `unknown`（超时未定）
       / `failed`（大脑侧失败 —— 只给超时以外那些确定没做成的）/ `deduped`（重复，没下发）。
-      mod 回应里的 status 只认 `done` / `running`（`failed` 按失败收、ok 压成 False）；
+      适配器回应里的 status 只认 `done` / `running`（`failed` 按失败收、ok 压成 False）；
       别的取值是协议误用：告警后按 `failed` 处理，**绝不静默当 done 报完成**
-    - `call_id`：本次调用的关联 id（`uuid4().hex`，随请求发给 mod，Mod 回报时原样带回）——
+    - `call_id`：本次调用的关联 id（`uuid4().hex`，随请求发给适配器，适配器回报时原样带回）——
       不复用 LLM 的 tool_call id，那个不保证唯一
     - `executor` 可注入（测试用假实现）；缺省走真实 HTTP（`_http_execute`）
     """
     if pending_actions is not None:
-        dup = pending_actions.find_in_flight(npc_id, name, args, mod=mod)
+        dup = pending_actions.find_in_flight(npc_id, name, args, adapter=adapter)
         if dup is not None:
             log.warning("action_deduped", npc_id=npc_id, action=name,
                         state=dup.get("state"), call_id=dup.get("call_id"))
             return {"ok": False, "status": "deduped", "call_id": "",
                     "note": "这件事还在进行或待确认，这次没有重复下达"}
     call_id = pending.new_call_id()
-    payload = {"npc_id": npc_id, "action": name, "params": args, "mod": mod,
+    payload = {"npc_id": npc_id, "action": name, "params": args, "adapter": adapter,
                "call_id": call_id}
     runner = executor or _http_execute
     try:
@@ -307,7 +307,7 @@ async def invoke_action(execute_url: str, npc_id: str, name: str, args: Dict[str
     ok = bool(data.get("ok"))
     status = str(data.get("status") or "done").strip().lower()
     if status == "failed":
-        ok = False                 # mod 自己报失败就别报"完成"（ok 与 status 打架取保守侧）
+        ok = False                 # 适配器自己报失败就别报"完成"（ok 与 status 打架取保守侧）
     elif status not in ("done", "running"):
         # 协议误用（未知取值）：告警并按"没做成"落点，绝不静默当 done 报完成（协议 §3）
         log.warning("action_status_unknown", npc_id=npc_id, action=name,
@@ -324,7 +324,7 @@ def action_tool_text(name: str, outcome: Dict[str, Any]) -> str:
     if status == "running":
         return f"{name} 还在进行中，结果稍后才出来"
     if status == "unknown":
-        # 同步等待超时：mod 可能已经做了 —— 只说"不知道"，别替它下结论
+        # 同步等待超时：适配器可能已经做了 —— 只说"不知道"，别替它下结论
         return f"{name} 没等到回应，不确定是否已经做成"
     if status == "deduped":
         return note or "这件事还在进行或待确认，这次没有重复下达"
@@ -389,7 +389,7 @@ _SUMMARY_SCHEDULER = SummaryScheduler()
 #   1. 最近动作结果：category == "action" 的记忆条目 —— 动作结果不写卡（见 docs/spec/protocol.md §3.3），
 #      这一组只会出现旧版遗留的历史卡；最近 N 条且在最近 M 分钟内
 #      （NPC_RECENT_RESULTS=5 / NPC_RECENT_MINUTES=30）
-#   2. 进行中：pending 里 mod 已受理（state=running）且未过期的 —— 「…— 进行中，已 X 秒」
+#   2. 进行中：pending 里适配器已受理（state=running）且未过期的 —— 「…— 进行中，已 X 秒」
 #   3. 待确认：同步等待超时、至今没回报（state=unknown）—— 「…— 没收到回应，不确定是否已做成，已 X 秒」
 # 两类 pending **分开写**，不能都写成"进行中"。
 # 顺序：过期清理已在 /api/talk 开始时做完（server.expire_pending_actions，只告警、
@@ -512,7 +512,7 @@ def _recent_layer(npc_id: str, pending_infos: List[Dict[str, Any]],
 # 工具定义的 token 估算缓存：键 = 工具定义 JSON 文本的哈希。
 # 工具定义计入压缩触发的估算 —— 同一套能力整个会话反复出现，
 # json.dumps + estimate_tokens 没必要每回合重算。上限 32 条，满了整体清掉重来。
-# 键必须是**整份定义文本**的哈希：只拿动作名当键时，mod 重新报到后同名动作改了
+# 键必须是**整份定义文本**的哈希：只拿动作名当键时，适配器重新报到后同名动作改了
 # 参数或描述，估算会一直沿用旧值（直到缓存满 32 条才被动刷新）。
 _TOOL_DEFS_TOKENS: Dict[str, int] = {}
 _TOOL_DEFS_TOKENS_MAX = 32
@@ -541,7 +541,7 @@ async def _assemble_prompt(llm: Optional[LLMClient], npc_id: str, persona: Dict[
                            pending_actions: Optional[pending.PendingActions],
                            store_dir: Optional[Path],
                            trace: _TurnTrace,
-                           mod: Optional[str] = None,
+                           adapter: Optional[str] = None,
                            save_id: str = events.DEFAULT_SAVE_ID,
                            channel: str = chatlog.CHANNEL_MAIN) -> Tuple[List[Dict[str, Any]], List[dict], bool, List[Tuple[str, float]]]:
     """上下文装配（事件层 / 近况层 / 历史 / 分层拼装）
@@ -551,7 +551,7 @@ async def _assemble_prompt(llm: Optional[LLMClient], npc_id: str, persona: Dict[
     装配结果的 section_tokens / truncated 记进 trace。`llm is None` 在这里抛
     RuntimeError，由调用方的降级分支接住走角色卡 rules 回复。
     事件层读取失败只告警并省略事件资料（绝不把正常对话拖入 LLM 降级）。
-    事件按 save_id 过滤；请求带了 mod 时再按 game 过滤（不带则不按游戏过滤）。
+    事件按 save_id 过滤；请求带了 adapter 时再按 game 过滤（不带则不按游戏过滤）。
     """
     if llm is None:
         raise RuntimeError("LLM 不可用")
@@ -578,14 +578,14 @@ async def _assemble_prompt(llm: Optional[LLMClient], npc_id: str, persona: Dict[
     if config.player_log_enabled():
         try:
             events_rows = await asyncio.to_thread(events.select_push, npc_id,
-                                                 store_dir=store_dir, game=mod,
+                                                 store_dir=store_dir, game=adapter,
                                                  save_id=save_id)
         except Exception as exc:
             log.warning("events_push_read_failed", npc_id=npc_id,
                         error=short_err(exc, store_dir=store_dir))
         try:
             events_digest, include_player_log = await asyncio.to_thread(
-                events.digest_info, npc_id, store_dir=store_dir, game=mod,
+                events.digest_info, npc_id, store_dir=store_dir, game=adapter,
                 save_id=save_id)
         except Exception as exc:
             log.warning("events_digest_read_failed", npc_id=npc_id,
@@ -623,23 +623,23 @@ async def _assemble_prompt(llm: Optional[LLMClient], npc_id: str, persona: Dict[
 
 async def _run_action_call(c: Dict[str, Any], *, npc_id: str,
                            capabilities: Optional[List[dict]], execute_url: Optional[str],
-                           mod: Optional[str], executor: Optional[Any],
+                           adapter: Optional[str], executor: Optional[Any],
                            execute_timeout: Callable[[], float],
                            pending_actions: Optional[pending.PendingActions],
                            store_dir: Optional[Path],
                            run: _TurnRun, trace: _TurnTrace) -> str:
     """执行一个动作工具调用 → 给 LLM 的工具消息文本。
 
-    多 mod：动作条目自带 `mod` / `execute_url` / 原始动作名（Registry.tool_capabilities
-    注入），按条目路由到对应 mod 的 execute_url，发给 mod 的 `action` 仍是原始动作名；
-    老调用方（裸声明 + 回合级 execute_url / mod）走回落值。
-    同步调 mod 的 /execute、登记 pending、action 帧记录（run.executed）都在这
+    多适配器：动作条目自带 `adapter` / `execute_url` / 原始动作名（Registry.tool_capabilities
+    注入），按条目路由到对应适配器的 execute_url，发给适配器的 `action` 仍是原始动作名；
+    老调用方（裸声明 + 回合级 execute_url / adapter）走回落值。
+    同步调适配器的 /execute、登记 pending、action 帧记录（run.executed）都在这
     （动作结果不写记忆卡）；trace 计时以进入本函数起算。
     """
     t_tool = time.perf_counter()
     entry = tools.find_action(c["name"], capabilities) or {}
     target_url = tools.action_execute_url(entry, execute_url) or ""
-    target_mod = entry.get("mod") if entry.get("mod") is not None else mod
+    target_adapter = entry.get("adapter") if entry.get("adapter") is not None else adapter
     action_name = str(entry.get("action") or c["name"])
     # 动作级 timeout_seconds（可选，正数）：覆盖本动作的执行等待上限，但不得超过
     # 全局 NPC_EXECUTE_TIMEOUT（现读可热切）—— 超过时钳制到全局并记日志。
@@ -651,29 +651,29 @@ async def _run_action_call(c: Dict[str, Any], *, npc_id: str,
             log.warning("action_timeout_clamped", npc_id=npc_id, action=action_name,
                         timeout_seconds=declared_timeout, global_timeout=timeout)
         timeout = min(float(declared_timeout), timeout)
-    outcome = await invoke_action(target_url, npc_id, action_name, c["args"], target_mod,
+    outcome = await invoke_action(target_url, npc_id, action_name, c["args"], target_adapter,
                                   timeout, executor, pending_actions)
     trace.add_tool(c["name"], capabilities, bool(outcome["ok"]), outcome["status"],
                    (time.perf_counter() - t_tool) * 1000)
     if outcome["status"] == "deduped":
-        # 重复动作保护：同 mod 同名同参的在途动作没下发给 mod ——
+        # 重复动作保护：同适配器同名同参的在途动作没下发给适配器 ——
         # 不登记、不进 action 帧，只回下面这条工具结果
         return action_tool_text(c["name"], outcome)
-    # 记录进 action 帧：name（工具名，多 mod 时带前缀）/ action（发给 mod 的原始动作名）/
-    # params / 结果（ok / status）/ call_id / 实际执行的 mod —— 只认裸动作名的老 mod
-    # 读 action 即可，不必自己剥离 `mod__` 前缀；mod 依旧不需要照它做任何事
+    # 记录进 action 帧：name（工具名，多适配器时带前缀）/ action（发给适配器的原始动作名）/
+    # params / 结果（ok / status）/ call_id / 实际执行的 adapter —— 只认裸动作名的老适配器
+    # 读 action 即可，不必自己剥离 `adapter__` 前缀；适配器依旧不需要照它做任何事
     run.executed.append({"name": c["name"], "action": action_name, "params": c["args"],
                          "ok": bool(outcome["ok"]),
                          "status": outcome["status"],
                          "call_id": outcome["call_id"],
-                         "mod": target_mod})
+                         "adapter": target_adapter})
     if outcome["status"] in ("running", "unknown"):
-        # 结果还没定（mod 说在做 / 超时没等到回应）：登记 call_id 等 §4 的回报。
+        # 结果还没定（适配器说在做 / 超时没等到回应）：登记 call_id 等 §4 的回报。
         # state 记下"是 running 还是 unknown"：近况层据此把
-        # 「进行中」和「待确认」分开写；pending 记原始动作名 + mod（回报按它销账）
+        # 「进行中」和「待确认」分开写；pending 记原始动作名 + adapter（回报按它销账）
         if pending_actions is not None:
             pending_actions.register(outcome["call_id"], npc_id, action_name, c["args"],
-                                     target_mod, state=outcome["status"])
+                                     target_adapter, state=outcome["status"])
     # 动作结果**不写记忆卡**：结果已作为工具消息回到上下文（完整约定见 docs/spec/protocol.md §3.3）——
     # 写卡会留下「完成: 已让 NPC 去做 X」这种误导。
     return action_tool_text(c["name"], outcome)
@@ -796,7 +796,7 @@ def _filter_unoffered_calls(calls: List[Dict[str, Any]], *, closing: bool,
 
 async def _execute_tool_call(c: Dict[str, Any], *, npc_id: str, persona: Dict[str, Any],
                              capabilities: Optional[List[dict]],
-                             execute_url: Optional[str], mod: Optional[str],
+                             execute_url: Optional[str], adapter: Optional[str],
                              executor: Optional[Any],
                              execute_timeout: Callable[[], float],
                              pending_actions: Optional[pending.PendingActions],
@@ -806,7 +806,7 @@ async def _execute_tool_call(c: Dict[str, Any], *, npc_id: str, persona: Dict[st
     """执行一个工具调用 → 给 LLM 的工具消息文本。
 
     四路分派：动作坏参数（回灌重发）/ 动作参数校验（非法回灌、合法转型后执行）/
-    动作执行（同步转发 mod）/ 记忆与查询工具（本进程执行）。
+    动作执行（同步转发适配器）/ 记忆与查询工具（本进程执行）。
     """
     action_entry = (tools.find_action(c["name"], capabilities)
                     if tools.is_action_tool(c["name"], capabilities) else None)
@@ -818,7 +818,7 @@ async def _execute_tool_call(c: Dict[str, Any], *, npc_id: str, persona: Dict[st
         trace.add_tool(c["name"], capabilities, False, "bad_args", 0.0)
         return f"{c['name']} 的参数不是合法 JSON，请按工具定义重发一次"
     if is_action and validate_args:
-        # 执行前按声明校验：非法不下发给 mod，回灌错误让模型重发
+        # 执行前按声明校验：非法不下发给适配器，回灌错误让模型重发
         # （trace 记 invalid_args，计入工具轮数预算）；合法则转型后照常执行
         cleaned, err = tools.validate_action_args(action_entry or {}, c["args"])
         if err:
@@ -828,25 +828,25 @@ async def _execute_tool_call(c: Dict[str, Any], *, npc_id: str, persona: Dict[st
             return f"参数不合法：{err}，请重发"
         return await _run_action_call(
             {**c, "args": cleaned}, npc_id=npc_id, capabilities=capabilities,
-            execute_url=execute_url, mod=mod, executor=executor,
+            execute_url=execute_url, adapter=adapter, executor=executor,
             execute_timeout=execute_timeout, pending_actions=pending_actions,
             store_dir=store_dir, run=run, trace=trace)
     if is_action:
-        # 动作工具：同步调 mod 的 /execute，结果当场回上下文继续推理
+        # 动作工具：同步调适配器的 /execute，结果当场回上下文继续推理
         return await _run_action_call(
             c, npc_id=npc_id, capabilities=capabilities, execute_url=execute_url,
-            mod=mod, executor=executor, execute_timeout=execute_timeout,
+            adapter=adapter, executor=executor, execute_timeout=execute_timeout,
             pending_actions=pending_actions, store_dir=store_dir,
             run=run, trace=trace)
     return await _run_memory_call(
         c, npc_id=npc_id, persona=persona, capabilities=capabilities,
-        store_dir=store_dir, trace=trace, game=mod, save_id=save_id)
+        store_dir=store_dir, trace=trace, game=adapter, save_id=save_id)
 
 
 async def _stream_llm_rounds(llm: LLMClient, npc_id: str, persona: Dict[str, Any],
                              messages: List[Dict[str, Any]], tool_defs: List[dict],
                              capabilities: Optional[List[dict]],
-                             execute_url: Optional[str], mod: Optional[str],
+                             execute_url: Optional[str], adapter: Optional[str],
                              executor: Optional[Any],
                              execute_timeout: Callable[[], float],
                              pending_actions: Optional[pending.PendingActions],
@@ -940,7 +940,7 @@ async def _stream_llm_rounds(llm: LLMClient, npc_id: str, persona: Dict[str, Any
         for c in calls:
             tool_text = await _execute_tool_call(
                 c, npc_id=npc_id, persona=persona, capabilities=capabilities,
-                execute_url=execute_url, mod=mod, executor=executor,
+                execute_url=execute_url, adapter=adapter, executor=executor,
                 execute_timeout=execute_timeout, pending_actions=pending_actions,
                 store_dir=store_dir, save_id=save_id, validate_args=validate_args,
                 bad_ids=bad_ids, run=run, trace=trace)
@@ -991,7 +991,7 @@ async def _closing_frames(llm: Optional[LLMClient], npc_id: str, persona: Dict[s
         log.warning("summary_trigger_failed", npc_id=npc_id,
                     error=short_err(exc, store_dir=store_dir))
 
-    for record in run.executed:            # 已执行动作的记录（mod 不需要照它做任何事）
+    for record in run.executed:            # 已执行动作的记录（适配器不需要照它做任何事）
         yield _sse({"type": "action", "action": record})
     if wants_voice and tts.available():
         # 台词流已走完，这里才整段合成 —— 不阻塞 delta 的逐字输出
@@ -1020,7 +1020,7 @@ def _record_usages(usages: List[Tuple[str, Usage]], model: str,
 async def stream_turn(*, llm: Optional[LLMClient], npc_id: str, message: str,
                       persona: Dict[str, Any], observation: Any = None,
                       capabilities: Optional[List[dict]] = None,
-                      execute_url: Optional[str] = None, mod: Optional[str] = None,
+                      execute_url: Optional[str] = None, adapter: Optional[str] = None,
                       executor: Optional[Any] = None, lock: asyncio.Lock,
                       pending_actions: Optional[pending.PendingActions] = None,
                       wants_voice: bool = False,
@@ -1034,14 +1034,14 @@ async def stream_turn(*, llm: Optional[LLMClient], npc_id: str, message: str,
     三段式（见各私有函数）：装配 `_assemble_prompt` → 工具循环 `_stream_llm_rounds`
     → 收尾出帧 `_closing_frames`；回合可变状态在 `_TurnRun`、观测记录在 `_TurnTrace`。
 
-    - `capabilities` 为空 = 动作工具不进 LLM 的工具定义（mod 离线 / 未报到 / 没给执行接口，§1）；
-      多 mod 时条目自带 `mod` / `execute_url` / 原始动作名（Registry.tool_capabilities），
+    - `capabilities` 为空 = 动作工具不进 LLM 的工具定义（适配器离线 / 未报到 / 没给执行接口，§1）；
+      多适配器时条目自带 `adapter` / `execute_url` / 原始动作名（Registry.tool_capabilities），
       按条目路由；老调用方传裸声明 + `execute_url` 时走回落值
-    - `execute_url` 回合级执行接口（老调用方 / 单 mod 兼容用；多 mod 传 None 即可）
+    - `execute_url` 回合级执行接口（老调用方 / 单适配器兼容用；多适配器传 None 即可）
     - `executor` 可注入（测试用假实现）；`execute_timeout` 传的是**取值的函数**（现读，可热切）
     - `lock` = 该 NPC 的 asyncio.Lock（同 NPC 串行，防并发写覆盖）
-    - `pending_actions` = 待定动作登记表（`running` 的动作等 mod 回报；不传 = 不登记）
-    - `save_id` = 玩家行为库的存档隔离键（缺省 default）；带 `mod` 时同时按游戏过滤
+    - `pending_actions` = 待定动作登记表（`running` 的动作等适配器回报；不传 = 不登记）
+    - `save_id` = 玩家行为库的存档隔离键（缺省 default）；带 `adapter` 时同时按游戏过滤
     - `store_dir` = 记忆卡/聊天记录的运行时数据目录（None = 工程默认 store/）
     - `summary_scheduler` = 后台摘要的调度账本（server 每 app 一份；None = 模块默认实例）
     - `channel` = 对话通道（main 主对话 / play 试对话）：历史、落盘、摘要都按通道隔离
@@ -1055,12 +1055,12 @@ async def stream_turn(*, llm: Optional[LLMClient], npc_id: str, message: str,
             try:
                 messages, tool_defs, replay_reasoning, events_delivered = await _assemble_prompt(
                     llm, npc_id, persona, observation, message, capabilities,
-                    pending_actions, store_dir, trace, mod=mod, save_id=save_id,
+                    pending_actions, store_dir, trace, adapter=adapter, save_id=save_id,
                     channel=channel)
                 run.events_delivered = events_delivered
                 async for frame in _stream_llm_rounds(
                         llm, npc_id, persona, messages, tool_defs, capabilities,
-                        execute_url, mod, executor, execute_timeout, pending_actions,
+                        execute_url, adapter, executor, execute_timeout, pending_actions,
                         store_dir, replay_reasoning, run, trace, save_id=save_id):
                     yield frame
             except Exception as exc:                  # 降级：LLM 出错就回退角色卡的规则回复

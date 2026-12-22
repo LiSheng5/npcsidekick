@@ -1,10 +1,10 @@
-"""mod 自测工具 —— 给 mod 作者跑的一致性检查（标准库 + 现有依赖，零第三方 SDK）。
+"""适配器自测工具 —— 给适配器作者跑的一致性检查（标准库 + 现有依赖，零第三方 SDK）。
 
 四步检查（每步对应规范条目，见输出里的「规范：」行）：
   (a) 能力协商：向大脑报到（POST /api/capabilities），校验响应形态
       （含 protocol_version / warnings）
-  (b) 动作执行：向 mod 的 execute_url 发一个样例执行请求（execute.request 形状：
-      {npc_id, action, params, mod, call_id}），校验回应只含合法 status
+  (b) 动作执行：向适配器的 execute_url 发一个样例执行请求（execute.request 形状：
+      {npc_id, action, params, adapter, call_id}），校验回应只含合法 status
       （done / running / failed）并检查超时行为（超时 → 失败：真实大脑会判 unknown）；
       ok:false 判失败并输出 note；status 不是规范小写（如 "DONE" / " done "）判警告
   (c) 事件写入：构造一批合法 events 与一批非法 events 调 POST /api/events
@@ -17,14 +17,14 @@
 退出码：全部检查通过（无警告、无失败）为 0；出现任何警告或失败为 1。
 
 用法：
-  python scripts/mod_selftest.py --brain http://127.0.0.1:8000
-  python scripts/mod_selftest.py --brain http://127.0.0.1:8765 \\
-      --mod sims4 --action cook --execute-url http://127.0.0.1:8766/execute
+  python scripts/adapter_selftest.py --brain http://127.0.0.1:8000
+  python scripts/adapter_selftest.py --brain http://127.0.0.1:8765 \\
+      --adapter sims4 --action cook --execute-url http://127.0.0.1:8766/execute
 
   · 不给 --execute-url 时，自测工具会起一个**内置示例执行端**（loopback 临时端口，
     只回 {ok, status: done, note}），用于验证流程 / 对 mock_brain 或真实大脑跑通。
-    测自己的 mod 请传 --execute-url。
-  · 对真实大脑跑会写入两条 save_id=selftest、mod=自测名 的示例事件。
+    测自己的适配器请传 --execute-url。
+  · 对真实大脑跑会写入两条 save_id=selftest、adapter=自测名 的示例事件。
 """
 from __future__ import annotations
 
@@ -99,7 +99,7 @@ def _post_json(url: str, payload: Dict[str, Any], timeout: float) -> Dict[str, A
 
 # ── 内置示例执行端（没给 --execute-url 时用）───────────────────
 
-class _StubModHandler(BaseHTTPRequestHandler):
+class _StubAdapterHandler(BaseHTTPRequestHandler):
     reply = {"ok": True, "status": "done", "note": "内置示例执行端：已收到执行请求"}
 
     def do_POST(self) -> None:                      # noqa: N802
@@ -120,11 +120,11 @@ class _StubModHandler(BaseHTTPRequestHandler):
         pass
 
 
-class _StubMod:
+class _StubAdapter:
     """线程内的内置示例执行端（端口 0 → 系统分配）。"""
 
     def __enter__(self) -> str:
-        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), _StubModHandler)
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), _StubAdapterHandler)
         self.httpd.daemon_threads = True
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
         self.thread.start()
@@ -181,15 +181,16 @@ def _execute_ok_false_detail(data: Dict[str, Any]) -> str:
     return f"ok=false（执行失败）：{note_text}"
 
 
-def _run_capabilities(brain: str, mod: str, action: str, execute_url: str,
+def _run_capabilities(brain: str, adapter: str, action: str, execute_url: str,
                       protocol_version: Any, timeout: float,
                       allow_warnings: bool = False) -> List[Dict[str, Any]]:
     """(a) 向大脑报到并校验响应。"""
     payload: Dict[str, Any] = {
-        "mod": mod,
+        "adapter": adapter,
+        "game": adapter,
         "execute_url": execute_url,
         "protocol_version": protocol_version,
-        "actions": [{"name": action, "description": "mod_selftest 示例动作", "params": {}}],
+        "actions": [{"name": action, "description": "adapter_selftest 示例动作", "params": {}}],
     }
     res = _post_json(brain + "/api/capabilities", payload, timeout)
     data = res["json"] or {}
@@ -201,12 +202,14 @@ def _run_capabilities(brain: str, mod: str, action: str, execute_url: str,
     else:
         if data.get("ok") is not True:
             problems.append(f"ok != true（{data.get('ok')!r}）")
-        if data.get("mod") != mod:
-            problems.append(f"mod 回显不符（{data.get('mod')!r}）")
+        if data.get("adapter") != adapter:
+            problems.append(f"adapter 回显不符（{data.get('adapter')!r}）")
+        if data.get("game") != adapter:
+            problems.append(f"game 回显不符（{data.get('game')!r}）")
         if data.get("actions") != [action]:
             problems.append(f"actions 回显不符（{data.get('actions')!r}）")
     checks = [_check(
-        "a1", "能力协商：报到回 200 且 ok / mod / actions 回显一致", SPEC_CAPS,
+        "a1", "能力协商：报到回 200 且 ok / adapter / game / actions 回显一致", SPEC_CAPS,
         not problems, "；".join(problems) if problems else "ok",
     )]
 
@@ -235,20 +238,33 @@ def _run_capabilities(brain: str, mod: str, action: str, execute_url: str,
         "a2", "能力协商：响应含 protocol_version / warnings（{code, path, message}）",
         SPEC_CAPS, not problems, "；".join(problems) if problems else "ok",
     ))
+
+    # a3：旧 `mod` 字段必须 400（不留别名、不静默忽略）
+    legacy = _post_json(brain + "/api/capabilities",
+                        {**payload, "adapter": adapter, "mod": adapter}, timeout)
+    problems = []
+    if legacy["error"]:
+        problems.append(legacy["error"])
+    elif legacy["status"] != 400:
+        problems.append(f"旧 mod 字段应被拒绝（期望 400，实得 {legacy['status']}）")
+    checks.append(_check(
+        "a3", "能力协商：请求带旧 mod 字段 → 400（提示改用 adapter）",
+        SPEC_CAPS, not problems, "；".join(problems) if problems else "ok",
+    ))
     return checks
 
 
-def _run_execute(execute_url: str, mod: str, action: str, npc_id: str,
+def _run_execute(execute_url: str, adapter: str, action: str, npc_id: str,
                  timeout: float, allow_warnings: bool = False) -> List[Dict[str, Any]]:
-    """(b) 向 mod 的 execute_url 发样例执行请求，校验回应与超时行为。"""
-    payload = {"npc_id": npc_id, "action": action, "params": {}, "mod": mod,
+    """(b) 向适配器的 execute_url 发样例执行请求，校验回应与超时行为。"""
+    payload = {"npc_id": npc_id, "action": action, "params": {}, "adapter": adapter,
                "call_id": uuid.uuid4().hex}
     res = _post_json(execute_url, payload, timeout)
     data = res["json"]
 
     if res["timeout"]:
         first_detail = (f"执行接口在 {timeout:g}s 内未回应 —— 真实大脑会判 unknown 并登记待定；"
-                        "mod 应尽快回 status=running，别让请求超时")
+                        "适配器应尽快回 status=running，别让请求超时")
     elif res["error"]:
         first_detail = res["error"]
     elif res["status"] != 200:
@@ -298,18 +314,18 @@ def _run_execute(execute_url: str, mod: str, action: str, npc_id: str,
     return checks
 
 
-def _run_events(brain: str, mod: str, npc_id: str, timeout: float,
+def _run_events(brain: str, adapter: str, npc_id: str, timeout: float,
                 allow_warnings: bool = False) -> List[Dict[str, Any]]:
     """(c) 构造合法 / 非法 events 批次，校验大脑的接收与拒绝行为。"""
     valid = {
-        "mod": mod,
+        "adapter": adapter,
         "save_id": "selftest",
         "events": [
             {"kind": "to_npc", "npc_id": npc_id, "type": "selftest", "label": "自测",
-             "summary": "mod_selftest 示例：玩家触发了自测事件", "severity": 1,
-             "detail": {"source": "mod_selftest"}},
+             "summary": "adapter_selftest 示例：玩家触发了自测事件", "severity": 1,
+             "detail": {"source": "adapter_selftest"}},
             {"kind": "by_player", "type": "selftest_act", "label": "自测",
-             "summary": "mod_selftest 示例：一般行为事件", "visibility": "public",
+             "summary": "adapter_selftest 示例：一般行为事件", "visibility": "public",
              "witnesses": [npc_id]},
         ],
     }
@@ -334,7 +350,7 @@ def _run_events(brain: str, mod: str, npc_id: str, timeout: float,
     )]
 
     invalid = {
-        "mod": mod,
+        "adapter": adapter,
         "save_id": "selftest",
         "events": [{"kind": "to_npc", "npc_id": npc_id, "type": "selftest",
                     "summary": "非法示例：severity 给布尔", "severity": True}],
@@ -352,7 +368,7 @@ def _run_events(brain: str, mod: str, npc_id: str, timeout: float,
     return checks
 
 
-def run_checks(brain: str, mod: str = "selftest", action: str = "ping",
+def run_checks(brain: str, adapter: str = "selftest", action: str = "ping",
                execute_url: Optional[str] = None, npc_id: str = "selftest_npc",
                timeout: float = 5.0,
                protocol_version: Any = protocol.PROTOCOL_VERSION,
@@ -360,19 +376,19 @@ def run_checks(brain: str, mod: str = "selftest", action: str = "ping",
     """跑 (a)(b)(c) 全部检查 → 检查结果清单（status: pass / warn / fail）。"""
     brain = brain.rstrip("/")
     if execute_url:
-        results = _run_capabilities(brain, mod, action, execute_url, protocol_version,
+        results = _run_capabilities(brain, adapter, action, execute_url, protocol_version,
                                     timeout, allow_warnings=allow_warnings)
-        results += _run_execute(execute_url, mod, action, npc_id, timeout,
+        results += _run_execute(execute_url, adapter, action, npc_id, timeout,
                                 allow_warnings=allow_warnings)
-        results += _run_events(brain, mod, npc_id, timeout,
+        results += _run_events(brain, adapter, npc_id, timeout,
                                allow_warnings=allow_warnings)
         return results
-    with _StubMod() as stub_url:                    # 内置示例执行端
-        results = _run_capabilities(brain, mod, action, stub_url, protocol_version,
+    with _StubAdapter() as stub_url:                    # 内置示例执行端
+        results = _run_capabilities(brain, adapter, action, stub_url, protocol_version,
                                     timeout, allow_warnings=allow_warnings)
-        results += _run_execute(stub_url, mod, action, npc_id, timeout,
+        results += _run_execute(stub_url, adapter, action, npc_id, timeout,
                                 allow_warnings=allow_warnings)
-        results += _run_events(brain, mod, npc_id, timeout,
+        results += _run_events(brain, adapter, npc_id, timeout,
                                allow_warnings=allow_warnings)
         return results
 
@@ -400,22 +416,22 @@ def render_report(results: List[Dict[str, Any]], brain: str = "") -> str:
 
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
-        description="mod 一致性自测：对大脑做 (a) 能力协商 / (b) 动作执行 / (c) 事件写入 检查，"
+        description="适配器一致性自测：对大脑做 (a) 能力协商 / (b) 动作执行 / (c) 事件写入 检查，"
                     "输出通过 / 警告 / 失败清单与对应规范条目",
         epilog=(
             "不给 --execute-url 时启动内置示例执行端（loopback 临时端口）用于验证流程 / "
-            "试跑大脑；测自己的 mod 请传 --execute-url。\n"
+            "试跑大脑；测自己的适配器请传 --execute-url。\n"
             "对真实大脑跑会写入两条 save_id=selftest 的示例事件。\n"
-            "对 mock 大脑跑：python scripts/mod_selftest.py --brain http://127.0.0.1:8765"
+            "对 mock 大脑跑：python scripts/adapter_selftest.py --brain http://127.0.0.1:8765"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("--brain", default="http://127.0.0.1:8000",
                         help="大脑地址（默认 http://127.0.0.1:8000；mock_brain 默认 8765）")
-    parser.add_argument("--mod", default="selftest", help="报到用的 mod 名（默认 selftest）")
+    parser.add_argument("--adapter", default="selftest", help="报到用的适配器名（默认 selftest）")
     parser.add_argument("--action", default="ping", help="样例动作名（默认 ping）")
     parser.add_argument("--execute-url", default=None,
-                        help="mod 的执行接口（不给 → 用内置示例执行端）")
+                        help="适配器的执行接口（不给 → 用内置示例执行端）")
     parser.add_argument("--npc-id", default="selftest_npc",
                         help="示例事件用的 npc_id（默认 selftest_npc）")
     parser.add_argument("--timeout", type=float, default=5.0,
@@ -426,7 +442,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                         help="放行响应里的非空 warnings（默认视为失败；warnings 形态仍校验）")
     args = parser.parse_args(argv)
 
-    results = run_checks(args.brain, mod=args.mod, action=args.action,
+    results = run_checks(args.brain, adapter=args.adapter, action=args.action,
                          execute_url=args.execute_url, npc_id=args.npc_id,
                          timeout=args.timeout, protocol_version=args.protocol_version,
                          allow_warnings=args.allow_warnings)

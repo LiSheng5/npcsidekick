@@ -44,7 +44,7 @@ def summary_limit(store_dir: Optional[Path] = None) -> int:
 
 
 # ── 路径 ─────────────────────────────────────────────────
-# 对话通道：主对话（游戏内 mod / 控制台「聊天记录」页）与试对话（控制台「试对话」页）
+# 对话通道：主对话（游戏内适配器 / 控制台「聊天记录」页）与试对话（控制台「试对话」页）
 # 各用各的文件，互不串上下文：
 #   main → {id}_chat.jsonl / {id}_summary.json（老数据不动）
 #   play → {id}_play_chat.jsonl / {id}_play_summary.json
