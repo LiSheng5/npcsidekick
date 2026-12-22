@@ -71,7 +71,7 @@ def test_action_result_mismatch_still_resolves_with_warning(tmp_store, write_per
     caplog.set_level(logging.WARNING)
     write_persona("cang")
     provider = make_provider(turns=[
-        {"text": "", "tool_calls": [{"name": "cook", "arguments": {"dish": "面"}}]},
+        {"text": "", "tool_calls": [{"name": "mygame__cook", "arguments": {"dish": "面"}}]},
         {"text": "行。"},
     ])
     executor = FakeExecutor(result={"ok": False, "status": "running", "note": ""})
@@ -127,9 +127,9 @@ def test_action_result_call_id_match_does_not_mix_same_action(tmp_store, write_p
     """同一 NPC 连开两个同名动作：按 call_id 精确销账，互不串。"""
     write_persona("cang")
     provider = make_provider(turns=[
-        {"text": "", "tool_calls": [{"name": "cook", "arguments": {"dish": "面"}}]},
+        {"text": "", "tool_calls": [{"name": "mygame__cook", "arguments": {"dish": "面"}}]},
         {"text": "行。"},
-        {"text": "", "tool_calls": [{"name": "cook", "arguments": {"dish": "汤"}}]},
+        {"text": "", "tool_calls": [{"name": "mygame__cook", "arguments": {"dish": "汤"}}]},
         {"text": "行。"},
     ])
     executor = FakeExecutor(result={"ok": False, "status": "running", "note": ""})
@@ -164,7 +164,7 @@ def test_pending_ttl_expiry_clears_without_card(tmp_store, write_persona, make_a
     write_persona("cang")
     monkeypatch.setenv("NPC_PENDING_TTL", "0")
     provider = make_provider(turns=[
-        {"text": "", "tool_calls": [{"name": "cook", "arguments": {"dish": "面"}}]},
+        {"text": "", "tool_calls": [{"name": "mygame__cook", "arguments": {"dish": "面"}}]},
         {"text": "再等等。"},
         {"text": "嗯。"},
     ])
@@ -197,7 +197,7 @@ def test_action_result_at_ttl_boundary_still_matches(tmp_store, write_persona,
     monkeypatch.setenv("NPC_EXECUTE_TIMEOUT", "0.05")
     monkeypatch.setenv("NPC_PENDING_TTL", "0")
     provider = make_provider(turns=[
-        {"text": "", "tool_calls": [{"name": "cook", "arguments": {"dish": "面"}}]},
+        {"text": "", "tool_calls": [{"name": "mygame__cook", "arguments": {"dish": "面"}}]},
         {"text": "稍等。"},
     ])
     executor = FakeExecutor(delay=0.5)

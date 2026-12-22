@@ -169,7 +169,7 @@ def test_forced_round_keeps_action_tools_drops_memory_tools(tmp_store, write_per
     provider = make_provider(turns=[
         {"text": "", "tool_calls": [{"name": "remember", "arguments": {"content": "玩家爱吃面"}}]},
         {"text": "好，我这就做。",
-         "tool_calls": [{"name": "cook", "arguments": {"dish": "面"}}]},
+         "tool_calls": [{"name": "mygame__cook", "arguments": {"dish": "面"}}]},
         {"text": "面好了。"},
     ])
     executor = FakeExecutor()
@@ -182,9 +182,9 @@ def test_forced_round_keeps_action_tools_drops_memory_tools(tmp_store, write_per
     def names(call: dict) -> list:
         return [t["function"]["name"] for t in (call["tools"] or [])]
 
-    assert {"remember", "recall", "cook"} <= set(names(provider.stream_calls[0]))
+    assert {"remember", "recall", "mygame__cook"} <= set(names(provider.stream_calls[0]))
     second = names(provider.stream_calls[1])
-    assert "cook" in second                                  # 动作工具照给
+    assert "mygame__cook" in second                          # 动作工具照给
     assert "remember" not in second and "recall" not in second   # 记忆工具撤掉
     assert len(executor.calls) == 1                          # 动作真的下发了
     assert len(provider.stream_calls) == 3

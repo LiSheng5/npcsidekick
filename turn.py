@@ -659,9 +659,9 @@ async def _run_action_call(c: Dict[str, Any], *, npc_id: str,
         # 重复动作保护：同适配器同名同参的在途动作没下发给适配器 ——
         # 不登记、不进 action 帧，只回下面这条工具结果
         return action_tool_text(c["name"], outcome)
-    # 记录进 action 帧：name（工具名，多适配器时带前缀）/ action（发给适配器的原始动作名）/
-    # params / 结果（ok / status）/ call_id / 实际执行的 adapter —— 只认裸动作名的老适配器
-    # 读 action 即可，不必自己剥离 `adapter__` 前缀；适配器依旧不需要照它做任何事
+    # 记录进 action 帧：name（工具名 `adapter__action`）/ action（发给适配器的原始动作名）/
+    # params / 结果（ok / status）/ call_id / 实际执行的 adapter —— 适配器读 action 即可，
+    # 不必自己剥离 `adapter__` 前缀；适配器依旧不需要照它做任何事
     run.executed.append({"name": c["name"], "action": action_name, "params": c["args"],
                          "ok": bool(outcome["ok"]),
                          "status": outcome["status"],

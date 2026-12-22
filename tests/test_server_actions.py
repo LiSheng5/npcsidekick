@@ -20,7 +20,7 @@ def test_talk_action_executes_via_adapter_and_returns_tool_result(tmp_store, wri
     """
     write_persona("cang")
     provider = make_provider(turns=[
-        {"text": "行啊，", "tool_calls": [{"name": "cook", "arguments": {"dish": "面"}}]},
+        {"text": "行啊，", "tool_calls": [{"name": "mygame__cook", "arguments": {"dish": "面"}}]},
         {"text": "面好了，趁热吃。"},
     ])
     executor = FakeExecutor()
@@ -33,7 +33,7 @@ def test_talk_action_executes_via_adapter_and_returns_tool_result(tmp_store, wri
     assert kinds(res)[-1] == "done"
     assert kinds(res).count("action") == 1
     record = frames(res)[-2]["action"]
-    assert record["name"] == "cook" and record["params"] == {"dish": "面"}
+    assert record["name"] == "mygame__cook" and record["params"] == {"dish": "面"}
     assert record["ok"] is True and record["status"] == "done"   # 结果也进帧
     assert text_of(res) == "行啊，面好了，趁热吃。"
     # adapter 真的被同步调用了，载荷符合协议 §3（call_id = 大脑生成，Adapter 回报时原样带回）
@@ -54,7 +54,7 @@ def test_talk_action_failure_is_not_pretended(tmp_store, write_persona,
     """执行接口连不上 = 失败：工具消息如实说没做成，让 LLM 自己圆场（协议 §3）。"""
     write_persona("cang")
     provider = make_provider(turns=[
-        {"text": "", "tool_calls": [{"name": "cook", "arguments": {"dish": "面"}}]},
+        {"text": "", "tool_calls": [{"name": "mygame__cook", "arguments": {"dish": "面"}}]},
         {"text": "灶好像坏了，没做成。"},
     ])
     executor = FakeExecutor(error=RuntimeError("connect refused"))
@@ -69,7 +69,7 @@ def test_talk_action_failure_is_not_pretended(tmp_store, write_persona,
     assert text_of(res) == "灶好像坏了，没做成。"
     # 失败的动作在帧里必须看得出来：旧字段仍在，新增 ok / status
     record = [f["action"] for f in frames(res) if f["type"] == "action"][0]
-    assert record["name"] == "cook" and record["params"] == {"dish": "面"}
+    assert record["name"] == "mygame__cook" and record["params"] == {"dish": "面"}
     assert record["ok"] is False and record["status"] == "failed"
     assert len(record["call_id"]) == 32
 
@@ -82,7 +82,7 @@ def test_talk_action_timeout_is_unknown_not_failure(tmp_store, write_persona, ma
     write_persona("cang")
     monkeypatch.setenv("NPC_EXECUTE_TIMEOUT", "0.05")
     provider = make_provider(turns=[
-        {"text": "", "tool_calls": [{"name": "cook", "arguments": {"dish": "面"}}]},
+        {"text": "", "tool_calls": [{"name": "mygame__cook", "arguments": {"dish": "面"}}]},
         {"text": "灶是不是坏了……" },
     ])
     executor = FakeExecutor(delay=0.5)
@@ -105,7 +105,7 @@ def test_talk_action_timeout_late_report_clears_pending(tmp_store, write_persona
     write_persona("cang")
     monkeypatch.setenv("NPC_EXECUTE_TIMEOUT", "0.05")
     provider = make_provider(turns=[
-        {"text": "", "tool_calls": [{"name": "cook", "arguments": {"dish": "面"}}]},
+        {"text": "", "tool_calls": [{"name": "mygame__cook", "arguments": {"dish": "面"}}]},
         {"text": "稍等。"},
     ])
     executor = FakeExecutor(delay=0.5)
@@ -131,7 +131,7 @@ def test_talk_action_timeout_without_report_expires(tmp_store, write_persona,
     monkeypatch.setenv("NPC_EXECUTE_TIMEOUT", "0.05")
     monkeypatch.setenv("NPC_PENDING_TTL", "0")
     provider = make_provider(turns=[
-        {"text": "", "tool_calls": [{"name": "cook", "arguments": {"dish": "面"}}]},
+        {"text": "", "tool_calls": [{"name": "mygame__cook", "arguments": {"dish": "面"}}]},
         {"text": "稍等。"},
         {"text": "嗯。"},
     ])
@@ -153,7 +153,7 @@ def test_talk_action_running_is_not_recorded(tmp_store, write_persona, make_app_
     """adapter 回 status=running：结果还没定 —— 不写卡（等 §4 回报），只告诉 LLM 进行中。"""
     write_persona("cang")
     provider = make_provider(turns=[
-        {"text": "", "tool_calls": [{"name": "cook", "arguments": {"dish": "面"}}]},
+        {"text": "", "tool_calls": [{"name": "mygame__cook", "arguments": {"dish": "面"}}]},
         {"text": "火还没关，再等会儿。"},
     ])
     executor = FakeExecutor(result={"ok": False, "status": "running", "note": "cook 超时没做完"})
@@ -175,7 +175,7 @@ def test_talk_running_action_registers_pending_then_report_clears_it(tmp_store, 
     """adapter 回 running → 登记 call_id；带 call_id 回报精确销账（不写卡）；重复回报 matched=false。"""
     write_persona("cang")
     provider = make_provider(turns=[
-        {"text": "", "tool_calls": [{"name": "cook", "arguments": {"dish": "面"}}]},
+        {"text": "", "tool_calls": [{"name": "mygame__cook", "arguments": {"dish": "面"}}]},
         {"text": "火还没关，再等会儿。"},
     ])
     executor = FakeExecutor(result={"ok": False, "status": "running", "note": "还在煮"})
@@ -208,7 +208,7 @@ def test_talk_action_unknown_status_is_not_recorded_as_done(tmp_store, write_per
     """adapter 回未知 status（协议误用）→ 告警按"没做成"落点，绝不静默当 done 报完成。"""
     write_persona("cang")
     provider = make_provider(turns=[
-        {"text": "", "tool_calls": [{"name": "cook", "arguments": {"dish": "面"}}]},
+        {"text": "", "tool_calls": [{"name": "mygame__cook", "arguments": {"dish": "面"}}]},
         {"text": "糊了。"},
     ])
     executor = FakeExecutor(result={"ok": True, "status": "weird", "note": "回了个怪词"})
@@ -226,7 +226,7 @@ def test_talk_action_failed_status_is_not_recorded_as_done(tmp_store, write_pers
     """adapter 回 status=failed 就是失败 —— ok 压成假，不许记"完成"。"""
     write_persona("cang")
     provider = make_provider(turns=[
-        {"text": "", "tool_calls": [{"name": "cook", "arguments": {"dish": "面"}}]},
+        {"text": "", "tool_calls": [{"name": "mygame__cook", "arguments": {"dish": "面"}}]},
         {"text": "糊了。"},
     ])
     executor = FakeExecutor(result={"ok": True, "status": "failed", "note": "锅烧干了"})
@@ -246,7 +246,7 @@ def test_talk_chat_action_roundtrip_with_report(tmp_store, write_persona,
     """
     write_persona("cang")
     provider = make_provider(turns=[
-        {"text": "", "tool_calls": [{"name": "chat",
+        {"text": "", "tool_calls": [{"name": "mygame__chat",
                                      "arguments": {"target": "贝拉", "topic": "晚饭"}}]},
         {"text": "她说了想喝汤。"},
     ])
@@ -266,7 +266,7 @@ def test_talk_chat_action_roundtrip_with_report(tmp_store, write_persona,
     assert len(client.app.state.pending) == 1
     # action 帧如实记录 running（adapter 不需要照它做任何事，仅记录）
     record = [f["action"] for f in frames(res) if f["type"] == "action"][0]
-    assert record["name"] == "chat" and record["status"] == "running"
+    assert record["name"] == "mygame__chat" and record["status"] == "running"
     assert record["ok"] is True
     assert text_of(res) == "她说了想喝汤。"
 
@@ -284,8 +284,8 @@ def test_talk_two_action_rounds_emit_two_frames(tmp_store, write_persona, make_a
     """同一回合连续调两个动作工具：两轮转发、两个 action 帧（动作结果不写卡）。"""
     write_persona("cang")
     provider = make_provider(turns=[
-        {"text": "", "tool_calls": [{"name": "cook", "arguments": {"dish": "面"}}]},
-        {"text": "", "tool_calls": [{"name": "goto", "arguments": {"place": "厨房"}}]},
+        {"text": "", "tool_calls": [{"name": "mygame__cook", "arguments": {"dish": "面"}}]},
+        {"text": "", "tool_calls": [{"name": "mygame__goto", "arguments": {"place": "厨房"}}]},
         {"text": "做好了，我端过去。"},
     ])
     executor = FakeExecutor(results=[
@@ -307,8 +307,8 @@ def test_talk_tool_budget_exhausted_still_speaks(tmp_store, write_persona, make_
     """工具轮预算用满后仍有一次收尾轮：动作做了，台词不会缺席（不带工具，逼模型说话）。"""
     write_persona("cang")
     provider = make_provider(turns=[
-        {"text": "", "tool_calls": [{"name": "cook", "arguments": {"dish": "面"}}]},
-        {"text": "", "tool_calls": [{"name": "goto", "arguments": {"place": "厨房"}}]},
+        {"text": "", "tool_calls": [{"name": "mygame__cook", "arguments": {"dish": "面"}}]},
+        {"text": "", "tool_calls": [{"name": "mygame__goto", "arguments": {"place": "厨房"}}]},
         {"text": "", "tool_calls": [{"name": "remember",
                                      "arguments": {"content": "玩家要一碗面", "importance": 5}}]},
         {"text": "都办好了，趁热吃。"},
@@ -334,12 +334,12 @@ def test_talk_closing_round_without_tools_forces_text(tmp_store, write_persona, 
     """
     write_persona("cang")
     provider = make_provider(turns=[
-        {"text": "", "tool_calls": [{"name": "cook", "arguments": {"dish": "面"}}]},
-        {"text": "", "tool_calls": [{"name": "goto", "arguments": {"place": "厨房"}}]},
+        {"text": "", "tool_calls": [{"name": "mygame__cook", "arguments": {"dish": "面"}}]},
+        {"text": "", "tool_calls": [{"name": "mygame__goto", "arguments": {"place": "厨房"}}]},
         {"text": "", "tool_calls": [{"name": "remember",
                                      "arguments": {"content": "玩家要一碗面", "importance": 5}}]},
         # 收尾轮：模型仍然"想"调工具（假 provider 不看 tools，照吐调用）——必须被忽略
-        {"text": "都办好了，趁热吃。", "tool_calls": [{"name": "cook", "arguments": {"dish": "汤"}}]},
+        {"text": "都办好了，趁热吃。", "tool_calls": [{"name": "mygame__cook", "arguments": {"dish": "汤"}}]},
     ])
     executor = FakeExecutor(results=[{"ok": True, "status": "done"},
                                      {"ok": True, "status": "done", "note": "走到厨房了"}])
@@ -362,7 +362,7 @@ def test_talk_bad_tool_arguments_goes_back_to_model(tmp_store, write_persona, ma
     """工具参数不是合法 JSON：不拿空参数去执行动作，而是回给模型让它重发。"""
     write_persona("cang")
     provider = make_provider(turns=[
-        {"text": "", "tool_calls": [{"name": "cook", "raw_arguments": "{坏"}]},
+        {"text": "", "tool_calls": [{"name": "mygame__cook", "raw_arguments": "{坏"}]},
         {"text": "我再看看怎么做。"},
     ])
     executor = FakeExecutor()
@@ -385,7 +385,7 @@ def test_talk_mixed_memory_and_action_in_one_round(tmp_store, write_persona, mak
     provider = make_provider(turns=[
         {"text": "", "tool_calls": [
             {"name": "remember", "arguments": {"content": "玩家爱吃面", "importance": 7}},
-            {"name": "cook", "arguments": {"dish": "面"}},
+            {"name": "mygame__cook", "arguments": {"dish": "面"}},
         ]},
         {"text": "记住了，也做好了。"},
     ])
@@ -426,13 +426,13 @@ def test_talk_tool_definitions_follow_whitelist(tmp_store, write_persona, make_a
     client.post("/api/talk", json={"npc_id": "cang", "message": "在吗", "adapter": "mygame"})
 
     names = [t["function"]["name"] for t in provider.stream_calls[0]["tools"]]
-    assert names == ["remember", "recall", "chat", "cook", "goto"]   # remember/recall 在前，动作按名排
+    assert names == ["remember", "recall", "mygame__chat", "mygame__cook", "mygame__goto"]   # remember/recall 在前，动作按名排
 
 def test_talk_offline_adapter_gets_no_action_tools(tmp_store, write_persona, make_app_client,
                                                make_provider):
     write_persona("cang")
     provider = make_provider(turns=[
-        {"text": "", "tool_calls": [{"name": "cook", "arguments": {"dish": "面"}}]},
+        {"text": "", "tool_calls": [{"name": "mygame__cook", "arguments": {"dish": "面"}}]},
         {"text": "嗯，我记下了。"},
     ])
     client = make_app_client(provider=provider, heartbeat_timeout_override=0.0)
@@ -454,7 +454,7 @@ def test_talk_heartbeat_kept_alive_by_request(tmp_store, write_persona, make_app
     client.post("/api/talk", json={"npc_id": "cang", "message": "在吗", "adapter": "mygame"})
 
     names = [t["function"]["name"] for t in provider.stream_calls[0]["tools"]]
-    assert "cook" in names                                         # 请求里捎带 adapter 即刷新心跳，视为活着
+    assert "mygame__cook" in names                                 # 请求里捎带 adapter 即刷新心跳，视为活着
 
 
 # ── 报到校验 / 注册表语义 / 执行超时 ─────────────────────
@@ -494,7 +494,7 @@ def test_talk_action_uses_declared_timeout_seconds(tmp_store, write_persona,
     write_persona("cang")
     monkeypatch.setenv("NPC_EXECUTE_TIMEOUT", "30")
     provider = make_provider(turns=[
-        {"text": "", "tool_calls": [{"name": "cook", "arguments": {"dish": "面"}}]},
+        {"text": "", "tool_calls": [{"name": "mygame__cook", "arguments": {"dish": "面"}}]},
         {"text": "好。"},
     ])
     executor = FakeExecutor()
@@ -515,7 +515,7 @@ def test_talk_action_timeout_clamped_to_global(tmp_store, write_persona, make_ap
     write_persona("cang")
     monkeypatch.setenv("NPC_EXECUTE_TIMEOUT", "1.5")
     provider = make_provider(turns=[
-        {"text": "", "tool_calls": [{"name": "cook", "arguments": {"dish": "面"}}]},
+        {"text": "", "tool_calls": [{"name": "mygame__cook", "arguments": {"dish": "面"}}]},
         {"text": "好。"},
     ])
     executor = FakeExecutor()
@@ -535,7 +535,7 @@ def test_registry_tool_capabilities_execute_url_semantics():
     reg.declare("mygame", [{"name": "cook", "description": "做饭", "params": {}}],
                 execute_url="http://127.0.0.1:8766/execute")
     caps = reg.tool_capabilities()
-    assert [c["name"] for c in caps] == ["cook"]
+    assert [c["name"] for c in caps] == ["mygame__cook"]
     assert caps[0]["execute_url"] == "http://127.0.0.1:8766/execute"
     assert caps[0]["adapter"] == "mygame"
     assert caps[0]["action"] == "cook"
@@ -652,8 +652,8 @@ def test_invalid_action_args_blocked_before_adapter(tmp_store, write_persona, ma
     monkeypatch.setenv("NPC_VALIDATE_ACTION_ARGS", "1")
     write_persona("cang")
     provider = make_provider(turns=[
-        {"text": "", "tool_calls": [{"name": "cook", "arguments": {}}]},   # 缺 dish
-        {"text": "", "tool_calls": [{"name": "cook", "arguments": {"dish": "面"}}]},
+        {"text": "", "tool_calls": [{"name": "mygame__cook", "arguments": {}}]},   # 缺 dish
+        {"text": "", "tool_calls": [{"name": "mygame__cook", "arguments": {"dish": "面"}}]},
         {"text": "煮上了。"},
     ])
     executor = FakeExecutor()
@@ -680,8 +680,8 @@ def test_out_of_range_action_arg_blocked_before_adapter(tmp_store, write_persona
     monkeypatch.setenv("NPC_VALIDATE_ACTION_ARGS", "1")
     write_persona("cang")
     provider = make_provider(turns=[
-        {"text": "", "tool_calls": [{"name": "give", "arguments": {"amount": 99}}]},   # 越界
-        {"text": "", "tool_calls": [{"name": "give", "arguments": {"amount": 5}}]},
+        {"text": "", "tool_calls": [{"name": "mygame__give", "arguments": {"amount": 99}}]},   # 越界
+        {"text": "", "tool_calls": [{"name": "mygame__give", "arguments": {"amount": 5}}]},
         {"text": "给过了。"},
     ])
     executor = FakeExecutor()
@@ -707,8 +707,8 @@ def test_validate_action_args_on_by_default(tmp_store, write_persona, make_app_c
     monkeypatch.delenv("NPC_VALIDATE_ACTION_ARGS", raising=False)
     write_persona("cang")
     provider = make_provider(turns=[
-        {"text": "", "tool_calls": [{"name": "cook", "arguments": {}}]},   # 缺 dish
-        {"text": "", "tool_calls": [{"name": "cook", "arguments": {"dish": "面"}}]},
+        {"text": "", "tool_calls": [{"name": "mygame__cook", "arguments": {}}]},   # 缺 dish
+        {"text": "", "tool_calls": [{"name": "mygame__cook", "arguments": {"dish": "面"}}]},
         {"text": "煮上了。"},
     ])
     executor = FakeExecutor()
@@ -727,7 +727,7 @@ def test_validate_off_keeps_old_passthrough(tmp_store, write_persona, make_app_c
     monkeypatch.setenv("NPC_VALIDATE_ACTION_ARGS", "0")
     write_persona("cang")
     provider = make_provider(turns=[
-        {"text": "", "tool_calls": [{"name": "cook", "arguments": {}}]},
+        {"text": "", "tool_calls": [{"name": "mygame__cook", "arguments": {}}]},
         {"text": "好。"},
     ])
     executor = FakeExecutor()
@@ -745,7 +745,7 @@ def test_object_params_converted_before_execute(tmp_store, write_persona, make_a
     monkeypatch.setenv("NPC_VALIDATE_ACTION_ARGS", "1")
     write_persona("cang")
     provider = make_provider(turns=[
-        {"text": "", "tool_calls": [{"name": "give",
+        {"text": "", "tool_calls": [{"name": "mygame__give",
                                      "arguments": {"amount": "3", "kind": "coin"}}]},
         {"text": "给过了。"},
     ])
@@ -762,7 +762,7 @@ def test_object_params_converted_before_execute(tmp_store, write_persona, make_a
     client.post("/api/talk", json={"npc_id": "cang", "message": "给三枚钱", "adapter": "mygame"})
 
     fn = [t for t in provider.stream_calls[0]["tools"]
-          if t["function"]["name"] == "give"][0]["function"]["parameters"]
+          if t["function"]["name"] == "mygame__give"][0]["function"]["parameters"]
     assert fn["properties"]["amount"] == {"type": "integer", "description": "金额"}
     assert fn["required"] == ["amount"]                   # optional 不进 required
     payload = executor.calls[0]["payload"]

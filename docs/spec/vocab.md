@@ -78,7 +78,7 @@
 
 - 声明：`POST /api/capabilities` 的 `actions[].name` 必须非空白；同适配器内重名时**先声明的生效**；
   `remember` / `recall` / `check_player_log` 是保留字，即使声明也会被过滤。
-- 多适配器时由大脑加命名空间（`adapter__action`）；发给适配器的 `action` 始终是原始动作名，适配器不要自行加前缀。
+- 工具名由大脑加命名空间（始终 `adapter__action`）；发给适配器的 `action` 始终是原始动作名，适配器不要自行加前缀。
 - 工具名进入 LLM 只认 `[A-Za-z0-9_-]` 且 ≤ 64 字符；服务端会替换非法字符、超长截断加哈希、撞名加哈希后缀。
 - 参数声明见 [协议规范 §2.1](protocol.md#21-能力协商)；类型只支持 `string` / `integer` / `number` / `boolean`。
 - 参数级可用关键字：`type` / `description` / `enum` / `minimum` / `maximum` / `optional` / `default` /

@@ -11,7 +11,7 @@
 变成工具定义，LLM 不可能调用未声明的动作。
 
 多适配器：`capabilities` 条目由 Registry.tool_capabilities() 合并而来 ——
-`name` 是进 LLM 的工具名（单适配器裸名；多适配器为 `adapter__action`，见 action_tool_name），
+`name` 是进 LLM 的工具名（始终 `adapter__action`，见 action_tool_name），
 `action` 是发给适配器的原始动作名，`adapter` / `execute_url` 标明路由目标。
 动作条目自带的 `execute_url` 是执行接口的唯一来源。
 """
@@ -54,18 +54,14 @@ def _safe_tool_part(text: str) -> str:
     return "x" + hashlib.sha1(str(text).encode("utf-8")).hexdigest()[:6]
 
 
-def action_tool_name(adapter: str, action: str, namespaced: bool,
+def action_tool_name(adapter: str, action: str,
                      taken: Optional[Set[str]] = None) -> str:
-    """适配器声明的动作 → 进 LLM 的工具名。
+    """适配器声明的动作 → 进 LLM 的工具名：始终是 `adapter__action`。
 
-    - 单适配器（namespaced=False）：裸动作名（老行为，向后兼容）
-    - 多适配器（namespaced=True）：`adapter__action` —— 不同适配器的同名动作可共存
+    - 只有一条命名规则：适配器 id + `__` + 动作名，不同适配器的同名动作可共存
     - 超长截断并加 6 位哈希（确定性）；与 `taken` 撞名时再加 adapter 的 4 位哈希后缀
     """
-    if namespaced:
-        base = f"{_safe_tool_part(adapter)}__{_safe_tool_part(action)}"
-    else:
-        base = str(action).strip()
+    base = f"{_safe_tool_part(adapter)}__{_safe_tool_part(action)}"
     if len(base) > _TOOL_NAME_MAX:
         digest = hashlib.sha1(base.encode("utf-8")).hexdigest()[:6]
         base = f"{base[:_TOOL_NAME_MAX - 7]}_{digest}"
@@ -535,7 +531,7 @@ def build_tool_definitions(capabilities: Optional[List[dict]] = None,
     capabilities 为空（适配器离线 / 未报到 / 没给执行接口）→ 只给记忆工具（不给动作工具）。
     include_player_log 由调用方（turn 装配段）按 events.digest_info 的可见性决定 ——
     该 NPC 没有任何可见玩家行为时不带查询工具。
-    多适配器时动作条目已由 Registry 起好不重名的工具名（`adapter__action`）；
+    动作条目已由 Registry 起好不重名的工具名（始终 `adapter__action`）；
     这里仍按 name 去重（同名取先声明的，白名单口径）。
     """
     tools = [REMEMBER_TOOL.to_openai_function(), RECALL_TOOL.to_openai_function()]

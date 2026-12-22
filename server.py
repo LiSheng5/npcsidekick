@@ -16,7 +16,7 @@
   结果作为工具消息回上下文继续推理（**不写记忆卡**，完整约定见 docs/spec/protocol.md §3.3）；
   长动作 / 结果不确定（running / 超时 unknown）除外，按 call_id 走 `/api/action_result`
   回报销账（详见 docs/spec/protocol.md §3.4）。
-  多适配器：每回合合并全部在线且给了 execute_url 的适配器的动作（单适配器裸名，多适配器 `adapter__action`），
+  多适配器：每回合合并全部在线且给了 execute_url 的适配器的动作（工具名始终 `adapter__action`），
   调用按条目自带的路由信息发回各自适配器。
 
 两条通道严格分离（台词只走 delta 帧，流末尾的 action 帧只是"已执行动作"的记录）：
@@ -154,9 +154,8 @@ class Registry:
     def tool_capabilities(self) -> List[dict]:
         """本回合可用的全部动作：所有在线、给了 execute_url 且声明了动作的适配器合并。
 
-        命名规则（见 tools.action_tool_name）：
-          · 只有一个适配器有可执行动作 → 工具名保持裸动作名（老行为，向后兼容）
-          · 多个适配器有可执行动作 → 工具名 `adapter__action`，不同适配器的同名动作可共存
+        命名规则（见 tools.action_tool_name）：工具名始终是 `adapter__action`，
+        不同适配器的同名动作可共存。
         每条 = 原动作声明 + `{name: 工具名, action: 原始动作名, adapter, execute_url}`：
         turn 按条目里的 execute_url / adapter 把调用路由回各自的适配器，发给适配器的 `action`
         仍是原始动作名（适配器不需要认识命名空间）。
@@ -167,7 +166,6 @@ class Registry:
         entries: List[dict] = []
         adapters = [m for m in self.online_adapters()
                 if self._adapters[m].get("execute_url") and self._adapters[m].get("actions")]
-        namespaced = len(adapters) > 1
         taken: set = set()
         for adapter in adapters:
             seen_bare: set = set()
@@ -176,7 +174,7 @@ class Registry:
                 if not bare or bare in tools.RESERVED_TOOLS or bare in seen_bare:
                     continue
                 seen_bare.add(bare)
-                tool_name = tools.action_tool_name(adapter, bare, namespaced, taken)
+                tool_name = tools.action_tool_name(adapter, bare, taken)
                 taken.add(tool_name)
                 entry = dict(action)
                 entry.update({"name": tool_name, "action": bare, "adapter": adapter,
@@ -458,7 +456,7 @@ def _routes_contract(app: FastAPI, ctx: _GameCtx) -> None:
         else:
             wants_voice = raw_voice
         # 动作要"能执行"才进 LLM 的工具定义：合并所有在线 + 给了执行接口的适配器。
-        # 单适配器 → 裸动作名（兼容）；多适配器 → `adapter__action`，每条动作自带 execute_url / adapter
+        # 工具名始终 `adapter__action`，每条动作自带 execute_url / adapter
         # 由 turn 按条目路由（协议 §1/§3）。请求里的 adapter 只用于心跳与事件按 game 过滤。
         capabilities = ctx.registry.tool_capabilities()
         llm = ctx.llm_holder["client"]     # 页面换过脑就拿到新的

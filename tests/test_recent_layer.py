@@ -35,7 +35,7 @@ def test_timeout_action_lands_in_unknown_not_failure_card(tmp_store, write_perso
     write_persona("cang")
     monkeypatch.setenv("NPC_EXECUTE_TIMEOUT", "0.05")
     provider = make_provider(turns=[
-        {"text": "", "tool_calls": [{"name": "cook", "arguments": {"dish": "面"}}]},
+        {"text": "", "tool_calls": [{"name": "mygame__cook", "arguments": {"dish": "面"}}]},
         {"text": "稍等。"},
         {"text": "嗯。"},
     ])
@@ -65,7 +65,7 @@ def test_running_leaves_in_progress_after_report(tmp_store, write_persona,
     """running 动作出现在「进行中」；回报到达后销账，下一回合不再出现（动作结果不写卡）。"""
     write_persona("cang")
     provider = make_provider(turns=[
-        {"text": "", "tool_calls": [{"name": "cook", "arguments": {"dish": "面"}}]},
+        {"text": "", "tool_calls": [{"name": "mygame__cook", "arguments": {"dish": "面"}}]},
         {"text": "火还没关，再等会儿。"},
         {"text": "嗯。"},
         {"text": "好。"},
@@ -109,7 +109,7 @@ def test_expired_pending_leaves_unknown_without_card(tmp_store, write_persona,
     monkeypatch.setenv("NPC_EXECUTE_TIMEOUT", "0.05")
     monkeypatch.setenv("NPC_PENDING_TTL", "0")
     provider = make_provider(turns=[
-        {"text": "", "tool_calls": [{"name": "cook", "arguments": {"dish": "面"}}]},
+        {"text": "", "tool_calls": [{"name": "mygame__cook", "arguments": {"dish": "面"}}]},
         {"text": "稍等。"},
         {"text": "嗯。"},
     ])

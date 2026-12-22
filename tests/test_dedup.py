@@ -19,9 +19,9 @@ def test_timeout_then_same_action_is_not_resent(tmp_store, write_persona, make_a
     write_persona("cang")
     monkeypatch.setenv("NPC_EXECUTE_TIMEOUT", "0.05")
     provider = make_provider(turns=[
-        {"text": "", "tool_calls": [{"name": "cook", "arguments": {"dish": "面"}}]},
+        {"text": "", "tool_calls": [{"name": "mygame__cook", "arguments": {"dish": "面"}}]},
         {"text": "稍等。"},
-        {"text": "", "tool_calls": [{"name": "cook", "arguments": {"dish": "面"}}]},
+        {"text": "", "tool_calls": [{"name": "mygame__cook", "arguments": {"dish": "面"}}]},
         {"text": "面还在锅里，别催。"},
     ])
     executor = FakeExecutor(delay=0.5)                 # 第一次调用必然超时 → 登记 unknown
@@ -47,7 +47,7 @@ def test_same_name_different_params_goes_through(tmp_store, write_persona, make_
     """参数不同的同名动作是新指令，正常放行（默认策略：名 + 参都相同才拦截）。"""
     write_persona("cang")
     provider = make_provider(turns=[
-        {"text": "", "tool_calls": [{"name": "cook", "arguments": {"dish": "汤"}}]},
+        {"text": "", "tool_calls": [{"name": "mygame__cook", "arguments": {"dish": "汤"}}]},
         {"text": "汤也煮上。"},
     ])
     executor = FakeExecutor()
@@ -76,9 +76,9 @@ def test_running_action_also_deduped_with_trace_status(tmp_store, write_persona,
     monkeypatch.setenv("NPC_TRACE_FILE", str(trace_file))
     write_persona("cang")
     provider = make_provider(turns=[
-        {"text": "", "tool_calls": [{"name": "cook", "arguments": {"dish": "面"}}]},
+        {"text": "", "tool_calls": [{"name": "mygame__cook", "arguments": {"dish": "面"}}]},
         {"text": "火还没关。"},
-        {"text": "", "tool_calls": [{"name": "cook", "arguments": {"dish": "面"}}]},
+        {"text": "", "tool_calls": [{"name": "mygame__cook", "arguments": {"dish": "面"}}]},
         {"text": "说了在煮。"},
     ])
     executor = FakeExecutor(result={"ok": False, "status": "running", "note": "还在煮"})
@@ -96,5 +96,5 @@ def test_running_action_also_deduped_with_trace_status(tmp_store, write_persona,
               if line.strip()]
     assert len(traces) == 2
     tool = traces[-1]["tools"][0]                      # 被拦的那次调用
-    assert tool["name"] == "cook" and tool["kind"] == "action"
+    assert tool["name"] == "mygame__cook" and tool["kind"] == "action"
     assert tool["status"] == "deduped" and tool["ok"] is False

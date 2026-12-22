@@ -1,9 +1,9 @@
 """多 adapter 同回合 —— 能力合并、工具名命名空间、按条目路由、去重/销账按 adapter 隔离。
 
 口径：
-  · 只有 1 个在线且给了 execute_url 的 adapter → 动作名保持裸名（向后兼容）
-  · 多个这样的 adapter → 工具名 `adapter__action`（OpenAI/Anthropic 函数名只认 [A-Za-z0-9_-]），
-    同名动作可共存；发给 adapter 的 `action` 仍是原始动作名
+  · 工具名始终是 `adapter__action`（OpenAI/Anthropic 函数名只认 [A-Za-z0-9_-]），
+    只有一个在线且给了 execute_url 的 adapter 时也一样；同名动作可共存；
+    发给 adapter 的 `action` 仍是原始动作名
   · /api/talk 里的 `adapter` 只管心跳与事件按 game 过滤，不再限定动作范围
 """
 from __future__ import annotations
@@ -44,15 +44,16 @@ _FUNC_NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 # ── Registry.tool_capabilities：命名与合并 ───────────────────
 
-def test_single_adapter_keeps_bare_action_names():
+def test_single_adapter_still_namespaced():
     reg = server.Registry(timeout=60.0)
     reg.declare(ADAPTER_A, CAPS_A["actions"], execute_url=CAPS_A["execute_url"])
 
     caps = reg.tool_capabilities()
 
-    assert [c["name"] for c in caps] == ["cook", "open_door"]      # 单 adapter：裸名，兼容老行为
+    assert [c["name"] for c in caps] == ["sims4__cook", "sims4__open_door"]   # 单 adapter 也带前缀
+    assert [c["action"] for c in caps] == ["cook", "open_door"]               # 原始动作名不变
     assert all(c["adapter"] == ADAPTER_A and c["execute_url"] == CAPS_A["execute_url"]
-               and c["action"] == c["name"] for c in caps)
+               for c in caps)
 
 
 def test_multi_adapter_namespaced_and_entries_carry_routing():
@@ -73,18 +74,18 @@ def test_multi_adapter_namespaced_and_entries_carry_routing():
     assert by_name["weather__cook"]["description"] == "生火做饭（天气 adapter 版）"
 
 
-def test_adapter_without_execute_url_excluded_and_does_not_trigger_namespacing():
+def test_adapter_without_execute_url_excluded():
     reg = server.Registry(timeout=60.0)
     reg.declare(ADAPTER_A, CAPS_A["actions"], execute_url=CAPS_A["execute_url"])
     reg.declare("noexec", [{"name": "x", "description": "y", "params": {}}])   # 没给执行接口
 
     caps = reg.tool_capabilities()
 
-    assert [c["name"] for c in caps] == ["cook", "open_door"]        # 仍算单 adapter → 裸名
+    assert [c["name"] for c in caps] == ["sims4__cook", "sims4__open_door"]
     assert all(c["adapter"] == ADAPTER_A for c in caps)
 
 
-def test_offline_adapter_excluded_and_returns_to_bare_names():
+def test_offline_adapter_excluded():
     reg = server.Registry(timeout=60.0)
     reg.declare(ADAPTER_A, CAPS_A["actions"], execute_url=CAPS_A["execute_url"])
     reg.declare(ADAPTER_B, CAPS_B["actions"], execute_url=CAPS_B["execute_url"])
@@ -92,7 +93,7 @@ def test_offline_adapter_excluded_and_returns_to_bare_names():
 
     caps = reg.tool_capabilities()
 
-    assert [c["name"] for c in caps] == ["cook", "open_door"]        # 只剩单 adapter → 回到裸名
+    assert [c["name"] for c in caps] == ["sims4__cook", "sims4__open_door"]   # 只剩 sims4 的动作
     assert all(c["adapter"] == ADAPTER_A for c in caps)
 
 
@@ -106,7 +107,7 @@ def test_reserved_and_duplicate_actions_filtered():
 
     caps = reg.tool_capabilities()
 
-    assert [c["name"] for c in caps] == ["cook"]
+    assert [c["name"] for c in caps] == ["sims4__cook"]
     assert caps[0]["description"] == "第一次声明"                          # 同 adapter 内同名取先声明的
 
 
@@ -129,9 +130,8 @@ def test_tool_names_sanitized_bounded_and_collision_free():
 
 
 def test_action_tool_name_direct():
-    assert tools.action_tool_name("m", "cook", namespaced=False) == "cook"
-    assert tools.action_tool_name("m", "cook", namespaced=True) == "m__cook"
-    long = tools.action_tool_name("m", "a" * 100, namespaced=True)
+    assert tools.action_tool_name("m", "cook") == "m__cook"
+    long = tools.action_tool_name("m", "a" * 100)
     assert len(long) <= 64 and _FUNC_NAME_RE.match(long)
 
 
@@ -193,12 +193,12 @@ def test_talk_adapter_field_does_not_restrict_action_scope(tmp_store, write_pers
     assert "weather__rain" in names and "sims4__cook" in names
 
 
-def test_talk_single_adapter_keeps_bare_names_and_payload_shape(tmp_store, write_persona,
-                                                            make_app_client, make_provider):
-    """向后兼容：只有一个 adapter 时工具名仍是裸名，发给 adapter 的 payload 字段不变。"""
+def test_talk_single_adapter_namespaced_and_payload_shape(tmp_store, write_persona,
+                                                     make_app_client, make_provider):
+    """只有一个 adapter 时工具名同样带前缀；发给 adapter 的 payload 字段不变（协议不变）。"""
     write_persona("cang")
     provider = make_provider(turns=[
-        {"text": "", "tool_calls": [{"name": "cook", "arguments": {"dish": "面"}}]},
+        {"text": "", "tool_calls": [{"name": "sims4__cook", "arguments": {"dish": "面"}}]},
         {"text": "面好了。"},
     ])
     executor = FakeExecutor()
@@ -208,12 +208,13 @@ def test_talk_single_adapter_keeps_bare_names_and_payload_shape(tmp_store, write
     res = client.post("/api/talk", json={"npc_id": "cang", "message": "做饭", "adapter": ADAPTER_A})
 
     names = [t["function"]["name"] for t in provider.stream_calls[0]["tools"]]
-    assert names == ["remember", "recall", "cook", "open_door"]
+    assert names == ["remember", "recall", "sims4__cook", "sims4__open_door"]
     payload = executor.calls[0]["payload"]
     assert {k: v for k, v in payload.items() if k != "call_id"} == {
         "npc_id": "cang", "action": "cook", "params": {"dish": "面"}, "adapter": ADAPTER_A}
     record = [f["action"] for f in frames(res) if f["type"] == "action"][0]
-    assert record["name"] == "cook" and record["action"] == "cook" and record["adapter"] == ADAPTER_A
+    assert record["name"] == "sims4__cook" and record["action"] == "cook" \
+        and record["adapter"] == ADAPTER_A
 
 
 # ── 去重 / 销账按 adapter 隔离 ─────────────────────────────────

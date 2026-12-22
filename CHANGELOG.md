@@ -180,3 +180,11 @@
   相关测试改为测 `tool_capabilities()`。
 - **控制台「可能是旧版后端」提示分支**：`console_api.py` 三个 404 分支与 `web/console/base.js`、
   `web/console/model_page.js` 的对应提示删除，保留正常的错误处理。
+
+### Changed（行为变更）
+
+- **动作工具名统一为 `adapter__action`**：只有一个适配器时也带前缀（`tools.action_tool_name()` 不再有
+  `namespaced` 参数，`Registry.tool_capabilities()` 不再按适配器数量切换命名）；超长截断与撞名处理不变。
+  发给适配器的 `action` 仍是原始动作名，适配器协议不变。协议文档、适配器指南、README、design-notes、词表、
+  `tests/test_multi_adapter.py` 等测试与工具快照已同步（快照差异经逐项核对只来自改名）。
+  角色卡、提示词与控制台里没有写死裸动作名。

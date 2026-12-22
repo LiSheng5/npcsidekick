@@ -32,7 +32,7 @@ def test_turn_trace_two_tool_calls_records_rounds_and_tools(tmp_store, write_per
     provider = make_provider(turns=[
         {"text": "行啊，", "tool_calls": [
             {"name": "remember", "arguments": {"content": "玩家爱吃面", "importance": 7}},
-            {"name": "cook", "arguments": {"dish": "面"}}]},
+            {"name": "mygame__cook", "arguments": {"dish": "面"}}]},
         {"text": "面好了，趁热吃。"},
     ])
     executor = FakeExecutor()
@@ -51,7 +51,7 @@ def test_turn_trace_two_tool_calls_records_rounds_and_tools(tmp_store, write_per
     assert trace["rounds"] == 2                   # 一轮工具 + 一轮收尾台词
     assert len(provider.stream_calls) == 2
     assert len(trace["tools"]) == 2                # 与实际工具调用数一致
-    assert [t["name"] for t in trace["tools"]] == ["remember", "cook"]
+    assert [t["name"] for t in trace["tools"]] == ["remember", "mygame__cook"]
     for t in trace["tools"]:
         assert set(t) == {"name", "kind", "ok", "status", "ms"}
         assert t["ok"] is True and t["ms"] >= 0
@@ -85,7 +85,7 @@ def test_chatlog_gets_turn_tools_for_console(tmp_store, write_persona, make_app_
     provider = make_provider(turns=[
         {"text": "", "tool_calls": [
             {"name": "remember", "arguments": {"content": "玩家爱吃面", "importance": 7}},
-            {"name": "cook", "arguments": {"dish": "面"}}]},
+            {"name": "mygame__cook", "arguments": {"dish": "面"}}]},
         {"text": "面好了。"},
     ])
     client = make_app_client(provider=provider, executor=FakeExecutor())
@@ -96,7 +96,7 @@ def test_chatlog_gets_turn_tools_for_console(tmp_store, write_persona, make_app_
 
     assert kinds(res)[-1] == "done"
     assistant = chatlog.load_turns("cang", store_dir=tmp_store)[-1]
-    assert [t["name"] for t in assistant["tools"]] == ["remember", "cook"]
+    assert [t["name"] for t in assistant["tools"]] == ["remember", "mygame__cook"]
     assert assistant["tools"][0]["kind"] == "memory"
     assert assistant["tools"][1]["kind"] == "action" and assistant["tools"][1]["ok"] is True
     assert all(set(t) == {"name", "kind", "ok", "status", "ms"}

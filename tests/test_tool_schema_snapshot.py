@@ -2,7 +2,9 @@
 
 快照 `tests/fixtures/tool_schema_snapshot.json` 的输出基线是在改动前（master@ec57292）固化的
 （含键序，JSON 文本直接比较）；T2 修订后输入样例统一改用标准写法 `description`
-（`desc` 别名与老字符串写法均已移除，报到端点直接 400），输出仍须与基线逐字节一致。覆盖：
+（`desc` 别名与老字符串写法均已移除，报到端点直接 400），输出仍须与基线逐字节一致。
+2026-12-22 工具名统一为 `adapter__action` 后，输入样例与输出里的工具名同步加了适配器前缀
+（差异只来自改名，其余逐字节一致）。覆盖：
   · 对象参数 + description / enum / optional（standard_object_params）
   · 无参数 / params={}，含中文动作名（standard_no_params，覆盖 Anthropic 的确定性别名）
 

@@ -27,7 +27,7 @@
 | 角色卡 | `personas/{id}.json` | 一个 NPC 一张卡；文件名即 `npc_id`，见 [卡片规范](cards.md) |
 | 记忆卡 | `store/{id}_memory.json` | 一个 NPC 一张记忆条目数组，可由 `remember` 工具 / 控制台 / 手改写入 |
 | 能力清单 | `/api/capabilities` 的 `actions` | 适配器声明白名单；**白名单即唯一闸门**，未声明的动作不可能进 LLM 工具定义 |
-| 动作工具 | 单适配器裸动作名；多适配器 `adapter__action` | 由适配器声明的动作生成的 LLM 函数工具 |
+| 动作工具 | `adapter__action` | 由适配器声明的动作生成的 LLM 函数工具 |
 | 执行接口 | `execute_url` | 适配器提供的 `http(s)` 地址，大脑同步 POST 动作请求 |
 | 待定动作 | `pending` / `call_id` | 结果尚未确定的动作登记，等适配器回报销账 |
 | 玩家行为库 | `world_events` / `event_witnesses` | 玩家行为事件存储（SQLite `store/events.db`） |
@@ -186,12 +186,11 @@
 - 没有 `execute_url` 的适配器即使在线也不贡献可执行动作。
 - `POST /api/talk` 成功响应的 `X-Adapter-Heartbeat-Timeout` 响应头 MUST 给出当前心跳阈值（秒，十进制字符串）。
 
-### 2.3 多适配器命名规则
+### 2.3 动作工具命名规则
 
 每回合，大脑合并**所有在线、给了 `execute_url` 且声明了非保留字动作的适配器** 的动作。工具名规则（`Registry.tool_capabilities()` + `tools.action_tool_name()`）是规范行为，适配器 MUST 按下列口径理解执行请求与 `action` 帧：
 
-- 本回合**只有一个** 适配器有可执行动作 → 工具名保持**裸动作名**（老行为兼容，例如 `cook`）。
-- **多个** 适配器有可执行动作 → 工具名为 `adapter__action`（例如 `sims4__cook`、`weather__cook`），不同适配器的同名动作可共存。
+- 工具名**始终**是 `adapter__action`（例如 `sims4__cook`、`weather__cook`），只有一个适配器有可执行动作时也一样；不同适配器的同名动作可共存。
 - OpenAI / Anthropic 函数名只认 `[A-Za-z0-9_-]` 且长度 ≤ 64：非法字符压成 `_`；超长截断并加 6 位哈希；与已占用工具名撞名时再加适配器的 4 位哈希后缀。
 - 保留字动作 `remember` / `recall` / `check_player_log` 始终被过滤；同适配器内同名动作取先声明的。
 - **发给适配器的动作名始终是原始动作名**：`execute_url` 请求体里的 `action`、`action` 帧里的 `action` 字段都是适配器在 `/api/capabilities` 声明的原始名称，不包含 `adapter__` 前缀；`action` 帧里的 `name` 才是 LLM 工具名。适配器不需要理解命名空间。
