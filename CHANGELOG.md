@@ -47,22 +47,21 @@
 ### Removed
 
 - **动作参数的老字符串写法已移除**：`POST /api/capabilities` 的 `params` 值必须是对象，字符串直接 400
-  （见 [docs/compat-policy.md](docs/compat-policy.md) §4）。
+  （移除口径见 [docs/compat-policy.md](docs/compat-policy.md)）。
 - **`desc` 别名已移除**（T2 修订，v1 冻结前允许的破坏性变更）：动作级与参数级都只认标准写法 `description`，
   任意位置出现 `desc` 一律 400（即使同时给了 `description`）；参数值也必须是对象（老字符串一并 400）。
   400 报错会点名 `actions[i]`、动作名、参数名（如 `params.dish`），并给出应改成的正确示例。
 - **旧 mod 兼容路径移除（第一批收紧）**：`/api/action_result` 不带 `call_id` 的 FIFO 兜底、`note` 字段与响应
   `entry: null`；`/api/capabilities` 的 `legacy` 字段与版本告警放行（`protocol_version_unparseable` /
   `protocol_version_incompatible`）；动作级/参数级未知键的静默忽略与丢弃。
-  见 [docs/compat-policy.md](docs/compat-policy.md) §4。
+  见 [docs/compat-policy.md](docs/compat-policy.md)。
 
 ### Documentation
 
 - **角色卡许可明确为 CC-BY-4.0**：`docs/creator-guide.md` 与 `docs/spec/cards.md` 写明角色卡统一以 CC-BY-4.0 发布
   （`license` 写 `"CC-BY-4.0"`）；仓库代码仍为 MIT。
 - **兼容策略取消固定保留期**：不再承诺「至少保留一个 MINOR」；明确旧写法留到维护者主动移除、移除即记入
-  [docs/compat-policy.md](docs/compat-policy.md) §4，同时把兼容状态表按「mod 旧写法（可随 mod 重写随时清理）」与
-  「用户本地数据（保留兼容读取）」分组。
+  [docs/compat-policy.md](docs/compat-policy.md)（该文件后来精简为几行口径，历史记录以本文件为准）。
 - README 缩短为一屏半（它是什么 / 快速开始 / 文档索引）；全部原内部锚点链接已修复；
   不一致处按「代码是真相」更新文档。
 
@@ -104,14 +103,14 @@
   协议只描述 `witnessed` / `public` 的语义。
 - **文档与规范同步**：`docs/spec/protocol.md`、`docs/spec/vocab.md`、`docs/mod-guide.md`、`spec/README.md`、
   `spec/schemas/*.json`、`spec/examples/` 与实现同步；`execute_url` 写明只校验格式、可达性由 `mod_selftest` 检查；
-  `scripts/mock_brain.py` 与真实大脑保持同口径；`docs/compat-policy.md` §3.1 / §4.1 / §5 记录本轮放宽行为与建议。
+  `scripts/mock_brain.py` 与真实大脑保持同口径。
 - **后续事项**：`docs/design-notes.md` §6 记入本轮不做项（`array` / `object` 参数类型、NPC 自主事件与世界事件的事件归属
   `kind`、事件 `merge: false`、动作 `long_running` 提示、参数条件依赖），等第二个游戏适配后再评估。
 
 ## [1.0-draft] — 2026-12-22
 
 术语统一：把「接入大脑的程序」从 `mod` 统一改名为「适配器（`adapter`）」。协议版本保持 `1.0-draft`。
-移除流程与取舍理由见 [docs/compat-policy.md §4.2](docs/compat-policy.md#42-术语统一mod--适配器adapter)。
+移除口径见 [docs/compat-policy.md](docs/compat-policy.md)；本次取舍理由见本节。
 
 ### Changed
 
@@ -158,4 +157,14 @@
   角色卡读取对未知字段一律原样保留、不进提示词、不改写，**不需要迁移**。
 - **环境变量改名**：`NPC_MOD_HEARTBEAT_TIMEOUT` → `NPC_ADAPTER_HEARTBEAT_TIMEOUT`（不留别名、不设弃用期）。
   ⚠️ 现有部署若设过旧变量名，改名后会静默回落默认值 60 秒 —— **需要同步改启动脚本 / 环境变量**。
-- 指**游戏社区第三方内容 mod** 的地方仍写「游戏 mod」；历史记录（本文件与 `docs/compat-policy.md` §4 / §4.1）不回改。
+- 指**游戏社区第三方内容 mod** 的地方仍写「游戏 mod」。
+
+## [1.0-draft] — 2026-12-22（清理旧协议与兼容代码）
+
+协议版本保持 `1.0-draft`；口径见 [docs/compat-policy.md](docs/compat-policy.md)。
+
+### Changed
+
+- **兼容政策改写**：`docs/compat-policy.md` 精简为几行 —— 维护者是唯一用户，旧写法和旧数据格式可直接删除；
+  删本地数据读取路径前先备份并确认数据已迁移；变更记入本文件。原文件里的兼容状态表与历史移除记录不再保留，
+  指向这些旧章节的链接（`README.md`、`docs/spec/protocol.md` 与本文件）已修正。
