@@ -188,3 +188,26 @@
   发给适配器的 `action` 仍是原始动作名，适配器协议不变。协议文档、适配器指南、README、design-notes、词表、
   `tests/test_multi_adapter.py` 等测试与工具快照已同步（快照差异经逐项核对只来自改名）。
   角色卡、提示词与控制台里没有写死裸动作名。
+
+### Removed（本地数据兼容）
+
+- **`events.py` 的旧表迁移与补列**：`_LEGACY_TABLES` / `_legacy_tables()` / `_backup_legacy_db()` /
+  `_migrate_legacy()` / `_ensure_columns()` 全部删除，`tests/test_events_migration.py` 与
+  `tests/test_events.py` 里的旧库补列用例删除。删前已把 `store/events.db` 备份为
+  `store/events.db.bak-20261222`（未覆盖既有 `events.db.bak`），并触发一次补列核对：现役库
+  `world_events` 已有 `phase` 列，行数不变（2 / 1），无旧表。
+- **`memory.py` / `turn.py` 的 `pinned` 处理与旧动作结果卡读取**：`memory._normalize_entry` 不再丢 `pinned`
+  （未知字段原样保留）；`resolve_id` / `retrieve` 不再按 `category == "action"` 过滤；`turn.py` 的
+  `_recent_result_lines()`、`recent_results_limit()` / `recent_results_minutes()`
+  （`NPC_RECENT_RESULTS` / `NPC_RECENT_MINUTES`）与近况层「最近动作结果」一组一并删除，回合不再预读记忆卡。
+  缺字段的默认值归一化保留（手改记忆卡仍会用到）。`context.assemble()` 的 `recent_results` 形参未动
+  （不再有调用方传值）。
+- **`core/settings.py` 的旧 key 变量名别名**：`DEEPSEEK_API_KEY` / `OPENAI_API_KEY` / `ZHIPU_API_KEY`
+  不再被读取，只认 `NPC_API_KEY`；`core/factory.py` 的报错文案、`docs/reference/config.md` 与测试同步。
+  `base_url` 别名与厂商相关配置不动。
+
+### Added（硬闸）
+
+- **`category == "action"` 写入口硬闸**：`memory.add_entry` / `update_entry` / `remember_entry`
+  与 `remember` 工具一律拒绝（旧版动作结果卡不再写入）：控制台 add/update 返回 400，工具返回错误结果。
+  动作结果不写记忆卡。

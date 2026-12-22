@@ -139,8 +139,8 @@
 
 - `content`：**必填**且非空；记一件具体的事，一句话写清关键事实。
 - `importance`：0–9（缺省 5）。数值越高，在相关度相同时排序越靠前。
-- `category`：分类（缺省 `general`）；可用 `preference` / `event` / `promise` 等。**`action` 是旧版遗留特例**
-  （旧版动作结果卡），新版动作结果不再写卡；`category=action` 仍可读但不进 `recall`。
+- `category`：分类（缺省 `general`）；可用 `preference` / `event` / `promise` 等。**`action` 已被写入口拒绝**
+  （旧版动作结果卡）：控制台与 `remember` 工具都不接受，动作结果不写卡。
 - `created_at`：epoch 秒；缺省当前时间。
 - `id`：缺省自动补 uuid；旧卡的自定义 id 保留。
 - `origin`（可选、只读）：来源标记 `seed` / `player` / `imported`，**缺省不写该键**。`remember` 工具新增的条目标 `player`；

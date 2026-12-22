@@ -305,40 +305,6 @@ def test_format_log_lines_shows_phase_marker(tmp_store):
     assert "玩家开始做饭〔被打断〕" in text and text.endswith("｜厨房")
 
 
-def test_old_db_without_phase_column_is_migrated_in_place(tmp_store):
-    """旧库（world_events 无 phase 列）自动补列：旧行 phase 默认 started，可正常读写。"""
-    now = time.time()
-    path = events.db_path(tmp_store)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path))
-    try:
-        conn.executescript("""
-            CREATE TABLE world_events (
-              id TEXT PRIMARY KEY, ts REAL NOT NULL, last_ts REAL NOT NULL,
-              game_time TEXT, type TEXT NOT NULL, label TEXT, summary TEXT NOT NULL,
-              severity INTEGER NOT NULL DEFAULT 3, count INTEGER NOT NULL DEFAULT 1,
-              merge_key TEXT, location TEXT, detail TEXT, delivered_at REAL,
-              game TEXT NOT NULL DEFAULT 'default', save_id TEXT NOT NULL DEFAULT 'default',
-              actor TEXT NOT NULL DEFAULT 'player', target_npc TEXT,
-              visibility TEXT NOT NULL DEFAULT 'witnessed');
-            CREATE TABLE event_witnesses (
-              event_id TEXT NOT NULL, npc_id TEXT NOT NULL,
-              PRIMARY KEY (event_id, npc_id),
-              FOREIGN KEY (event_id) REFERENCES world_events(id) ON DELETE CASCADE);
-        """)
-        conn.execute(
-            "INSERT INTO world_events (id, ts, last_ts, type, summary, target_npc) "
-            "VALUES ('old1', ?, ?, 'hug', '旧事件', 'cang')", (now, now))
-        conn.commit()
-    finally:
-        conn.close()
-
-    rows = events.list_events("to_npc", store_dir=tmp_store)
-    assert rows and rows[0]["id"] == "old1" and rows[0]["phase"] == "started"
-    record([to_npc(npc_id="cang", merge_key="k")], tmp_store, now=now + 1)
-    assert len(events.list_events("to_npc", store_dir=tmp_store)) == 2
-
-
 # ── phase（B1）：合并键纳入 phase + 展示阶段标记 ──────────
 
 def test_merge_key_includes_phase_to_npc(tmp_store):
@@ -389,40 +355,6 @@ def test_format_log_lines_shows_phase_marker(tmp_store):
     rows, _ = events.visible_acts("cang", store_dir=tmp_store, now=now)
     text = events.format_log_lines(rows, now=now)
     assert "玩家开始做饭〔被打断〕" in text and text.endswith("｜厨房")
-
-
-def test_old_db_without_phase_column_is_migrated_in_place(tmp_store):
-    """旧库（world_events 无 phase 列）自动补列：旧行 phase 默认 started，可正常读写。"""
-    now = time.time()
-    path = events.db_path(tmp_store)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path))
-    try:
-        conn.executescript("""
-            CREATE TABLE world_events (
-              id TEXT PRIMARY KEY, ts REAL NOT NULL, last_ts REAL NOT NULL,
-              game_time TEXT, type TEXT NOT NULL, label TEXT, summary TEXT NOT NULL,
-              severity INTEGER NOT NULL DEFAULT 3, count INTEGER NOT NULL DEFAULT 1,
-              merge_key TEXT, location TEXT, detail TEXT, delivered_at REAL,
-              game TEXT NOT NULL DEFAULT 'default', save_id TEXT NOT NULL DEFAULT 'default',
-              actor TEXT NOT NULL DEFAULT 'player', target_npc TEXT,
-              visibility TEXT NOT NULL DEFAULT 'witnessed');
-            CREATE TABLE event_witnesses (
-              event_id TEXT NOT NULL, npc_id TEXT NOT NULL,
-              PRIMARY KEY (event_id, npc_id),
-              FOREIGN KEY (event_id) REFERENCES world_events(id) ON DELETE CASCADE);
-        """)
-        conn.execute(
-            "INSERT INTO world_events (id, ts, last_ts, type, summary, target_npc) "
-            "VALUES ('old1', ?, ?, 'hug', '旧事件', 'cang')", (now, now))
-        conn.commit()
-    finally:
-        conn.close()
-
-    rows = events.list_events("to_npc", store_dir=tmp_store)
-    assert rows and rows[0]["id"] == "old1" and rows[0]["phase"] == "started"
-    record([to_npc(npc_id="cang", merge_key="k")], tmp_store, now=now + 1)
-    assert len(events.list_events("to_npc", store_dir=tmp_store)) == 2
 
 
 # ── 推送选取 ────────────────────────────────────────────

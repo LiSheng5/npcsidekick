@@ -2,16 +2,15 @@
 
 记忆卡的写入口有三条：remember 工具（remember_entry）、控制台的条目级增删改
 （add_entry / update_entry / delete_entry）、人工手改 JSON 文件。本模块不开别的写通道。
-动作结果不写卡（约定见 docs/spec/protocol.md §3.3）：只作为工具消息回到本轮上下文，
-`category=action` 只剩旧版遗留的历史卡（照常读、不进 recall）。
+动作结果不写卡（约定见 docs/spec/protocol.md §3.3）：只作为工具消息回到本轮上下文。
 
 存储格式：store/{id}_memory.json —— JSON 条目列表，可直接手改。
 条目: {id, content, importance, category, created_at}
   · id 用 uuid
-  · 兼容读旧版记忆卡（content / importance / created_at 字段相同）
+  · 缺字段的条目按默认值归一化（手改记忆卡仍会遇到）
   · 可选 origin（只读标记）：seed / player / imported —— 缺省不写该键；
     只有 remember 工具写入的新条目标 origin="player"，控制台手工新增留空。
-    读卡保留一切未知字段（只丢已废弃的 pinned），origin 不经 update_entry 修改。
+    读卡保留一切未知字段，origin 不经 update_entry 修改。
 """
 from __future__ import annotations
 
@@ -39,6 +38,9 @@ DEFAULT_CATEGORY = "general"
 # 来源标记（只读可选字段 origin）：种子分享 / 玩家互动记住 / 外部导入。
 # 只约束写入入口；读卡照旧保留一切未知字段（手改的卡不因取值未知而读不了）。
 ORIGINS = ("seed", "player", "imported")
+
+# 写入口硬闸：category == "action"（旧版动作结果卡）不再接受写入。
+REJECTED_CATEGORY = "action"
 
 # "参数未显式传入"哨兵（与显式传默认值区分开，remember_entry 用）
 _UNSET: Any = object()
@@ -179,8 +181,15 @@ def card_path(npc_id: str, store_dir: Optional[Path] = None) -> Path:
     return resolve_store(store_dir) / f"{require_npc_id(npc_id)}_memory.json"
 
 
+def _reject_rejected_category(category: Any) -> None:
+    """写入口硬闸：category == "action"（旧版动作结果卡）→ ValueError。"""
+    if isinstance(category, str) and category.strip() == REJECTED_CATEGORY:
+        raise ValueError(f"category 不能是 {REJECTED_CATEGORY}"
+                         f"（旧版动作结果卡已不再写入，动作结果不写记忆卡）")
+
+
 def _normalize_entry(raw: Any, index: int) -> Dict[str, Any]:
-    """归一单条记忆：补 uuid / 默认字段，兼容旧版卡。"""
+    """归一单条记忆：补 uuid / 缺字段默认值（手改卡会遇到）。"""
     if not isinstance(raw, dict):
         raise ValueError(f"记忆卡第 {index} 条不是 JSON 对象: {type(raw).__name__}")
     content = raw.get("content")
@@ -200,7 +209,6 @@ def _normalize_entry(raw: Any, index: int) -> Dict[str, Any]:
     if isinstance(created, bool) or not isinstance(created, (int, float)):
         created = time.time()
     entry["created_at"] = float(created)
-    entry.pop("pinned", None)          # 旧卡里的置顶标记已废弃，读时丢掉
     return entry
 
 
@@ -241,6 +249,7 @@ def add_entry(npc_id: str, content: str, importance: int = DEFAULT_IMPORTANCE,
     """
     if not isinstance(content, str) or not content.strip():
         raise ValueError("记忆内容不能为空")
+    _reject_rejected_category(category)
     if origin is not None and origin not in ORIGINS:
         raise ValueError(f"非法的 origin: {origin!r}（只能是 {' / '.join(ORIGINS)}）")
     payload: Dict[str, Any] = {
@@ -265,15 +274,15 @@ def add_entry(npc_id: str, content: str, importance: int = DEFAULT_IMPORTANCE,
 
 def resolve_id(npc_id: str, prefix: str,
                store_dir: Optional[Path] = None) -> Optional[Dict[str, Any]]:
-    """按短编号前缀找条目：在非 category == "action" 的条目里**恰好唯一匹配**才返回。
+    """按短编号前缀找条目：**恰好唯一匹配**才返回。
 
-    没有匹配 / 多个匹配 / 指向 action 条目 → None（调用方自行决定当新记忆记）。
+    没有匹配 / 多个匹配 → None（调用方自行决定当新记忆记）。
     """
     p = (prefix or "").strip()
     if not p:
         return None
     matches = [e for e in load_card(npc_id, store_dir=store_dir)
-               if e.get("category") != "action" and str(e["id"]).startswith(p)]
+               if str(e["id"]).startswith(p)]
     return matches[0] if len(matches) == 1 else None
 
 
@@ -289,7 +298,7 @@ def remember_entry(npc_id: str, content: str,
       返回 (entry, True)。
     - replaces 为空 → 等同 add_entry（importance / category 未显式传时用默认值）；
       返回 (entry, False)。
-    - replaces 给了但解析不到（没匹配 / 多个匹配 / 指向 action 条目）→ 当新记忆记下，
+    - replaces 给了但解析不到（没匹配 / 多个匹配）→ 当新记忆记下，
       返回 (entry, False)，不报错。
     - origin 只用于新增的条目（缺省不写该键）；更新旧条目不动 origin（只读）。
     """
@@ -324,7 +333,6 @@ def retrieve(npc_id: str, query: str, top_k: int = 5,
     """相关度检索：候选 = 相关度 ≥ 门槛，排序 = 相关度为主、重要度为辅，返回前 top_k 条。
 
     不相关的条目不返回（哪怕重要度高）；全不相关 → 空列表。
-    `category == "action"` 的旧版动作结果卡不进 recall（与 resolve_id 同口径）。
     synonyms = 本次检索的同义词表（通常来自该 NPC 的角色卡 entity_synonyms）；
     不传 = 没有同义词召回（没有进程级全局表，多 NPC 并发互不污染）。
     """
@@ -338,8 +346,6 @@ def retrieve(npc_id: str, query: str, top_k: int = 5,
 
     scored = []
     for e in entries:
-        if e.get("category") == "action":          # 旧版动作结果卡：照常读、不进 recall
-            continue
         rel = _relevance_score(e["content"], query, tokens, q_canon,
                                _canonical_terms(e["content"], table), table=table)
         if rel < min_rel:
@@ -367,6 +373,7 @@ def update_entry(npc_id: str, entry_id: str,
     """按 id 改一条（content / importance / category）。找不到 → None。
     """
     editable = ("content", "importance", "category")
+    _reject_rejected_category(fields.get("category"))
     entries = load_card(npc_id, store_dir=store_dir)
     for i, e in enumerate(entries):
         if e["id"] != entry_id:

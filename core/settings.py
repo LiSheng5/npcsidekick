@@ -26,15 +26,11 @@ def _default_base_dir() -> Path:
 
 
 def _load_api_key() -> str:
-    """按优先级加载 API Key: 环境变量 > api_key.txt 文件
+    """按优先级加载 API Key: 环境变量 NPC_API_KEY > api_key.txt 文件
 
-    通用名 NPC_API_KEY 优先（不绑厂商）；DEEPSEEK_* / OPENAI_* / ZHIPU_* 是旧名，
-    仅为兼容保留。api_key.txt 读不动（权限/坏编码）就当没有 —— 纯查询路径不能 500。
+    api_key.txt 读不动（权限/坏编码）就当没有 —— 纯查询路径不能 500。
     """
-    key = (env_text("NPC_API_KEY")
-           or env_text("DEEPSEEK_API_KEY")
-           or env_text("OPENAI_API_KEY")
-           or env_text("ZHIPU_API_KEY"))
+    key = env_text("NPC_API_KEY")
     if key:
         return key
     key_file = _default_base_dir() / "api_key.txt"
@@ -50,9 +46,8 @@ def _load_api_key() -> str:
 
 def api_key_source() -> str:
     """当前 key 来自哪个环境变量 / 文件 —— 只报来源，绝不报内容。"""
-    for name in ("NPC_API_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY", "ZHIPU_API_KEY"):
-        if env_text(name):
-            return name
+    if env_text("NPC_API_KEY"):
+        return "NPC_API_KEY"
     if (_default_base_dir() / "api_key.txt").exists():
         return "api_key.txt"
     return ""

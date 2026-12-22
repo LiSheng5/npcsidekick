@@ -11,7 +11,7 @@
 | 变量 | 作用 | 默认 | 取值 / 备注 |
 |---|---|---|---|
 | `AGENT_MODEL` / `NPC_MODEL` | 模型名（`NPC_MODEL` 为兼容旧名） | — | 模型名；`AGENT_MODEL` 优先 |
-| `NPC_API_KEY` / `DEEPSEEK_API_KEY` / `OPENAI_API_KEY` / `ZHIPU_API_KEY` | API key（旧名兼容保留；也可放 `api_key.txt` 或控制台「模型」页） | — | 按列出的顺序取第一个非空；页面保存的 key 优先级更高 |
+| `NPC_API_KEY` | API key（也可放 `api_key.txt` 或控制台「模型」页） | — | 页面保存的 key 优先级更高 |
 | `NPC_BASE_URL` / `DEEPSEEK_BASE_URL` / `OPENAI_BASE_URL` | 端点；空 = 按模型名猜厂商 | — | URL。Claude 原生端点填 `https://api.anthropic.com`（URL 含 `anthropic` 走原生协议；配了 OpenRouter 等网关仍走 OpenAI 兼容） |
 | `NPC_REASONING_EFFORT` | 思考档位（按端点方言自动换算，见 §4） | 不指定 | `off` / `disabled` / `none` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max` |
 | `NPC_LLM_RETRY` | LLM 瞬时故障重试 | 关 | 布尔 |
@@ -26,7 +26,6 @@
 | `NPC_SUMMARY_RATIO` | 提示用到窗口的这个比例就触发滚动压缩 | `0.4` | 0–1；超界钳到边界并告警一次 |
 | `NPC_SUMMARY_KEEP_RECENT` | 压缩后仍逐字保留的最近轮数 | `3` | 整数 ≥ 0 |
 | `NPC_MEM_RECALL_MIN_REL` | recall 相关度门槛（低于门槛不返回） | `0.2` | 数值 |
-| `NPC_RECENT_RESULTS` / `NPC_RECENT_MINUTES` | 近况层「最近动作结果」条数 / 时间窗 | `5` / `30` | 条 / 分钟 |
 | `NPC_BUDGET_STATE` / `NPC_BUDGET_HISTORY` | 上下文 state 层 token 预算 / 历史硬上限 | `800` / 窗口 × 0.7 | token；`NPC_BUDGET_HISTORY` 未设 = `context_window × 0.7` |
 | `NPC_PLAYER_LOG` | 玩家行为库总开关 | 开 | 布尔 |
 | `NPC_BUDGET_EVENTS` | 【玩家对你做了什么】块 token 预算（不占 state） | `600` | token |

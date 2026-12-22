@@ -54,7 +54,7 @@
 3. **最后一条 user 消息**：资料块 + `玩家说：{原话}`，资料块顺序为：
    - 【当前情况】：游戏观测（受 `NPC_BUDGET_STATE` 约束）；
    - 【玩家对你做了什么】：玩家对该 NPC 的互动事件（独享 `NPC_BUDGET_EVENTS`，不占 state 预算）；
-   - 【最近发生】：近况层 —— 历史动作结果卡（旧版遗留，`category=action`）/ 进行中 / 待确认（与观测**共享** `NPC_BUDGET_STATE`，拿观测剩下的）；
+   - 【最近发生】：近况层 —— 进行中 / 待确认（与观测**共享** `NPC_BUDGET_STATE`，拿观测剩下的）；
    - 【玩家行为记录】：玩家一般行为的目录行（一行，不设独立预算，token 计入 `events` 键）。
 
 **滚动压缩**：整个提示（system + 历史 + 资料块 + 玩家这句）用到 `NPC_CONTEXT_WINDOW` 的 `NPC_SUMMARY_RATIO`（默认 40%）时，

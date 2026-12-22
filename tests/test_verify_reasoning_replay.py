@@ -111,8 +111,7 @@ def test_main_without_key_prints_hint_and_exits(monkeypatch, capsys):
     """没有 key：说清该配什么后退出（退出码 2），不发任何请求。"""
     if (ROOT / "api_key.txt").exists():
         pytest.skip("仓库根存在 api_key.txt，无法构造「没有 key」的场景")
-    for name in ("NPC_API_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY", "ZHIPU_API_KEY"):
-        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("NPC_API_KEY", raising=False)
 
     code = vrr.main(["--out", str(ROOT / "out" / "_never_written.json")])
     printed = capsys.readouterr().out

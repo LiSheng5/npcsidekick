@@ -1,24 +1,20 @@
-"""近况层 ——【最近发生】块：最近动作结果 + 进行中 / 待确认。
+"""近况层 ——【最近发生】块：进行中 / 待确认。
 
 背景：超时动作登记 pending 而不写失败卡，若近况层不注入它，
 下一回合 NPC 对这件事一无所知，很可能重复下达同一动作。
 
-三部分：
-  1. 最近动作结果：category == "action" 的记忆条目，最近 N 条（NPC_RECENT_RESULTS=5）
-     且在最近 M 分钟内（NPC_RECENT_MINUTES=30）
-  2. 进行中：pending 里 adapter 已受理（state=running）且未过期 —— 「…— 进行中，已 X 秒」
-  3. 待确认：同步等待超时、至今没回报（state=unknown）—— 「…— 没收到回应，
+两部分：
+  1. 进行中：pending 里 adapter 已受理（state=running）且未过期 —— 「…— 进行中，已 X 秒」
+  2. 待确认：同步等待超时、至今没回报（state=unknown）—— 「…— 没收到回应，
      不确定是否已做成，已 X 秒」
-两类分开写；保留优先级 = 观测 > 待确认 > 进行中 > 最近结果；
+两类分开写；保留优先级 = 观测 > 待确认 > 进行中；
 过期清理（只告警、不写卡）在 /api/talk 开始时已完成，
 近况层只读 pending.alive()，不会把已过期条目显示成进行中。
 
-动作结果**不写记忆卡**（2026-12-14 用户拍板「全不记」），所以「最近动作结果」这一组
-只会出现历史遗留的 category == "action" 条目，新动作不再往里写。
+动作结果**不写记忆卡**（2026-12-14 用户拍板「全不记」）；旧版遗留的
+category == "action" 历史卡的读取已随兼容代码删除。
 """
 from __future__ import annotations
-
-import time
 
 import memory
 import turn
@@ -133,18 +129,19 @@ def test_expired_pending_leaves_unknown_without_card(tmp_store, write_persona,
 
 def test_recent_truncation_priority_and_log(tmp_store, write_persona, make_app_client,
                                             make_provider, monkeypatch, caplog):
-    """条目很多、共享预算不够时：最近结果先砍光，待确认/进行中留下，
+    """条目很多、共享预算不够时：进行中先砍光，待确认留下，
     带「…（已截断）」标记并记 context_section_truncated 日志。"""
     import logging
 
     caplog.set_level(logging.WARNING)
     monkeypatch.setenv("NPC_BUDGET_STATE", "60")
-    for i in range(3):
-        memory.add_entry("cang", f"完成: 第{i}次的大动静" * 20, importance=6,
-                         category="action", store_dir=tmp_store)
     write_persona("cang")
     provider = make_provider(turns=[{"text": "嗯。"}])
     client = make_app_client(provider=provider)
+    for i in range(3):
+        client.app.state.pending.register(f"r{i}", "cang", "cook",
+                                          {"dish": f"第{i}次的大动静" * 20},
+                                          "mygame", state="running")
     client.app.state.pending.register("c1", "cang", "cook", {"dish": "面"}, "mygame",
                                       state="unknown")
 
@@ -154,39 +151,9 @@ def test_recent_truncation_priority_and_log(tmp_store, write_persona, make_app_c
     user = provider.stream_calls[0]["messages"][-1]["content"]
     assert "【最近发生】" in user
     assert "待确认：" in user and "没收到回应" in user   # 待确认最后才砍
-    assert "最近动作结果：" not in user                  # 最近结果先被砍光（标题随之消失）
+    assert "进行中：" not in user                        # 进行中先被砍光（标题随之消失）
     assert "…（已截断）" in user
     assert "context_section_truncated" in caplog.text
-
-
-# ── 最近动作结果的 N / M 窗口（默认 5 / 30）─────
-
-def test_recent_results_defaults_and_env(monkeypatch):
-    assert turn.recent_results_limit() == 5
-    assert turn.recent_results_minutes() == 30.0
-    monkeypatch.setenv("NPC_RECENT_RESULTS", "2")
-    monkeypatch.setenv("NPC_RECENT_MINUTES", "10")
-    assert turn.recent_results_limit() == 2
-    assert turn.recent_results_minutes() == 10.0
-    monkeypatch.setenv("NPC_RECENT_RESULTS", "-3")
-    assert turn.recent_results_limit() == 0           # 负数钳到 0（等于不出结果组）
-
-
-def test_recent_results_respects_time_window(tmp_store, write_persona, make_app_client,
-                                             make_provider):
-    """超过 M 分钟的旧动作卡不进近况层。"""
-    memory.save_card("cang", [
-        {"id": "old", "content": "完成: 很久以前的事", "importance": 6,
-         "category": "action", "created_at": time.time() - 3600}], store_dir=tmp_store)
-    write_persona("cang")
-    provider = make_provider(turns=[{"text": "嗯。"}])
-    client = make_app_client(provider=provider)
-
-    client.post("/api/talk", json={"npc_id": "cang", "message": "在吗"})
-
-    user = provider.stream_calls[0]["messages"][-1]["content"]
-    assert "很久以前的事" not in user                  # 出了 30 分钟窗口
-    assert "【最近发生】" not in user                  # 没别的近况 → 整块省略
 
 
 def test_params_summary_truncated_to_60_chars():

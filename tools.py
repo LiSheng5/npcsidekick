@@ -778,6 +778,11 @@ def run_tool(name: str, args: Dict[str, Any], npc_id: str,
             extra["importance"] = _as_importance(args.get("importance"))
         raw_cat = args.get("category")
         if isinstance(raw_cat, str) and raw_cat.strip():
+            # 硬闸：category == "action"（旧版动作结果卡）直接拒绝，不写卡
+            if raw_cat.strip() == memory.REJECTED_CATEGORY:
+                return _result(name, ToolResultStatus.ERROR,
+                               error=f"category 不能是 {memory.REJECTED_CATEGORY}"
+                                     f"（动作结果不写记忆卡）", started=started)
             extra["category"] = raw_cat
         raw_rep = args.get("replaces")
         replaces = raw_rep.strip() if isinstance(raw_rep, str) and raw_rep.strip() else None

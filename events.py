@@ -10,9 +10,7 @@
 存储：store/events.db（标准库 sqlite3，不加依赖）。WAL、timeout=5、每连接
 PRAGMA foreign_keys=ON；每次调用开关连接，函数签名带 store_dir（None =
 工程默认 store/，与 memory.py 同口径）。同步 IO —— server/turn 侧一律
-asyncio.to_thread。检测到旧表（npc_interactions / player_acts / act_witnesses）
-时自动迁移：先备份 events.db.bak，再在单事务里搬数据与目击者、核对行数、
-删旧表（旧数据 game / save_id 一律填 default）。
+asyncio.to_thread。
 
 块内行文案（[新]/[之前]/相对时间/×n/折叠行/目录行/查询行）集中定义在本模块；
 context.py 只负责块标题与预算（保持纯函数）。
@@ -20,7 +18,6 @@ context.py 只负责块标题与预算（保持纯函数）。
 from __future__ import annotations
 
 import json
-import os
 import re
 import sqlite3
 import time
@@ -65,8 +62,6 @@ NO_RESULT_TEXT = "没有符合条件的记录"
 # 清理限流：每个库（解析后的绝对路径）最多每分钟清一次
 _CLEANUP_INTERVAL_S = 60.0
 _cleanup_last: Dict[str, float] = {}
-
-_LEGACY_TABLES = ("npc_interactions", "player_acts", "act_witnesses")
 
 _SCHEMA_STATEMENTS = (
     """CREATE TABLE IF NOT EXISTS world_events (
@@ -114,143 +109,15 @@ def valid_save_id(value: Any) -> bool:
     return valid_npc_id(value)
 
 
-def _legacy_tables(conn: sqlite3.Connection) -> List[str]:
-    """当前库里存在的旧表名列表（空 = 无需迁移）。"""
-    placeholders = ",".join("?" for _ in _LEGACY_TABLES)
-    rows = conn.execute(
-        f"SELECT name FROM sqlite_master WHERE type='table' AND name IN ({placeholders})",
-        _LEGACY_TABLES).fetchall()
-    return [str(r[0]) for r in rows]
-
-
-def _backup_legacy_db(path: Path) -> None:
-    """用 SQLite backup API 备份为 events.db.bak（WAL 下直接复制文件不安全）。
-
-    已有备份则不覆盖；先写临时文件再原子改名，避免半截备份被当成有效备份。
-    """
-    bak = path.with_name(path.name + ".bak")
-    if bak.exists():
-        return
-    tmp = bak.with_name(bak.name + f".tmp-{uuid.uuid4().hex}")
-    src = sqlite3.connect(str(path), timeout=5.0)
-    try:
-        dst = sqlite3.connect(str(tmp))
-        try:
-            src.backup(dst)
-        finally:
-            dst.close()
-    except BaseException:
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
-        raise
-    finally:
-        src.close()
-    if bak.exists():
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
-    else:
-        os.replace(tmp, bak)
-
-
 def _is_lock_error(exc: sqlite3.OperationalError) -> bool:
     msg = str(exc).lower()
     return "locked" in msg or "busy" in msg or "readonly" in msg
 
 
-def _migrate_legacy(conn: sqlite3.Connection, path: Path) -> None:
-    """把旧表数据与目击者搬进 world_events / event_witnesses，然后删旧表。
-
-    整个搬运（含新表建表）在单个 BEGIN IMMEDIATE 事务里完成：拿到写锁后复查
-    旧表是否还在（并发连接可能已经迁完），先备份、再搬数据与目击者、核对行数
-    无误才 DROP，任何失败整体回滚（数据库保持旧结构不变）。
-    旧数据 game / save_id 一律填 default；旧库备份见 _backup_legacy_db。
-    """
-    conn.execute("BEGIN IMMEDIATE")
-    try:
-        tables = _legacy_tables(conn)
-        if not tables:                         # 等锁期间别的连接已迁完
-            conn.rollback()
-            return
-        _backup_legacy_db(path)
-        for stmt in _SCHEMA_STATEMENTS:        # 新表也建在本事务内，失败一并回滚
-            conn.execute(stmt)
-        before = int(conn.execute("SELECT COUNT(*) FROM world_events").fetchone()[0])
-        moved = 0
-        if "npc_interactions" in tables:
-            expected = int(conn.execute(
-                "SELECT COUNT(*) FROM npc_interactions").fetchone()[0])
-            cur = conn.execute(
-                "INSERT INTO world_events (id, ts, last_ts, game_time, type, label, "
-                "summary, severity, count, merge_key, location, detail, delivered_at, "
-                "game, save_id, actor, target_npc, visibility) "
-                "SELECT id, ts, last_ts, game_time, type, label, summary, severity, "
-                "count, merge_key, NULL, detail, delivered_at, "
-                "'default', 'default', 'player', npc_id, 'witnessed' "
-                "FROM npc_interactions")
-            if cur.rowcount != expected:
-                raise RuntimeError("legacy npc_interactions row count mismatch")
-            moved += expected
-        if "player_acts" in tables:
-            expected = int(conn.execute(
-                "SELECT COUNT(*) FROM player_acts").fetchone()[0])
-            cur = conn.execute(
-                "INSERT INTO world_events (id, ts, last_ts, game_time, type, label, "
-                "summary, severity, count, merge_key, location, detail, delivered_at, "
-                "game, save_id, actor, target_npc, visibility) "
-                "SELECT id, ts, last_ts, game_time, type, label, summary, severity, "
-                "count, merge_key, location, detail, NULL, "
-                "'default', 'default', 'player', NULL, visibility "
-                "FROM player_acts")
-            if cur.rowcount != expected:
-                raise RuntimeError("legacy player_acts row count mismatch")
-            moved += expected
-        if "act_witnesses" in tables:
-            expected = int(conn.execute(
-                "SELECT COUNT(*) FROM act_witnesses").fetchone()[0])
-            cur = conn.execute(
-                "INSERT INTO event_witnesses (event_id, npc_id) "
-                "SELECT act_id, npc_id FROM act_witnesses")
-            if cur.rowcount != expected:
-                raise RuntimeError("legacy act_witnesses row count mismatch")
-        after = int(conn.execute("SELECT COUNT(*) FROM world_events").fetchone()[0])
-        if after != before + moved:
-            raise RuntimeError("world_events row count mismatch after migration")
-        conn.execute("DROP TABLE IF EXISTS act_witnesses")
-        conn.execute("DROP TABLE IF EXISTS player_acts")
-        conn.execute("DROP TABLE IF EXISTS npc_interactions")
-        conn.commit()
-        log.info("events_legacy_migrated", path=str(path), rows=moved)
-    except BaseException:
-        conn.rollback()
-        raise
-
-
-def _ensure_columns(conn: sqlite3.Connection) -> None:
-    """旧库补列（幂等）：world_events.phase（B1 新增；旧行默认 started，行为不变）。
-
-    CREATE TABLE IF NOT EXISTS 不会改已有表，所以对已存在的库用 ALTER TABLE 补列；
-    并发连接同时补列时忽略 duplicate column name。
-    """
-    cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(world_events)")}
-    if "phase" in cols:
-        return
-    try:
-        conn.execute("ALTER TABLE world_events "
-                     "ADD COLUMN phase TEXT NOT NULL DEFAULT 'started'")
-    except sqlite3.OperationalError as exc:
-        if "duplicate column" not in str(exc).lower():
-            raise
-
-
 def _connect(store_dir: Optional[Path] = None) -> sqlite3.Connection:
-    """开一条连接：建目录、建表、WAL、foreign_keys=ON、按需迁移旧库；调用方负责 close。
+    """开一条连接：建目录、建表、WAL、foreign_keys=ON；调用方负责 close。
 
-    并发连接同时触发旧库迁移时，抢锁失败的连接会关闭重开并短退避重试
-    （拿到写锁后复查旧表，已迁完就直接用新表）；普通数据库错误原样上抛。
+    并发连接同时建表时，抢锁失败的连接会关闭重开并短退避重试；普通数据库错误原样上抛。
     """
     path = db_path(store_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -265,10 +132,7 @@ def _connect(store_dir: Optional[Path] = None) -> sqlite3.Connection:
             except sqlite3.Error:             # 个别文件系统不支持 WAL → 告警后照用默认日志模式
                 log.warning("events_wal_unavailable", path=str(path))
             conn.execute("PRAGMA foreign_keys=ON")
-            if _legacy_tables(conn):
-                _migrate_legacy(conn, path)
             conn.executescript(_SCHEMA)
-            _ensure_columns(conn)             # 旧库补 phase 列（幂等）
             return conn
         except sqlite3.OperationalError as exc:
             try:

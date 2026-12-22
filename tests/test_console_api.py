@@ -258,6 +258,22 @@ def test_memory_endpoint_validation(tmp_store, write_persona, make_app_client):
     assert client.delete("/api/npcs/cang/memory/不存在").status_code == 404
 
 
+def test_memory_endpoint_rejects_action_category(tmp_store, write_persona, make_app_client):
+    """硬闸：控制台记忆 add / update 拒绝 category == "action"（旧版动作结果卡）。"""
+    write_persona("cang")
+    client = make_app_client()
+    entry = memory.add_entry("cang", "一条", store_dir=tmp_store)
+
+    added = client.post("/api/npcs/cang/memory",
+                        json={"content": "完成: 面煮好了", "category": "action"})
+    assert added.status_code == 400
+    updated = client.put(f"/api/npcs/cang/memory/{entry['id']}",
+                         json={"category": "action"})
+    assert updated.status_code == 400
+    assert [e["category"] for e in memory.load_card("cang", store_dir=tmp_store)] == [
+        "general"]                                        # 一条都没写进去 / 改掉
+
+
 def test_memory_update_needs_a_field(tmp_store, write_persona, make_app_client):
     write_persona("cang")
     entry = memory.add_entry("cang", "一条", store_dir=tmp_store)

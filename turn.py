@@ -24,7 +24,7 @@ from typing import Any, AsyncGenerator, Callable, Dict, List, Optional, Tuple
 
 from core.client import LLMClient
 from core import config
-from core.config_flags import env_flag, env_float, env_int, env_text
+from core.config_flags import env_flag, env_text
 from core.llm_runtime import fast_thinking_effort, short_err, thinking_effort
 from core.logging_config import log
 from core.personas import rule_reply
@@ -35,7 +35,6 @@ from core import usage_ledger
 import chatlog
 import context
 import events
-import memory
 import pending
 import tools
 import tts
@@ -384,34 +383,15 @@ class SummaryScheduler:
 _SUMMARY_SCHEDULER = SummaryScheduler()
 
 
-# ── 近况层：最近动作结果 + 进行中 / 待确认 ──────────────────
-# 【最近发生】块的三部分：
-#   1. 最近动作结果：category == "action" 的记忆条目 —— 动作结果不写卡（见 docs/spec/protocol.md §3.3），
-#      这一组只会出现旧版遗留的历史卡；最近 N 条且在最近 M 分钟内
-#      （NPC_RECENT_RESULTS=5 / NPC_RECENT_MINUTES=30）
-#   2. 进行中：pending 里适配器已受理（state=running）且未过期的 —— 「…— 进行中，已 X 秒」
-#   3. 待确认：同步等待超时、至今没回报（state=unknown）—— 「…— 没收到回应，不确定是否已做成，已 X 秒」
+# ── 近况层：进行中 / 待确认 ────────────────────────────────
+# 【最近发生】块的两部分：
+#   1. 进行中：pending 里适配器已受理（state=running）且未过期的 —— 「…— 进行中，已 X 秒」
+#   2. 待确认：同步等待超时、至今没回报（state=unknown）—— 「…— 没收到回应，不确定是否已做成，已 X 秒」
 # 两类 pending **分开写**，不能都写成"进行中"。
 # 顺序：过期清理已在 /api/talk 开始时做完（server.expire_pending_actions，只告警、
 # 不写卡），这里只读 pending.alive()（未过期的）—— 不会把已过期的条目显示成进行中。
 
-# 最近动作结果的条数 N 与时间窗 M 分钟（默认 5 / 30）：现读可热切。
-DEFAULT_RECENT_RESULTS = 5
-DEFAULT_RECENT_MINUTES = 30.0
-_ENV_RECENT_RESULTS = "NPC_RECENT_RESULTS"
-_ENV_RECENT_MINUTES = "NPC_RECENT_MINUTES"
-
 _PARAMS_SUMMARY_MAX = 60        # 参数摘要截断到约 60 字符
-
-
-def recent_results_limit() -> int:
-    """近况层「最近动作结果」的条数上限（现读，可热切）：NPC_RECENT_RESULTS，默认 5。"""
-    return env_int(_ENV_RECENT_RESULTS, DEFAULT_RECENT_RESULTS, minimum=0)
-
-
-def recent_results_minutes() -> float:
-    """近况层「最近动作结果」的时间窗（现读，可热切）：NPC_RECENT_MINUTES 分钟，默认 30。"""
-    return env_float(_ENV_RECENT_MINUTES, DEFAULT_RECENT_MINUTES, minimum=0.0)
 
 
 def _params_summary(params: Any) -> str:
@@ -451,60 +431,19 @@ def _pending_lines(infos: List[Dict[str, Any]],
     return running, unknown
 
 
-def _recent_result_lines(npc_id: str, store_dir: Optional[Path] = None,
-                         now: Optional[float] = None,
-                         entries: Optional[List[Dict[str, Any]]] = None) -> List[str]:
-    """最近 M 分钟内 category == "action" 的记忆条目，取最近 N 条（新→旧）→ 行文本。
-
-    动作结果不写卡（见 docs/spec/protocol.md §3.3），这里只会读到旧版遗留的历史卡；
-    行文本 = 卡片正文原样（「完成: …」/「没做成: …」是旧版写卡时定的文案）。
-    同步 IO（读记忆卡）—— 调用方包 `asyncio.to_thread`。读卡失败只告警 → 空列表。
-    `entries` = 调用方已读好的整张记忆卡（一回合只读一次）；
-    不传则自己读（原签名保持兼容）。
-    """
-    limit = recent_results_limit()
-    if limit <= 0:
-        return []
-    moment = time.time() if now is None else now
-    window = recent_results_minutes() * 60.0
-    try:
-        card = memory.load_card(npc_id, store_dir=store_dir) if entries is None else entries
-    except Exception as exc:
-        log.warning("recent_results_failed", npc_id=npc_id,
-                    error=short_err(exc, store_dir=store_dir))
-        return []
-    action = [e for e in card if e.get("category") == "action"]
-    action.sort(key=lambda e: float(e.get("created_at", 0.0)), reverse=True)
-    lines: List[str] = []
-    for e in action:
-        if moment - float(e.get("created_at", moment)) > window:
-            break                                  # 已按新→旧排，出窗后面更旧
-        text = str(e.get("content") or "").strip()
-        if text:
-            lines.append(text)
-        if len(lines) >= limit:
-            break
-    return lines
-
-
 def _recent_layer(npc_id: str, pending_infos: List[Dict[str, Any]],
-                  store_dir: Optional[Path] = None,
-                  now: Optional[float] = None,
-                  entries: Optional[List[Dict[str, Any]]] = None) -> Tuple[List[str], List[str], List[str]]:
-    """近况层三组行 → (最近动作结果, 进行中, 待确认)。
+                  now: Optional[float] = None) -> Tuple[List[str], List[str]]:
+    """近况层两组行 → (进行中, 待确认)。
 
-    同步 IO（读记忆卡）—— 调用方包 `asyncio.to_thread`。本函数不抛：
-    近况只是参考资料，取不到就少一块，绝不连累回合。
-    `entries` = 调用方已读好的整张记忆卡（一回合只读一次）。
+    本函数不抛：近况只是参考资料，取不到就少一块，绝不连累回合。
     """
     moment = time.time() if now is None else now
     try:
-        running, unknown = _pending_lines(pending_infos, moment)
-        return _recent_result_lines(npc_id, store_dir, moment, entries), running, unknown
+        return _pending_lines(pending_infos, moment)
     except Exception as exc:                        # 防御：上面各步已各自兜底
         log.warning("recent_layer_failed", npc_id=npc_id,
                     error=short_err(exc, store_dir=store_dir))
-        return [], [], []
+        return [], []
 
 
 # ── 回合 ─────────────────────────────────────────────────
@@ -558,18 +497,10 @@ async def _assemble_prompt(llm: Optional[LLMClient], npc_id: str, persona: Dict[
     # DeepSeek 带 tools 时硬要求把 assistant 的 reasoning_content 原样回传
     # （缺了直接 400）；别的家没有这个字段，别塞给它们
     replay_reasoning = bool(getattr(llm, "replays_reasoning_content", False))
-    # 记忆卡一回合只读一次（近况层要用），读卡挪线程池；
-    # 读失败只告警，近况层退化为空、回合照常
-    try:
-        card = await asyncio.to_thread(memory.load_card, npc_id, store_dir=store_dir)
-    except Exception as exc:
-        log.warning("memory_read_failed", npc_id=npc_id,
-                    error=short_err(exc, store_dir=store_dir))
-        card = []
     # 近况层只读 pending.alive()（过期清理已在 /api/talk 开始时做完）
     pending_infos = pending_actions.alive(npc_id) if pending_actions else []
-    recent_results, recent_running, recent_unknown = await asyncio.to_thread(
-        _recent_layer, npc_id, pending_infos, store_dir, entries=card)
+    recent_running, recent_unknown = await asyncio.to_thread(
+        _recent_layer, npc_id, pending_infos)
     # 玩家行为库（事件层）：推送行 + 目录行/查询工具开关 —— NPC_PLAYER_LOG 关 =
     # 整段跳过；读取失败只告警（缺哪块就少哪块，对话照常）
     events_rows: List[Dict[str, Any]] = []
@@ -604,7 +535,6 @@ async def _assemble_prompt(llm: Optional[LLMClient], npc_id: str, persona: Dict[
     # trace 的 tokens 分层直接取它的 section_tokens
     assembled = context.assemble(persona, observation, history, message,
                                  state_budget=config.budget_state(),
-                                 recent_results=recent_results,
                                  recent_running=recent_running,
                                  recent_unknown=recent_unknown,
                                  events_rows=events_rows,

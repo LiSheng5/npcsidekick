@@ -36,7 +36,7 @@ from core.vendor import (
 
 # 缺某一项时给用户的提示文案（响亮失败：说清该配什么）
 _CONFIG_HINTS: dict[str, str] = {
-    "NPC_API_KEY": "NPC_API_KEY（或旧名 DEEPSEEK_API_KEY / OPENAI_API_KEY / ZHIPU_API_KEY）",
+    "NPC_API_KEY": "NPC_API_KEY",
     "AGENT_MODEL": "AGENT_MODEL（或 NPC_MODEL）—— 模型名由用户自定",
     "NPC_BASE_URL": ("NPC_BASE_URL（OpenAI 兼容端点；Claude 原生可直接填 "
                      "https://api.anthropic.com）"),

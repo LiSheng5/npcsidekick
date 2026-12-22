@@ -184,24 +184,18 @@ def test_resolve_id_ambiguous_prefix_returns_none(tmp_store):
     assert memory.resolve_id("cang", "aaaaaa", store_dir=tmp_store) is None
 
 
-def test_resolve_id_skips_action_entries(tmp_store):
-    e = memory.add_entry("cang", "完成: 面煮好了", category="action",
-                         store_dir=tmp_store)
-    assert memory.resolve_id("cang", e["id"][:6], store_dir=tmp_store) is None
-
-
-def test_retrieve_skips_action_entries(tmp_store, no_jieba):
-    """旧版 category=action 动作结果卡照常读，但不进 recall 结果。"""
-    _add(tmp_store, content="完成: 已让 NPC 去做 煮饭", importance=9, category="action")
-    _add(tmp_store, content="玩家爱吃煮饭", importance=5, category="general")
-
-    entries = memory.retrieve("cang", "煮饭", store_dir=tmp_store)
-
-    assert [e["category"] for e in entries] == ["general"]
-    assert memory.retrieve("cang", "完成", store_dir=tmp_store) == []
-    # 卡本身仍在：只是检索过滤
-    assert any(e["category"] == "action"
-               for e in memory.load_card("cang", store_dir=tmp_store))
+def test_write_entry_points_reject_action_category(tmp_store):
+    """硬闸：category == "action"（旧版动作结果卡）不再接受任何写入口。"""
+    with pytest.raises(ValueError):
+        memory.add_entry("cang", "完成: 面煮好了", category="action", store_dir=tmp_store)
+    with pytest.raises(ValueError):
+        memory.remember_entry("cang", "完成: 面煮好了", category="action",
+                              store_dir=tmp_store)
+    entry = _add(tmp_store, content="玩家爱吃面")
+    with pytest.raises(ValueError):
+        memory.update_entry("cang", entry["id"], store_dir=tmp_store, category="action")
+    assert [e["category"] for e in memory.load_card("cang", store_dir=tmp_store)] == [
+        "general"]                                        # 一条都没写进去 / 改掉
 
 
 def test_remember_entry_replaces_updates_in_place(tmp_store):
@@ -280,13 +274,13 @@ def test_save_load_roundtrip_and_hand_edit(tmp_store):
 
     raw = json.loads(memory.card_path("cang", store_dir=tmp_store).read_text("utf-8"))
     raw[0]["importance"] = 9
-    raw[0]["pinned"] = True                     # 旧卡遗留字段：读时丢弃
+    raw[0]["pinned"] = True                     # 手改留下的未知字段
     memory.card_path("cang", store_dir=tmp_store).write_text(
         json.dumps(raw, ensure_ascii=False), encoding="utf-8")
 
     after = memory.load_card("cang", store_dir=tmp_store)
     assert after[0]["importance"] == 9
-    assert "pinned" not in after[0]             # 置顶已废弃，读卡归一化时清掉
+    assert after[0]["pinned"] is True           # 未知字段原样保留（不再有 pinned 处理）
 
 
 def test_importance_is_clamped(tmp_store):

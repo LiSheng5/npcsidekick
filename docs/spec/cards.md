@@ -88,8 +88,8 @@
 | `created_at` | 归一化补全 | number | epoch 秒；缺省当前时间；非法回落当前时间 |
 | `origin` | 否（只读可选） | `seed` / `player` / `imported` | 来源标记；**缺省时不写该键**（旧卡字节兼容） |
 
-- **未知字段原样保留**：`_normalize_entry` 以 `dict(raw)` 为底，只丢弃已废弃的 `pinned`；
-  因此手改卡里的其它字段不会被清掉。但契约只定义上表字段。
+- **未知字段原样保留**：`_normalize_entry` 以 `dict(raw)` 为底，因此手改卡里的其它字段不会被清掉。
+  但契约只定义上表字段。
 - `origin` 的写入规则（只读标记）：
   - `remember` 工具**新增**条目时写入 `origin: "player"`；
   - 通过 `replaces` 更新旧条目时**不动**旧条目的 `origin`；
@@ -98,10 +98,11 @@
   - `origin` **只读**：`memory.update_entry` 可改字段只有 `content` / `importance` / `category`；
     控制台 `PUT /api/npcs/{npc_id}/memory/{entry_id}` 的 `_EDITABLE_FIELDS` 同样不含 `origin`（只给 `origin` → 400）；
   - 读取容忍任意取值（即使手改成枚举外的值也能读，只是不建议）。
-- `category = "action"` 是**旧版遗留特例**：动作结果卡（`完成: …` / `没做成: …`），新版动作结果不再写卡；
-  这类条目仍可读、仍占文件，但**不进 `recall`**，由【最近发生】近况层负责展示历史动作结果。
+- `category = "action"`（旧版动作结果卡）**写入口硬闸**：控制台 add/update、remember 工具与
+  `memory.add_entry` / `update_entry` / `remember_entry` 一律拒绝（400 / 工具错误 / `ValueError`）；
+  动作结果不写记忆卡，读取侧也没有针对它的特殊处理。
 - 记忆不自动注入上下文：NPC 需要往事时由模型自己调用 `recall`；写入与更新由 `remember` 工具
-  （`replaces` 填 `recall` 返回的 6 位短编号，唯一前缀命中且非 `category=action` 时原地更新）。
+  （`replaces` 填 `recall` 返回的 6 位短编号，唯一前缀命中时原地更新）。
 - 记忆卡损坏（非 JSON 数组 / 条目缺 `content` / 非法 UTF-8）→ 响亮失败（游戏面 / 控制台 400 或工具错误），
   不做静默丢弃。写入是原子写（临时文件 + `os.replace`）。
 

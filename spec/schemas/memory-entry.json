@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "记忆条目（store/{id}_memory.json 的数组元素）",
-  "description": "读取归一化后的一条记忆。未知字段原样保留（只丢弃已废弃的 pinned），因此下列可选字段之外的手改字段不会被清掉；但契约只定义这些。origin 只读（seed / player / imported）：只有 remember 工具写入的新条目标 player，控制台手工新增留空、缺省不写该键；读取容忍未知取值但不建议手写其它值。",
+  "description": "读取归一化后的一条记忆。未知字段原样保留，因此下列可选字段之外的手改字段不会被清掉；但契约只定义这些。origin 只读（seed / player / imported）：只有 remember 工具写入的新条目标 player，控制台手工新增留空、缺省不写该键；读取容忍未知取值但不建议手写其它值。",
   "type": "object",
   "required": ["id", "content", "importance", "category", "created_at"],
   "properties": {

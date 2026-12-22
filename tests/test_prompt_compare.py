@@ -110,8 +110,7 @@ def test_aggregate_and_markdown_two_columns():
 
 def test_dry_run_needs_no_key(capsys, monkeypatch):
     """--dry：只打印请求数与长度差，不发请求、不看 key。"""
-    for name in ("NPC_API_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY", "ZHIPU_API_KEY"):
-        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("NPC_API_KEY", raising=False)
 
     code = pc.main(["--dry"])
     printed = capsys.readouterr().out

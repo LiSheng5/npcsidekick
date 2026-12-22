@@ -583,6 +583,15 @@ def test_run_remember_rejects_empty_content(tmp_store):
     assert memory.load_card("cang", store_dir=tmp_store) == []
 
 
+def test_run_remember_rejects_action_category(tmp_store):
+    """硬闸：remember 工具拒绝 category == "action"（旧版动作结果卡），不写卡。"""
+    res = tools.run_tool("remember", {"content": "完成: 面煮好了", "category": "action"},
+                         "cang", store_dir=tmp_store)
+    assert res.status == ToolResultStatus.ERROR
+    assert "action" in (res.error or "")
+    assert memory.load_card("cang", store_dir=tmp_store) == []
+
+
 def test_run_recall_returns_verbatim_sorted(tmp_store):
     memory.add_entry("cang", "今天天气不错", store_dir=tmp_store)
     e = memory.add_entry("cang", "锅里煮着面", importance=9, store_dir=tmp_store)

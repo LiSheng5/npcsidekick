@@ -121,7 +121,7 @@ def test_resolve_llm_config_unknown_model_needs_endpoint():
 
 def test_hint_list_is_actionable():
     hints = factory.hint_list(["NPC_API_KEY", "AGENT_MODEL"])
-    assert "NPC_API_KEY" in hints[0] and "DEEPSEEK_API_KEY" in hints[0]
+    assert hints[0] == "NPC_API_KEY"                       # 旧 key 变量名的别名已删除
     assert "AGENT_MODEL" in hints[1]
 
 
