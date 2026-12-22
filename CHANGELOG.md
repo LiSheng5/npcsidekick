@@ -33,7 +33,7 @@
 - **能力协商**：`/api/capabilities` 响应在原有 `ok` / `mod` / `actions` 基础上新增 `protocol_version` / `warnings`；
   随后第一批收紧移除 `legacy` 字段并改为严格校验（见下方「协议全面收紧」与 Removed）。
 - **动作参数工具定义**：`description` / `minimum` / `maximum` 现在会进入 LLM 工具定义（此前被静默忽略）；
-  参数级未知键与动作级未知字段先按原状放行/丢弃，随后第一批收紧改为直接 400（K5 关闭，见 Removed）。
+  参数级未知键与动作级未知字段先按原状放行/丢弃，随后第一批收紧改为直接 400（见 Removed）。
 - **`NPC_VALIDATE_ACTION_ARGS` 默认改为开**：缺必填 / 类型不符 / 不在枚举内 / 越出 `minimum` / `maximum` 的调用
   不再下发给 mod，回灌错误让模型重发；设为 `0` 可退回宽松转发（排障出口）。数值边界校验此前仅开关开启时生效。
 - **协议全面收紧（第一批）**：`/api/capabilities` 要求 `protocol_version` 必填且主版本兼容
@@ -53,7 +53,7 @@
   400 报错会点名 `actions[i]`、动作名、参数名（如 `params.dish`），并给出应改成的正确示例。
 - **旧 mod 兼容路径移除（第一批收紧）**：`/api/action_result` 不带 `call_id` 的 FIFO 兜底、`note` 字段与响应
   `entry: null`；`/api/capabilities` 的 `legacy` 字段与版本告警放行（`protocol_version_unparseable` /
-  `protocol_version_incompatible`）；动作级/参数级未知键的静默忽略与丢弃（已知差异 K5 关闭）。
+  `protocol_version_incompatible`）；动作级/参数级未知键的静默忽略与丢弃。
   见 [docs/compat-policy.md](docs/compat-policy.md) §4。
 
 ### Documentation
@@ -64,7 +64,7 @@
   [docs/compat-policy.md](docs/compat-policy.md) §4，同时把兼容状态表按「mod 旧写法（可随 mod 重写随时清理）」与
   「用户本地数据（保留兼容读取）」分组。
 - README 缩短为一屏半（它是什么 / 快速开始 / 文档索引）；全部原内部锚点链接已修复；
-  不一致处按「代码是真相」更新并在 [docs/design-notes.md](docs/design-notes.md#6-已知差异) 记录 K1–K6。
+  不一致处按「代码是真相」更新文档。
 
 ### 第二轮协议调整（2026-12-21）：运行时宽容、开发期严格
 
@@ -105,7 +105,7 @@
 - **文档与规范同步**：`docs/spec/protocol.md`、`docs/spec/vocab.md`、`docs/mod-guide.md`、`spec/README.md`、
   `spec/schemas/*.json`、`spec/examples/` 与实现同步；`execute_url` 写明只校验格式、可达性由 `mod_selftest` 检查；
   `scripts/mock_brain.py` 与真实大脑保持同口径；`docs/compat-policy.md` §3.1 / §4.1 / §5 记录本轮放宽行为与建议。
-- **后续事项**：`docs/design-notes.md` §7 记入本轮不做项（`array` / `object` 参数类型、NPC 自主事件与世界事件的事件归属
+- **后续事项**：`docs/design-notes.md` §6 记入本轮不做项（`array` / `object` 参数类型、NPC 自主事件与世界事件的事件归属
   `kind`、事件 `merge: false`、动作 `long_running` 提示、参数条件依赖），等第二个游戏适配后再评估。
 
 ## [1.0-draft] — 2026-12-22

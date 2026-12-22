@@ -18,7 +18,7 @@
 | `NPC_LLM_RETRY_DELAYS` | 每次补试前等待秒数 | `2,6` | 逗号分隔秒数；无条数上限；非法/解析不出任何数值 → 回落 `2,6` 并告警一次 |
 | `NPC_LLM_EXTRA_BODY` | 透传进请求体的 JSON 片段（各家方言自填） | 空 | JSON 对象文本；解析失败/非对象 → 告警并忽略；最后合并，可覆盖上面拼好的思考参数 |
 | `NPC_PROMPT_CACHE` | Prompt 缓存开关 | 开 | 布尔；开启时对不认缓存字段的端点会自动去掉标记重发一次（详见 §5） |
-| `NPC_PROMPT_CACHE_TTL` | Claude 缓存 TTL | 5 分钟 | `1h` / `1hour` / `3600`（大小写不敏感）→ 1 小时；其它值按 5 分钟处理（见已知差异 K2） |
+| `NPC_PROMPT_CACHE_TTL` | Claude 缓存 TTL | 5 分钟 | `1h` / `1hour` / `3600`（大小写不敏感）→ 1 小时；其它值按 5 分钟处理 |
 | `NPC_ADAPTER_HEARTBEAT_TIMEOUT` | 适配器心跳超时 | `60` | 秒 |
 | `NPC_EXECUTE_TIMEOUT` | 动作执行同步等待上限；动作级 `timeout_seconds` 超过它时按它钳制（并记日志） | `30` | 秒 |
 | `NPC_PENDING_TTL` | 待定动作存活上限 | `120` | 秒 |
@@ -138,8 +138,6 @@ NPC 陪伴场景的 system（角色卡 + 规矩）与工具定义逐回合完全
 > Claude 则是另一套要求：开思考又给工具时，tool_use 必须连着它自己的 thinking 块（含 signature）回传；
 > 块只在本进程内存着，取不到（进程重启/换实例）时该次请求就不开思考，避免 400。
 
-## 6. 已知配置差异（文档历史漂移记录）
+## 6. 补充说明
 
-- **K2**：旧 README 把 `NPC_PROMPT_CACHE_TTL` 写成只认 `1h`；代码实际认 `1h` / `1hour` / `3600`（`core/anthropic_provider.py`），
-  已在本文 §1 补全。记录见 [设计说明 · 已知差异](../design-notes.md#6-已知差异)。
 - `NPC_CONTEXT_WINDOW` 的页面/文件覆盖行为、`NPC_SUMMARY_RATIO` 的钳制告警属于运行时行为，不在环境变量表面文档中体现；本文已写明。

@@ -12,7 +12,7 @@
   - **适配器旧写法**（报到 / 对话 / 执行结果 / events 的请求与响应形态）：可随适配器重写随时清理，不受等待期约束；改了适配器就一起改大脑侧。
   - **用户本地数据**（角色卡、记忆卡、事件库等磁盘数据）：**保留兼容读取**，旧数据不迁移也能继续读；确需改格式时先提供迁移或保留旧格式读取路径。
 - 真正移除时仍按 [协议规范 §1.3](spec/protocol.md#13-什么算破坏性变更) 判断是否属于破坏性变更，并在 `CHANGELOG.md` 记 `Removed` / `Changed`；这里的「提升 MAJOR」只是版本标注规则，不附带等待期。
-- 文档写错但代码正确时，按「代码是真相」修正文档，不因文档错误改代码（误差条目见 [设计说明 · 已知差异](design-notes.md#6-已知差异)）。
+- 文档写错但代码正确时，按「代码是真相」修正文档，不因文档错误改代码。
 
 ## 2. 移除流程
 
@@ -87,7 +87,7 @@
 - **能力协商与动作回报收紧（第一批）**：同样由维护者主动移除、不设弃用期，与 mod 重写同步修改。
   - `/api/capabilities`：`protocol_version` 改为**必填**且主版本须兼容（缺省 / `null` / 解析不出 / 主版本不兼容 → 400）；
     `execute_url` 只接受不写或合法 `http(s)` URL（`null` / 空串 / 空白串 → 400）；动作级只允许
-    `name` / `description` / `params`（未知字段 → 400，已知差异 K5 随之关闭）；参数级只允许
+    `name` / `description` / `params`（未知字段 → 400）；参数级只允许
     `type` / `description` / `enum` / `minimum` / `maximum` / `optional`（未知键 → 400）；`params: null`、
     `type` 大小写/空白宽容、`type: null`、`description`/`enum`/`minimum`/`maximum`/`optional` 为 `null`
     全部改为 400；响应移除 `legacy` 字段（`warnings` 保留，当前恒为 `[]`）。

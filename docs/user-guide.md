@@ -132,7 +132,7 @@ uvicorn server:app --host 127.0.0.1 --port 8000
 | 聊天记录 | `GET/DELETE /api/npcs/{npc_id}/chat`、`POST /api/npcs/{npc_id}/chat/archive`、`GET /api/npcs/{npc_id}/chat/archives`、`GET /api/npcs/{npc_id}/chat/archives/{archive_id}`、`POST /api/npcs/{npc_id}/chat/archives/{archive_id}/restore`、`DELETE /api/npcs/{npc_id}/chat/archives/{archive_id}` |
 | 非契约游戏面辅助 | `POST /api/tts`、`POST /api/usage/reset`、`GET /api/state`、`GET /api/npcs`、`GET /api/events` |
 
-错误口径：控制台端点找不到资源（如缺角色卡）→ 404，请求体非法 → 400；游戏面端点缺角色卡 → 400（见 [设计说明 · 已知差异](design-notes.md#6-已知差异)）。
+错误口径：控制台端点找不到资源（如缺角色卡）→ 404，请求体非法 → 400；游戏面端点缺角色卡 → 400。
 
 ## 4. 日志与调试
 

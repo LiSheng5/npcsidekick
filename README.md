@@ -57,7 +57,7 @@ pytest          # 运行测试
 ### 参考
 
 - [配置参考（环境变量与关键开关）](docs/reference/config.md) —— 全量环境变量、思考档位映射、Prompt 缓存、开关行为
-- [设计说明、已知差异与后续](docs/design-notes.md) —— 设计取舍、上下文分层、trace、目录结构、K1–K6
+- [设计说明与后续](docs/design-notes.md) —— 设计取舍、上下文分层、trace、目录结构、测试与后续
 - [变更记录](CHANGELOG.md)
 
 ## License

@@ -1,6 +1,6 @@
-# 设计说明、已知差异与后续
+# 设计说明与后续
 
-> 记录**为什么这样设计**、**文档与代码曾有的差异**（已按「代码是真相」对齐并在正文标注）、以及**留给后续步骤的事项**。
+> 记录**为什么这样设计**、上下文与预算、回合 trace、目录结构、测试方式，以及留给后续的事项。
 > 规范条文见 [协议规范](spec/protocol.md)、[卡片规范](spec/cards.md)、[词表规范](spec/vocab.md)。
 
 ## 1. 设计决策
@@ -126,7 +126,7 @@ scripts/         工具与验证脚本（均不参与运行时）：
   mock_brain.py               不依赖 LLM 的最小大脑（适配器作者联调）
   adapter_selftest.py             适配器一致性自测（能力协商 / 动作执行 / 事件写入）
   manual_checks.py            手测：llm-down / disconnect / uncertain（真实 HTTP）
-  prompt_compare.py           提示词前后对比：v4 初版 4 条规矩 vs 现行 6 条
+  prompt_compare.py           提示词前后对比：初版 4 条规矩 vs 现行 6 条
   baseline_trace.py           基线采集：真实 key 跑受控会话，统计 trace 的 p50/p95
   fold_dryrun.py              老存档折叠干跑（复制 store 到临时目录，不联网、不动原档）
   verify_fast_ack_replay.py   快回复段（NPC_FAST_ACK）真实端点请求形状验证
@@ -150,9 +150,9 @@ pytest
 回合 trace、控制台 API、Claude 原生协议转换（消息/工具/思考块/流式事件，全零网络）、协议版本协商、参数归一与快照、
 角色卡元字段与记忆 origin、spec schema/示例校验、mock 大脑与适配器自测工具等。
 
-ADAPTER 侧离线测试（不依赖游戏运行时，位于**外部仓库** `D:\模拟人生4-NPC-AI-适配器`，不随本库提供）：
+适配器侧离线测试（不依赖游戏运行时，位于外部适配器仓库，不随本库提供）：
 `python test_player_events_offline.py` —— 覆盖事件开关、白名单映射、来源过滤、一次 SI 只报一次、纯 JSON 数据、
-events → talk 串行，以及阶段 4 的 by_player 事件与保守目击者。
+events → talk 串行，以及 by_player 事件与保守目击者。
 
 手测脚本（真实 HTTP、可打印可直接贴回来的 JSON 汇总）：
 
@@ -165,34 +165,11 @@ python scripts/mock_brain.py --port 8765              # 最小大脑（联调 / 
 python scripts/adapter_selftest.py --help                 # 适配器一致性自测
 ```
 
-## 6. 已知差异
+## 6. 后续
 
-以下是开工前逐文件核对得出的「旧 README / 旧说明 vs 代码」不一致清单（开工基线 `master @ ec57292`）。
-T6 拆分时按「**代码是真相**」把文档改成代码口径并在对应规范里写明；仍保留记录以便追溯。
+以下事项暂不实现，等第二个游戏适配后再评估。
 
-| # | 差异 | 证据（文件:行） | 现状 / 处置 |
-|---|---|---|---|
-| K1 | **npc_id 字符集**：旧文档写「字母（含大写）/数字/下划线/点/连字符」，代码 `^[\w.-]{1,64}$` 带 `re.UNICODE`，**中文 id 放行**（注释明写「中文 id 也要放行」）；前端提示也写「字母（含中文）」 | `core/paths.py:19`、`personas/_角色卡说明.md`、`console_api.py:60`、`web/console/pages/personas.js:20` | **已按代码口径写入文档**：[卡片规范 §0](spec/cards.md#0-标识符规则npc_id--save_id)、[创作者指南](creator-guide.md) 已写明中文/Unicode 口径与 `_` 前缀规则 |
-| K2 | **`NPC_PROMPT_CACHE_TTL`**：旧 README 只写 `1h`，代码还认 `1hour` / `3600` | `core/anthropic_provider.py:885` | **已补全**于 [配置参考 §1](reference/config.md#1-环境变量全表) |
-| K3 | **记忆条目字段**：旧 README 写死 `{id, content, importance, category, created_at}`；实际 `_normalize_entry` **保留一切未知字段**、只丢 `pinned`（这是 T3 能安全加 `origin` 的前提） | `memory.py:182` 起（`_normalize_entry`） | **已写明**于 [卡片规范 §2.1](spec/cards.md#21-条目字段)「未知字段原样保留」 |
-| K4 | 旧 README 目录结构里 `core/` 只列 2 个文件，实际 19 个（`vendor.py` / `usage_ledger.py` / `paths.py` / `personas.py` / `tokens.py` 等未提） | 旧 `README.md` 目录结构节 | **已补全**于本文 §4 目录结构 |
-| K5 | `/api/capabilities` 会把动作**重建**成 `{name, description, params}`，适配器声明的其它动作级字段**被静默丢弃**（参数级未知键也忽略） | `server.py` capabilities 的 `clean.append(...)`（基线 `server.py:328`） | **已处置（第二轮改为忽略 + 告警）**：第一批收紧曾改为 400；第二轮按「运行时宽容、开发期严格」改为忽略并在响应 `warnings` 告警 `unknown_key`（`x-` 静默），见 [协议规范 §2.1](spec/protocol.md#21-能力协商) 与 [兼容策略 §4.1](compat-policy.md#41-第二轮协议调整被放宽的行为运行时宽容开发期严格) |
-| K6 | 「缺角色卡 → 400」只在游戏面成立；控制台对缺卡回 404（坏了回 400），两套口径旧文档未区分 | 游戏面 `server.py` `load_persona`（基线 `:100-112`） vs 控制台 `console_api.py` `read_persona`（基线 `:98`） | **已分别写明**：[协议规范 §3.2](spec/protocol.md#32-对话端点-post-apitalk)（400 JSON）与 [使用指南 §3](user-guide.md#3-控制台端点调试面不属于适配器契约)（404/400） |
-
-> 另注：动作参数的老字符串写法与 `desc` 别名均已由维护者主动移除（T2 修订；无固定保留期）：报到时只认标准写法
-> `description` 与对象参数，`desc` 或字符串直接 400。当前文档与 `spec/schemas` 均按此现状描述，兼容状态见 [兼容策略](compat-policy.md)。
-> 这是维护者主动移除，不属于「兼容保留」项；取舍理由：后续直接重写适配器，无需为旧写法维持兼容路径。
-> 角色卡、记忆卡等用户本地数据仍保留兼容读取，见 [兼容策略](compat-policy.md)。
-> 能力协商与动作回报的第一批收紧（`protocol_version` 必填、`execute_url`/参数/动作字段严格校验、
-> `call_id` 必填、移除 `note` / `entry` / `legacy` / FIFO 兜底）同属维护者主动移除，清单与取舍理由见
-> [兼容策略 §4](compat-policy.md#4-已发生的移除记录)。
-> 第二轮协议调整（版本仍 `1.0-draft`）把「未知键 400、可选字段 `null` 400、`label` 超长 400」等改为
-> 运行时忽略 / 视为未提供 / 截断并写进响应 `warnings`（`adapter_selftest` 默认把非空 `warnings` 当失败），
-> 另新增事件 `phase`、参数关键字与动作 `timeout_seconds`；见 [兼容策略 §4.1](compat-policy.md#41-第二轮协议调整被放宽的行为运行时宽容开发期严格)。
-
-## 7. 后续（本步骤明确不做）
-
-看到以下相关想法只记这里，**不在第一步实现**：
+**平台与生态**
 
 - 注册表 / 索引仓库（包发现、版本索引、评分等）；
 - 网站（展示页、文档站、在线安装）；
@@ -201,9 +178,9 @@ T6 拆分时按「**代码是真相**」把文档改成代码口径并在对应�
 - 动作权限模型（哪些动作允许被调用、玩家授权等细粒度控制）；
 - 新增扩展点（新的 provider 能力、外部工具协议、插件机制）；
 - 适配新游戏（除 Sims 4 外的接入）；
-- 规范英文优先版本（当前为中文正文 + 英文标识符，Q5 已定）。
+- 规范英文优先版本（当前为中文正文 + 英文标识符）。
 
-第二轮协议调整明确记入后续、等第二个游戏适配后再评估的事项：
+**协议能力**
 
 - `array` / `object` 参数类型（以及联合类型、条件依赖）；
 - NPC 自主事件与世界事件的事件归属（`kind` 扩展）；
