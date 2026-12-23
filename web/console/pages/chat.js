@@ -11,7 +11,8 @@ async function renderChat(view) {
   const threshold = (s.summary_ratio != null && s.summary_keep_recent != null)
     ? `提示用到上下文窗口 ${Math.round(s.summary_ratio * 100)}% 时旧轮次被压成摘要（保留最近 ${s.summary_keep_recent} 轮）`
     : '提示超压缩阈值时旧轮次被压成摘要（阈值见 /api/state）'
-  view.replaceChildren(pageHead('聊天记录', `store/{id}_chat.jsonl —— 逐轮追加；${threshold}`))
+  view.replaceChildren(pageHead('聊天记录', '查看、归档或删除和 NPC 的对话',
+    `store/{id}_chat.jsonl —— 逐轮追加；${threshold}`))
 
   const box = h('div', { class: 'chat-section' }, stateBlock('', '加载中…'))
   const archivesHost = h('div', { class: 'archive-section' })

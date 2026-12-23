@@ -35,7 +35,8 @@ const ORIGIN_TEXT = {
 }
 
 async function renderModel(view) {
-  view.replaceChildren(pageHead('模型', '厂商直连 / 自定义端点（含 OpenRouter 等第三方网关）→ 填 key → 自动拉模型列表选模型；改完立即生效，并记进 store/llm_config.json'))
+  view.replaceChildren(pageHead('模型', '选厂商、填 Key、挑一个模型，保存后立即生效',
+    '厂商直连 / 自定义端点（含 OpenRouter 等第三方网关）→ 填 key → 自动拉模型列表选模型；改完立即生效，并记进 store/llm_config.json'))
   const box = h('div', { class: 'mem-list' }, stateBlock('', '加载中…'))
   view.append(box)
 
@@ -389,6 +390,42 @@ async function renderModel(view) {
     }, '清除失败')
   }
 
+  // 表单是否有未保存的修改 —— 测试只测「已保存的配置」，草稿没保存就先提示
+  const isDirty = () => {
+    const curBase = normUrl(mode === 'preset' && vendors.length ? vendorSel.value : base.value)
+    return !!apiKey.value.trim()
+      || currentModel() !== (cur.model || '')
+      || curBase !== normUrl(cur.base_url)
+      || effort.value !== (cur.reasoning_effort || '')
+      || noThink.checked !== !!cur.thinking_unsupported
+      || win.value.trim() !== (cur.context_window != null ? String(cur.context_window) : '')
+  }
+
+  const testResult = h('div', { class: 'test-result' })
+  const testBtn = h('button', { class: 'btn', icon: 'send', text: '发一句测试', onclick: () => runTest() })
+  async function runTest() {
+    if (isDirty()) {
+      testResult.replaceChildren(banner('表单有未保存的修改 —— 先点「保存并应用」，再发测试', 'warn'))
+      return
+    }
+    testBtn.disabled = true
+    testResult.replaceChildren(h('p', { class: 'hint', text: '正在用已保存的配置发一句测试…' }))
+    try {
+      const res = await api('/api/llm/test', { method: 'POST' })
+      if (res.ok) {
+        testResult.replaceChildren(banner(
+          `测试成功（${res.elapsed_ms} ms）${res.reply ? `：模型回复「${res.reply}」` : '：模型已响应'}`, 'ok'))
+      } else {
+        testResult.replaceChildren(banner(
+          `测试失败（${res.elapsed_ms} ms）：${res.error || '未知错误'}`, 'error'))
+      }
+    } catch (e) {
+      testResult.replaceChildren(banner(`测试请求失败：${e.message}`, 'error'))
+    } finally {
+      testBtn.disabled = false
+    }
+  }
+
   syncMode()
   renderModelPicker([])   // 先把手输框填上已配的模型名；拉到列表后再换成下拉
   lookupCard(draft.model) // 已有配置的话，进页面就看到它的档案卡
@@ -420,7 +457,9 @@ async function renderModel(view) {
         : [h('p', { class: 'hint', text: '填了 key 就是明文存盘（store/ 不进仓库，但本机能读到）；更安全的是留空、用环境变量 NPC_API_KEY。' })]),
       h('div', { class: 'filter-row' },
         h('button', { class: 'btn primary', icon: 'check', text: '保存并应用', onclick: apply }),
-        h('button', { class: 'btn', icon: 'rotate', text: '恢复环境变量默认', onclick: reset }))),
+        testBtn,
+        h('button', { class: 'btn', icon: 'rotate', text: '恢复环境变量默认', onclick: reset })),
+      testResult),
     foldCard('高级选项',
       h('label', { class: 'filter-row' }, h('span', { class: 'hint flabel', text: '深度思考：' }), effort),
       h('p', { class: 'hint', text: '建议：对话推荐 off 或 low —— 档位玩家自选，不做自动切换' }),

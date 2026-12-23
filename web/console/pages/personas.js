@@ -78,7 +78,8 @@ function personaMetaPanel() {
 }
 
 async function renderPersonas(view) {
-  view.replaceChildren(pageHead('角色卡', 'personas/{id}.json —— 一张卡一个 NPC；改完保存即生效（示例：personas/_模板.json）'))
+  view.replaceChildren(pageHead('角色卡', '创建和修改 NPC 的人设',
+    'personas/{id}.json —— 一张卡一个 NPC；改完保存即生效（示例：personas/_模板.json）'))
   const box = h('div', { class: 'mem-list' }, stateBlock('', '加载中…'))
   const newId = h('input', { class: 'input narrow', placeholder: '新 NPC id，如 cang' })
 

@@ -3,7 +3,8 @@
 // ── 页面：适配器 / 能力清单 ──────────────────────────────────
 
 async function renderAdapters(view) {
-  view.replaceChildren(pageHead('适配器 / 能力清单', '白名单即唯一闸门：只有这里声明过、且给了执行接口的动作，大脑才可能调用'))
+  view.replaceChildren(pageHead('适配器 / 能力清单', '查看游戏是否连上，以及 NPC 能做哪些动作',
+    '白名单即唯一闸门：只有这里声明过、且给了执行接口的动作，大脑才可能调用'))
   const box = h('div', { class: 'mem-list' }, stateBlock('', '加载中…'))
   view.append(box)
 

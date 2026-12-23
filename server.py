@@ -57,6 +57,7 @@ from core.llm_runtime import (
     reasoning_effort,
     reset_llm_settings,
     short_err,
+    test_llm_connection,
 )
 from core.logging_config import log
 from core.paths import Paths, default_paths, valid_npc_id
@@ -748,6 +749,7 @@ def create_app(llm_client: Optional[LLMClient] = None,
             "reset": lambda: reset_llm_settings(llm_holder, store_dir=ctx.store_dir),
             "models": lambda base_url, api_key: list_remote_models(
                 base_url=base_url, api_key=api_key, store_dir=ctx.store_dir),
+            "test": lambda: test_llm_connection(store_dir=ctx.store_dir),
             "catalog": lambda q, provider, limit: model_catalog.search(
                 q, store_dir=ctx.store_dir, limit=limit, provider=provider),
             "catalog_match": lambda name: model_catalog.best_match(

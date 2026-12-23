@@ -59,6 +59,7 @@ async function renderPlay(view) {
   }
 
   const head = pageHead('试对话（独立窗口）',
+    '在这里和 NPC 聊几句，记录与正式聊天分开',
     'POST /api/talk 真流式（delta / action / audio / done）；试对话单独存 store/{id}_play_chat.jsonl，不混入主「聊天记录」；动作由大脑同步调适配器执行（结果不写记忆卡，只回到本轮上下文）',
     h('button', { class: 'btn', icon: 'eraser', text: '清屏', onclick: () => { clearPlay() } }))
   head.classList.add('play-head')

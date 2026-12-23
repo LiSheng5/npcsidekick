@@ -193,6 +193,15 @@ def _routes_llm(router: APIRouter, ctx: _ConsoleCtx) -> None:
         """清掉页面设置与落盘文件，回到环境变量那一层。"""
         return ctx.llm_api["reset"]()
 
+    @router.post("/llm/test")
+    async def post_llm_test():
+        """用当前已保存的配置发一次最小对话请求（不写聊天记录 / 记忆，不走兜底回复）。
+
+        失败也回 200 + ok=False + 脱敏截断后的 error：这是页面上的连通性测试，
+        不是故障路径；超时与脱敏都在注入的测试函数里处理。
+        """
+        return await asyncio.to_thread(ctx.llm_api["test"])
+
     @router.post("/llm/models")
     async def post_llm_models(request: Request):
         """拉远端模型列表（页面连上就自动拉，下拉选模型）。
@@ -653,14 +662,15 @@ def build_router(persona_dir: Path,
     registry = server 的 Registry（能力清单 + 心跳）；给了才挂 GET /api/capabilities。
     avatar_dir = 头像存放目录（server 里静态挂在 /avatars）；None 表示不启用头像。
     store_dir = 记忆卡/聊天记录的运行时数据目录（None = 工程默认 store/）。
-    llm_api = 模型设置 / 目录的回调字典 {status, apply, reset, models, catalog,
-    catalog_match, catalog_status, catalog_refresh}；给了才挂 `_routes_llm` 里的 6 个端点
-    （GET/PUT/DELETE /api/llm、POST /api/llm/models、GET /api/llm/catalog、
+    llm_api = 模型设置 / 目录的回调字典 {status, apply, reset, models, test, catalog,
+    catalog_match, catalog_status, catalog_refresh}；给了才挂 `_routes_llm` 里的 7 个端点
+    （GET/PUT/DELETE /api/llm、POST /api/llm/test、POST /api/llm/models、GET /api/llm/catalog、
     POST /api/llm/catalog/refresh）。
     可改字段：model / base_url / api_key / reasoning_effort / thinking_unsupported / context_window；
     其中 api_key **明文落 store/llm_config.json**（页面已带醒目提示），接口永远只回掩码。
     token / authorization / secret / password 这类字段一律 400。
     models(base_url, api_key) = 拉远端 /models 模型列表（POST /api/llm/models，供页面下拉选模型）；
+    test() = 用当前已保存配置发一次最小对话请求（POST /api/llm/test，不写聊天记录/记忆）；
     catalog / catalog_match / catalog_status / catalog_refresh = 本地模型目录的搜索 / 匹配 / 状态 / 刷新。
 
     端点本体按资源分组在 `_routes_*` 工厂（见上），这里只做装配。

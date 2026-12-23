@@ -7,7 +7,7 @@
 | 资源 | 端点 |
 |---|---|
 | 能力清单 | `GET /api/capabilities` |
-| 模型设置 | `GET /api/llm`、`PUT /api/llm`、`DELETE /api/llm`、`POST /api/llm/models`、`GET /api/llm/catalog`、`POST /api/llm/catalog/refresh` |
+| 模型设置 | `GET /api/llm`、`PUT /api/llm`、`DELETE /api/llm`、`POST /api/llm/test`、`POST /api/llm/models`、`GET /api/llm/catalog`、`POST /api/llm/catalog/refresh` |
 | 角色卡 | `GET /api/personas`、`GET /api/personas/{npc_id}`、`PUT /api/personas/{npc_id}`、`DELETE /api/personas/{npc_id}` |
 | 关系网与头像 | `GET /api/relationships`、`POST /api/npcs/{npc_id}/avatar`、`DELETE /api/npcs/{npc_id}/avatar` |
 | 记忆 | `GET/POST /api/npcs/{npc_id}/memory`、`PUT/DELETE /api/npcs/{npc_id}/memory/{entry_id}` |
@@ -23,6 +23,7 @@
 | `GET /api/llm/catalog?q=&provider=&limit=` | 搜本地目录（返回 `models` + 精确匹配的 `match` + 目录状态），不联网不花钱 |
 | `POST /api/llm/catalog/refresh` | 重新拉一次目录（联网），失败返回 `ok:false` 但不影响服务 |
 | `GET /api/llm` | 状态里多 `vendors`（厂商直连下拉清单） |
+| `POST /api/llm/test` | 用当前已保存的配置发一次最小对话请求；返回 `{ok, elapsed_ms, model, reply, error}`。失败也回 200 + `ok:false`，`error` 已脱敏截断（不含 key）；不写聊天记录和记忆，不走兜底回复；超时约 20 秒；产生的用量记入账本（`purpose="llm_test"`） |
 
 > 与 `POST /api/llm/models` 的区别：那个是问**你的端点**有哪些模型（要 key，可能 404）；这个查**本地目录**里模型的底细（不要 key）。
 

@@ -79,7 +79,8 @@ function tightViewBox(nodes, pos, pad = 80) {
 }
 
 async function renderGraph(view) {
-  view.replaceChildren(pageHead('关系网', 'personas/*.json 的 relations 字段（制作者手填）—— 没填就显示空态，大脑不编造关系'))
+  view.replaceChildren(pageHead('关系网', '查看角色卡里填写的人物关系',
+    'personas/*.json 的 relations 字段（制作者手填）—— 没填就显示空态，大脑不编造关系'))
   const box = h('div', { class: 'graph-slot' }, stateBlock('', '加载中…'))
   view.append(box)
   let data

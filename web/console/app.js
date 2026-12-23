@@ -81,7 +81,7 @@ async function route() {
     }
   } catch (e) {
     if (seq !== routeSeq) return
-    view.replaceChildren(pageHead(page.label, '出错了'), banner(e.message, 'error'))
+    view.replaceChildren(pageHead(page.label, '出错了', ''), banner(e.message, 'error'))
   }
 }
 

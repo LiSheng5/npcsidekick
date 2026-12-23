@@ -5,7 +5,8 @@ function impClass(n) { return n >= 8 ? 'imp hi' : n >= 5 ? 'imp mid' : 'imp lo' 
 // ── 页面：记忆卡 ──────────────────────────────────────────
 
 async function renderMemory(view) {
-  view.replaceChildren(pageHead('记忆卡', 'store/{id}_memory.json —— 「人工手改」的界面（条目级增删改在这）'))
+  view.replaceChildren(pageHead('记忆卡', '查看和手动修改 NPC 记住的事',
+    'store/{id}_memory.json —— 「人工手改」的界面（条目级增删改在这）'))
   const box = h('div', { class: 'mem-list' }, stateBlock('', '加载中…'))
   const picker = h('div', { class: 'filter-row' },
     h('label', { class: 'hint', for: 'npc-pick', text: 'NPC：' }),

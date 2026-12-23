@@ -789,3 +789,233 @@ def test_console_route_llm_models_soft_failure(make_app_client, monkeypatch):
     assert res.status_code == 200
     data = res.json()
     assert data["ok"] is False and "模型名" in data["error"]
+
+
+# ── 模型页「发一句测试」（POST /api/llm/test，全零外网）──────────
+
+_READY_STATUS = {
+    "ready": True, "model": "m-test", "base_url": "http://gw/v1",
+    "missing": [], "source": "configured",
+}
+
+
+def _patch_ready_llm(monkeypatch, secret="sk-test-123456"):
+    from core import llm_runtime
+
+    monkeypatch.setattr(llm_runtime, "llm_config_status",
+                        lambda store_dir=None: dict(_READY_STATUS))
+    monkeypatch.setattr(llm_runtime, "effective_api_key",
+                        lambda store_dir=None: secret)
+
+
+class _BoomProvider:
+    model_name = "m-test"
+
+    def __init__(self, secret):
+        self.secret = secret
+
+    def chat(self, *a, **kw):
+        raise RuntimeError(f"401 Unauthorized: incorrect api key {self.secret} provided")
+
+    def close(self):
+        return None
+
+
+def test_console_route_llm_test_success(make_app_client, tmp_store, monkeypatch, make_provider):
+    """成功：返回 ok / 耗时 / 回复；不写聊天记录与记忆，用量照常记入账本。"""
+    from core import usage_ledger
+
+    _patch_ready_llm(monkeypatch)
+    provider = make_provider(turns=[{"text": "pong",
+                                     "usage": {"prompt_tokens": 7, "completion_tokens": 2}}])
+    monkeypatch.setattr("core.factory.create_provider", lambda **kw: provider)
+    client = make_app_client()
+    res = client.post("/api/llm/test")
+    assert res.status_code == 200
+    data = res.json()
+    assert data["ok"] is True
+    assert data["reply"] == "pong"
+    assert data["error"] is None
+    assert isinstance(data["elapsed_ms"], int) and data["elapsed_ms"] >= 0
+    assert provider.chat_calls and provider.chat_calls[0]["tools"] is None
+    assert not list(tmp_store.glob("*chat*"))
+    assert not list(tmp_store.glob("*memory*"))
+    lines = (tmp_store / usage_ledger.LEDGER_NAME).read_text("utf-8").strip().splitlines()
+    assert len(lines) == 1
+    assert json.loads(lines[0])["purpose"] == "llm_test"
+
+
+def test_console_route_llm_test_key_error_scrubbed(make_app_client, tmp_store, monkeypatch):
+    """key 错误：200 + ok=False，错误信息脱敏截断，不含 key 原文。"""
+    secret = "sk-super-secret-123456"
+    _patch_ready_llm(monkeypatch, secret=secret)
+    monkeypatch.setattr("core.factory.create_provider",
+                        lambda **kw: _BoomProvider(secret))
+    client = make_app_client()
+    res = client.post("/api/llm/test")
+    assert res.status_code == 200
+    data = res.json()
+    assert data["ok"] is False
+    assert isinstance(data["elapsed_ms"], int) and data["elapsed_ms"] >= 0
+    assert secret not in data["error"]
+    assert "401" in data["error"]
+    assert len(data["error"]) <= 240
+
+
+def test_console_route_llm_test_unconfigured(make_app_client, tmp_store, monkeypatch):
+    """未配置：不创建客户端、不联网，直接回缺项（中文名，不暴露变量名）。"""
+    from core import llm_runtime
+
+    monkeypatch.setattr(llm_runtime, "llm_config_status", lambda store_dir=None: {
+        "ready": False, "model": None, "base_url": None, "source": "",
+        "missing": ["NPC_API_KEY", "AGENT_MODEL", "NPC_BASE_URL"],
+    })
+    monkeypatch.setattr("core.factory.create_provider",
+                        lambda **kw: (_ for _ in ()).throw(AssertionError("不该创建客户端")))
+    client = make_app_client()
+    res = client.post("/api/llm/test")
+    assert res.status_code == 200
+    data = res.json()
+    assert data["ok"] is False
+    for label in ("API Key", "模型", "端点"):
+        assert label in data["error"]
+    assert "NPC_API_KEY" not in data["error"]
+
+
+def test_llm_test_timeout(tmp_store, monkeypatch):
+    """超时：不依赖 provider 的 60s 默认值，按传入 timeout 返回失败。"""
+    import time as _time
+
+    from core import llm_runtime
+
+    _patch_ready_llm(monkeypatch)
+
+    class _SlowProvider:
+        model_name = "m-test"
+
+        def chat(self, *a, **kw):
+            _time.sleep(0.3)
+            raise AssertionError("不该等到这里")
+
+        def close(self):
+            return None
+
+    monkeypatch.setattr("core.factory.create_provider", lambda **kw: _SlowProvider())
+    res = llm_runtime.test_llm_connection(store_dir=tmp_store, timeout=0.05)
+    assert res["ok"] is False
+    assert "超时" in res["error"]
+
+
+# ── 模型页「发一句测试」（POST /api/llm/test，全零外网）──────────
+
+_READY_STATUS = {
+    "ready": True, "model": "m-test", "base_url": "http://gw/v1",
+    "missing": [], "source": "configured",
+}
+
+
+def _patch_ready_llm(monkeypatch, secret="sk-test-123456"):
+    from core import llm_runtime
+
+    monkeypatch.setattr(llm_runtime, "llm_config_status",
+                        lambda store_dir=None: dict(_READY_STATUS))
+    monkeypatch.setattr(llm_runtime, "effective_api_key",
+                        lambda store_dir=None: secret)
+
+
+class _BoomProvider:
+    model_name = "m-test"
+
+    def __init__(self, secret):
+        self.secret = secret
+
+    def chat(self, *a, **kw):
+        raise RuntimeError(f"401 Unauthorized: incorrect api key {self.secret} provided")
+
+    def close(self):
+        return None
+
+
+def test_console_route_llm_test_success(make_app_client, tmp_store, monkeypatch, make_provider):
+    """成功：返回 ok / 耗时 / 回复；不写聊天记录与记忆，用量照常记入账本。"""
+    from core import usage_ledger
+
+    _patch_ready_llm(monkeypatch)
+    provider = make_provider(turns=[{"text": "pong",
+                                     "usage": {"prompt_tokens": 7, "completion_tokens": 2}}])
+    monkeypatch.setattr("core.factory.create_provider", lambda **kw: provider)
+    client = make_app_client()
+    res = client.post("/api/llm/test")
+    assert res.status_code == 200
+    data = res.json()
+    assert data["ok"] is True
+    assert data["reply"] == "pong"
+    assert data["error"] is None
+    assert isinstance(data["elapsed_ms"], int) and data["elapsed_ms"] >= 0
+    assert provider.chat_calls and provider.chat_calls[0]["tools"] is None
+    assert not list(tmp_store.glob("*chat*"))
+    assert not list(tmp_store.glob("*memory*"))
+    lines = (tmp_store / usage_ledger.LEDGER_NAME).read_text("utf-8").strip().splitlines()
+    assert len(lines) == 1
+    assert json.loads(lines[0])["purpose"] == "llm_test"
+
+
+def test_console_route_llm_test_key_error_scrubbed(make_app_client, tmp_store, monkeypatch):
+    """key 错误：200 + ok=False，错误信息脱敏截断，不含 key 原文。"""
+    secret = "sk-super-secret-123456"
+    _patch_ready_llm(monkeypatch, secret=secret)
+    monkeypatch.setattr("core.factory.create_provider",
+                        lambda **kw: _BoomProvider(secret))
+    client = make_app_client()
+    res = client.post("/api/llm/test")
+    assert res.status_code == 200
+    data = res.json()
+    assert data["ok"] is False
+    assert isinstance(data["elapsed_ms"], int) and data["elapsed_ms"] >= 0
+    assert secret not in data["error"]
+    assert "401" in data["error"]
+    assert len(data["error"]) <= 240
+
+
+def test_console_route_llm_test_unconfigured(make_app_client, tmp_store, monkeypatch):
+    """未配置：不创建客户端、不联网，直接回缺项（中文名，不暴露变量名）。"""
+    from core import llm_runtime
+
+    monkeypatch.setattr(llm_runtime, "llm_config_status", lambda store_dir=None: {
+        "ready": False, "model": None, "base_url": None, "source": "",
+        "missing": ["NPC_API_KEY", "AGENT_MODEL", "NPC_BASE_URL"],
+    })
+    monkeypatch.setattr("core.factory.create_provider",
+                        lambda **kw: (_ for _ in ()).throw(AssertionError("不该创建客户端")))
+    client = make_app_client()
+    res = client.post("/api/llm/test")
+    assert res.status_code == 200
+    data = res.json()
+    assert data["ok"] is False
+    for label in ("API Key", "模型", "端点"):
+        assert label in data["error"]
+    assert "NPC_API_KEY" not in data["error"]
+
+
+def test_llm_test_timeout(tmp_store, monkeypatch):
+    """超时：不依赖 provider 的 60s 默认值，按传入 timeout 返回失败。"""
+    import time as _time
+
+    from core import llm_runtime
+
+    _patch_ready_llm(monkeypatch)
+
+    class _SlowProvider:
+        model_name = "m-test"
+
+        def chat(self, *a, **kw):
+            _time.sleep(0.3)
+            raise AssertionError("不该等到这里")
+
+        def close(self):
+            return None
+
+    monkeypatch.setattr("core.factory.create_provider", lambda **kw: _SlowProvider())
+    res = llm_runtime.test_llm_connection(store_dir=tmp_store, timeout=0.05)
+    assert res["ok"] is False
+    assert "超时" in res["error"]

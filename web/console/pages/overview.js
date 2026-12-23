@@ -3,7 +3,7 @@
 // ── 页面：总览 ────────────────────────────────────────────
 
 async function renderOverview(view) {
-  view.replaceChildren(pageHead('总览', '服务器概况、NPC 与记忆/聊天体量'))
+  view.replaceChildren(pageHead('总览', '用量、花费和运行状态', '服务器概况、NPC 与记忆/聊天体量'))
   const box = h('div', { class: 'mem-list' }, stateBlock('', '加载中…'))
   view.append(box)
   try {

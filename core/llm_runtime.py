@@ -17,6 +17,9 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import time
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeoutError
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -482,6 +485,101 @@ def list_remote_models(base_url: str = "", api_key: str = "",
                 "error": "端点回了 200 但没解析出模型 —— 手动填模型名就行"}
     log.info("llm_models_listed", base_url=url, count=len(models))
     return {"ok": True, "models": models, "count": len(models), "error": None}
+
+
+# ── 模型页「发一句测试」（POST /api/llm/test）──────────────
+
+LLM_TEST_TIMEOUT_S = 20.0
+_MISSING_LABELS = {"NPC_API_KEY": "API Key", "AGENT_MODEL": "模型", "NPC_BASE_URL": "端点"}
+
+
+def _test_error_text(exc: BaseException, store_dir: Optional[Path] = None,
+                     limit: int = 240) -> str:
+    """测试报错 → 脱敏（连短 key 也不留原文）并截断。"""
+    text = scrub(str(exc), store_dir=store_dir)
+    key = effective_api_key(store_dir=store_dir)
+    if key and key in text:
+        text = text.replace(key, mask_secret(key))
+    text = text.strip()
+    return (text or type(exc).__name__)[:limit]
+
+
+def test_llm_connection(store_dir: Optional[Path] = None,
+                        timeout: float = LLM_TEST_TIMEOUT_S) -> Dict[str, Any]:
+    """用当前已保存的配置发一次最小对话请求（不写聊天记录 / 记忆，不走兜底回复）。
+
+    成功：`{ok: true, elapsed_ms, model, reply, error: null}`；失败：`{ok: false, ...}`，
+    error 已脱敏截断、不含 key。调用产生的用量照常记账（purpose="llm_test"）。
+    超时由这里的线程等待兜底，不依赖 provider 的 60s 默认值。
+    """
+    status = llm_config_status(store_dir=store_dir)
+    model = str(status.get("model") or "")
+    if not status.get("ready"):
+        missing = "、".join(_MISSING_LABELS.get(m, m) for m in (status.get("missing") or []))
+        return {"ok": False, "elapsed_ms": 0, "model": model, "reply": "",
+                "error": f"还没配齐模型配置：缺 {missing or '配置'}"}
+
+    from core import config
+    from core.factory import create_provider
+
+    started = time.perf_counter()
+    client: Optional[LLMClient] = None
+    try:
+        provider = create_provider(
+            api_key=effective_api_key(store_dir=store_dir),
+            model_name=model,
+            base_url=status.get("base_url") or "",
+            temperature=config.temperature(),
+            max_tokens=config.max_tokens(),
+        )
+        client = LLMClient(provider=provider)
+    except Exception as exc:
+        return {"ok": False, "elapsed_ms": round((time.perf_counter() - started) * 1000),
+                "model": model, "reply": "",
+                "error": _test_error_text(exc, store_dir=store_dir)}
+
+    def _run():
+        return client.chat(
+            [{"role": "user", "content": "ping"}],
+            max_tokens=16,
+            reasoning_effort=thinking_effort(store_dir=store_dir),
+        )
+
+    pool = ThreadPoolExecutor(max_workers=1)
+    completed = False
+    try:
+        try:
+            resp = pool.submit(_run).result(timeout=timeout)
+            completed = True
+        except FutureTimeoutError:
+            return {"ok": False, "elapsed_ms": round((time.perf_counter() - started) * 1000),
+                    "model": model, "reply": "",
+                    "error": f"请求超时（{timeout:g} 秒内没有响应）"}
+        except Exception as exc:
+            return {"ok": False, "elapsed_ms": round((time.perf_counter() - started) * 1000),
+                    "model": model, "reply": "",
+                    "error": _test_error_text(exc, store_dir=store_dir)}
+    finally:
+        pool.shutdown(wait=False)
+        if completed and client is not None:
+            try:
+                client.close()
+            except Exception:
+                pass
+
+    elapsed_ms = round((time.perf_counter() - started) * 1000)
+    reply = str(getattr(resp, "content", "") or "").strip()
+    try:
+        from core import usage_ledger
+        from core.types import Usage
+
+        usage_ledger.record(Usage.from_any(getattr(resp, "usage", None)),
+                            getattr(client, "model", "") or model,
+                            purpose="llm_test", store_dir=store_dir)
+    except Exception as exc:
+        log.warning("llm_test_usage_record_failed", error=short_err(exc, store_dir=store_dir))
+    return {"ok": True, "elapsed_ms": elapsed_ms, "model": model,
+            "reply": reply[:120], "error": None}
 
 
 def rebuild_llm(holder: Dict[str, Any], store_dir: Optional[Path] = None) -> None:

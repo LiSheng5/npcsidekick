@@ -253,9 +253,12 @@ function refreshBtn() {
   return h('button', { class: 'btn', icon: 'refresh', text: '刷新', onclick: () => route() })
 }
 
-function pageHead(title, desc, ...right) {
+/** 页头：一句话副标题（这页能做什么）；文件路径、接口名这类开发信息放标题悬停提示（tip）。 */
+function pageHead(title, desc, tip, ...right) {
   return h('div', { class: 'page-head' },
-    h('div', { class: 'page-title' }, h('h1', { text: title }), h('p', { text: desc })),
+    h('div', { class: 'page-title' },
+      h('h1', { text: title, title: tip || null }),
+      h('p', { text: desc })),
     ...right, refreshBtn())
 }
 
