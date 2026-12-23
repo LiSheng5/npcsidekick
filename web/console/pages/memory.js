@@ -32,7 +32,7 @@ async function loadMemory(box, npcId) {
           onclick: async () => {
             const contentEl = $('#mem-content', box)
             if (!contentEl.value.trim()) {
-              bannerFlash(box, '请先填写内容', 'error')
+              toast('请先填写内容', 'error')
               contentEl.focus()
               return
             }
@@ -46,8 +46,8 @@ async function loadMemory(box, npcId) {
                 },
               })
               await loadMemory(box, npcId)
-              bannerFlash(box, '已添加一条记忆', 'ok')
-            } catch (e) { bannerFlash(box, e.message, 'error') }
+              toast('已添加一条记忆', 'ok')
+            } catch (e) { toast(e.message, 'error') }
           },
         })))
 
@@ -95,8 +95,8 @@ function memoryRow(box, npcId, entry) {
           try {
             await api(`/api/npcs/${npcId}/memory/${entry.id}`, { method: 'DELETE' })
             await loadMemory(box, npcId)
-            bannerFlash(box, '已删除该条记忆', 'ok')
-          } catch (e) { bannerFlash(box, e.message, 'error') }
+            toast('已删除该条记忆', 'ok')
+          } catch (e) { toast(e.message, 'error') }
         },
       })))
   return row
@@ -117,7 +117,7 @@ function editRow(box, npcId, entry) {
         class: 'btn tiny primary', icon: 'check', text: '保存',
         onclick: async () => {
           if (!content.value.trim()) {
-            bannerFlash(box, '内容不能为空', 'error')
+            toast('内容不能为空', 'error')
             content.focus()
             return
           }
@@ -130,8 +130,8 @@ function editRow(box, npcId, entry) {
               },
             })
             await loadMemory(box, npcId)
-            bannerFlash(box, '已保存修改', 'ok')
-          } catch (e) { bannerFlash(box, e.message, 'error') }
+            toast('已保存修改', 'ok')
+          } catch (e) { toast(e.message, 'error') }
         },
       }),
       h('button', { class: 'btn tiny', icon: 'x', text: '取消', onclick: () => loadMemory(box, npcId) })))

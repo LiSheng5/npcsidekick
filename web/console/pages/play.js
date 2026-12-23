@@ -49,13 +49,13 @@ async function renderPlay(view) {
       await api(`/api/npcs/${npcId}/chat?channel=play`, { method: 'DELETE' })
     } catch (e) {
       if (e.status !== 404) {        // 404 = 后端本来就没有记录，等同清空成功
-        bannerFlash(turns, `清空试对话记录失败：${e.message}`, 'error')
+        toast(`清空试对话记录失败：${e.message}`, 'error')
         return
       }
     }
     turns.replaceChildren(playEmpty())
     framesBox.textContent = '帧序列会显示在这里'
-    bannerFlash(turns, '已清空试对话记录（上下文已归零）', 'ok')
+    toast('已清空试对话记录（上下文已归零）', 'ok')
   }
 
   const head = pageHead('试对话（独立窗口）',
@@ -68,7 +68,8 @@ async function renderPlay(view) {
   // 模型没配好：对话区顶部常驻提示 + 去配置入口
   const llm = llmSummary(store.state)
   const modelWarn = llm.ok ? null : h('div', { class: 'banner warn play-model-warn' },
-    h('span', { text: '还没接上模型，现在只会用角色卡的固定回复' }),
+    h('span', { class: 'banner-ico', 'aria-hidden': 'true' }, icon('alert')),
+    h('span', { class: 'banner-text', text: '还没接上模型，现在只会用角色卡的固定回复' }),
     h('button', {
       class: 'btn tiny', icon: 'cpu', text: '去配置',
       onclick: () => { location.hash = '#/model' },

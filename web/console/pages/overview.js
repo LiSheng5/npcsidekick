@@ -54,7 +54,8 @@ async function renderOverview(view) {
         class: 'banner error', role: 'alert',
         title: missingRaw ? `缺 ${missingRaw}` : null,
       },
-        h('span', { text: `未接上大脑：${llm.title || llm.text}。未配齐时 /api/talk 走角色卡 rules 回复、不调用动作。` }),
+        h('span', { class: 'banner-ico', 'aria-hidden': 'true' }, icon('alert')),
+        h('span', { class: 'banner-text', text: `未接上大脑：${llm.title || llm.text}。未配齐时 /api/talk 走角色卡 rules 回复、不调用动作。` }),
         h('button', {
           class: 'btn tiny', icon: 'cpu', text: '去配置模型',
           onclick: () => { location.hash = '#/model' },

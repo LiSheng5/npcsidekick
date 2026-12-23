@@ -37,7 +37,7 @@ async function renderAdapters(view) {
               const r = await api('/api/capabilities', { method: 'POST', body })
               const warnings = Array.isArray(r.warnings) ? r.warnings : []
               const summary = `已登记 ${r.adapter}${r.game ? `（游戏 ${r.game}）` : ''}：${r.actions.join(' / ')}`
-              // 走全局 flash + route()：直接 bannerFlash(box) 会被下面整页重渲染冲掉
+              // 走全局 flash + route()：整页重渲染完成后再统一弹出提示
               if (warnings.length) {
                 const detail = warnings
                   .map((w) => `${w.code}@${w.path}（${w.message}）`)
@@ -50,7 +50,7 @@ async function renderAdapters(view) {
                 store.flash = { text: summary, kind: 'ok' }
               }
               await route()
-            } catch (e) { bannerFlash(box, e.message, 'error') }
+            } catch (e) { toast(e.message, 'error') }
           },
         })),
       h('label', { class: 'fld' }, h('span', { text: '执行接口地址（可选）' }), executeUrl),

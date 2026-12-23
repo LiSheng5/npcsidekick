@@ -1041,23 +1041,39 @@ details.fold:not([open]) > summary {
 }
 
 .banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
   margin: 0 0 14px;
-  padding: 10px 14px;
+  padding: 10px 12px;
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
   font-size: 13px;
+  line-height: 1.55;
   animation: bannerIn var(--dur) var(--ease) both;
-  transition: opacity var(--dur) var(--ease), transform var(--dur) var(--ease);
 }
 
-.banner.leaving {
-  opacity: 0;
-  transform: translateY(-4px);
+.banner-ico {
+  flex: none;
+  display: inline-flex;
+  margin-top: 1px;
+}
+
+.banner-ico .ico {
+  width: 15px;
+  height: 15px;
+}
+
+.banner-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* 提示条里带操作按钮（如「去配置模型」「去配置」） */
 .banner .btn {
-  margin-left: 10px;
-  vertical-align: middle;
+  flex: none;
+  margin-left: 2px;
 }
 
 /* 页面级一次性提示（route() 插在 page-head 之后）：与内容列同宽同左缘 */
@@ -1076,22 +1092,125 @@ details.fold:not([open]) > summary {
   max-width: var(--content-w);
 }
 
-.banner.error {
-  background: rgba(220, 38, 38, 0.07);
-  border: 1px solid rgba(220, 38, 38, 0.3);
+/* 成功 / 普通：白底；失败 / 警告：红底 */
+.banner.ok,
+.banner.info {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+.banner.ok .banner-ico { color: var(--green); }
+.banner.info .banner-ico { color: var(--text-dim); }
+
+.banner.error,
+.banner.warn {
+  background: var(--surface);
+  border-color: var(--border);
   color: #b91c1c;
 }
 
-.banner.ok {
-  background: rgba(22, 163, 74, 0.08);
-  border: 1px solid rgba(22, 163, 74, 0.3);
-  color: #15803d;
+/* ── 右上角悬浮 toast（操作结果 / 一次性提示）：不占文档流，不顶动页面 ── */
+.toast-host {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(360px, calc(100vw - 32px));
+  pointer-events: none;
 }
 
-.banner.warn {
-  background: rgba(217, 119, 6, 0.08);
-  border: 1px solid rgba(217, 119, 6, 0.35);
-  color: #b45309;
+.toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 11px 10px 11px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 10px 28px rgba(16, 16, 24, 0.12), 0 1px 2px rgba(16, 16, 24, 0.05);
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text);
+  animation: toastIn var(--dur) var(--ease) both;
+  transition: opacity var(--dur) var(--ease), transform var(--dur) var(--ease);
+}
+
+.toast.leaving {
+  opacity: 0;
+  transform: translateX(14px);
+}
+
+.toast-ico {
+  flex: none;
+  display: inline-flex;
+  margin-top: 2px;
+}
+
+.toast-ico .ico {
+  width: 16px;
+  height: 16px;
+}
+
+.toast-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.toast-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin: -2px -2px 0 0;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-faint);
+  cursor: pointer;
+  transition: background var(--dur-fast), color var(--dur-fast);
+}
+
+.toast-close:hover {
+  background: var(--surface-soft);
+  color: var(--text);
+}
+
+.toast-close .ico {
+  width: 13px;
+  height: 13px;
+}
+
+/* 成功 / 普通：白底；失败 / 警告：红底 */
+.toast.ok .toast-ico { color: var(--green); }
+.toast.info .toast-ico { color: var(--text-dim); }
+
+.toast.error,
+.toast.warn {
+  background: var(--surface);
+  border-color: var(--border);
+  border-left: 3px solid var(--red);
+  color: #991b1b;
+}
+
+.toast.error .toast-ico,
+.toast.warn .toast-ico { color: var(--red); }
+
+.toast.error .toast-close,
+.toast.warn .toast-close { color: rgba(153, 27, 27, 0.65); }
+
+.toast.error .toast-close:hover,
+.toast.warn .toast-close:hover {
+  background: rgba(220, 38, 38, 0.08);
+  color: #991b1b;
 }
 
 /* 在 .mem-list 内：水平内边距交给列表，避免嵌套滚动容器再叠 32px */
@@ -1718,6 +1837,12 @@ details.fold:not([open]) > summary {
     --page-pad: 20px;
   }
 
+  .toast-host {
+    top: 12px;
+    right: 12px;
+    width: min(340px, calc(100vw - 24px));
+  }
+
   /* 侧栏收成 64px 图标轨：标签隐藏，悬停/键盘聚焦时在右侧显示浮层文案 */
   .app {
     grid-template-columns: 64px 1fr;
@@ -1783,6 +1908,11 @@ details.fold:not([open]) > summary {
 
 @keyframes bannerIn {
   from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes toastIn {
+  from { opacity: 0; transform: translateX(16px) scale(0.98); }
   to { opacity: 1; transform: none; }
 }
 

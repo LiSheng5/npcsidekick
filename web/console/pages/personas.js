@@ -108,7 +108,7 @@ async function renderPersonas(view) {
         onclick: async () => {
           const id = newId.value.trim()
           const problem = npcIdProblem(id)
-          if (problem) { bannerFlash(box, problem, 'error'); return }
+          if (problem) { toast(problem, 'error'); return }
           if (!(await confirmLeaveGuard())) return
           if (store.personas.some((p) => p.id === id)) {
             // 已存在：打开现有卡，绝不拿空模板覆盖它
@@ -118,7 +118,7 @@ async function renderPersonas(view) {
             lastNpcId = id
             if (openSel.tagName === 'SELECT') openSel.value = id
             await openPersona(box, id)
-            bannerFlash(box, `「${id}」已存在，已打开现有角色卡（没有覆盖）`, 'warn')
+            toast(`「${id}」已存在，已打开现有角色卡（没有覆盖）`, 'warn')
             return
           }
           await openPersona(box, id, { ...NEW_PERSONA_TPL, id })
@@ -174,14 +174,14 @@ async function openPersona(box, npcId, tpl) {
   const save = async () => {
     let parsed
     try { parsed = JSON.parse(area.value) }
-    catch (err) { bannerFlash(box, `JSON 语法错误：${err.message}`, 'error'); return }
+    catch (err) { toast(`JSON 语法错误：${err.message}`, 'error'); return }
     try {
       const r = await api(`/api/personas/${npcId}`, { method: 'PUT', body: parsed })
       store.npcId = r.npc_id || npcId
       store.flash = { text: `已保存 ${store.npcId}`, kind: 'ok' }
       setLeaveGuard(null)    // 保存成功后的重渲染不弹「放弃修改」
       await route()          // 重渲染整页：刷新「打开」下拉并显示保存结果
-    } catch (e) { bannerFlash(box, e.message, 'error') }
+    } catch (e) { toast(e.message, 'error') }
   }
 
   // 只删当前打开的这张卡（尚未保存过的新卡不显示入口）
@@ -212,7 +212,7 @@ async function openPersona(box, npcId, tpl) {
   const format = () => {
     let parsed
     try { parsed = JSON.parse(area.value) }
-    catch (err) { bannerFlash(box, `JSON 语法错误：${err.message}`, 'error'); return }
+    catch (err) { toast(`JSON 语法错误：${err.message}`, 'error'); return }
     area.value = JSON.stringify(parsed, null, 2)
     syncDirty()
     meta.update(parsed)

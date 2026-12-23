@@ -276,9 +276,12 @@ function stateBlock(kind, text) {
   return h('div', { class: kind === 'error' ? 'state error' : 'state' }, h('p', { text }))
 }
 
+/** 页面内提示条（常驻/占位）：带图标，颜色由 .banner.ok / .error / .warn 决定。 */
 function banner(text, kind) {
   const k = kind || 'ok'
-  return h('div', { class: `banner ${k}`, role: k === 'error' ? 'alert' : 'status', text })
+  return h('div', { class: `banner ${k}`, role: k === 'error' ? 'alert' : 'status' },
+    h('span', { class: 'banner-ico', 'aria-hidden': 'true' }, icon(BANNER_ICONS[k] || 'info')),
+    h('span', { class: 'banner-text', text }))
 }
 
 /**
@@ -429,19 +432,73 @@ function usagePanelNode() {
   return usagePanel(usage, onReset)
 }
 
-// ── 一次性提示（各页面共用）──────────────────────────────
+// ── 操作提示（右上角悬浮 toast，各页面共用）────────────────
+const BANNER_ICONS = { ok: 'check', error: 'alert', warn: 'alert', info: 'info' }
+const TOAST_ICONS = BANNER_ICONS
+const TOAST_MAX = 4          // 同屏最多保留几条，超出先送走最旧的
 
-const FLASH_MS = 4000        // 一次性提示的停留时长
+function toastHost() {
+  let host = $('#toasts')
+  if (!host) {
+    host = h('div', { id: 'toasts', class: 'toast-host', role: 'region', 'aria-label': '操作提示' })
+    document.body.append(host)
+  }
+  return host
+}
 
-function bannerFlash(host, text, kind) {
-  // 同一容器只保留一条一次性提示：连续触发时新提示替换旧提示并重新计时，不叠罗汉
-  host.querySelectorAll(':scope > .banner.flash').forEach((n) => n.remove())
-  const b = banner(text, kind)
-  b.classList.add('flash')
-  host.prepend(b)
-  // 先淡出再移除，避免 4 秒后「啪」地消失
-  setTimeout(() => {
-    b.classList.add('leaving')
-    setTimeout(() => b.remove(), 220)
-  }, FLASH_MS)
+function dismissToast(node) {
+  if (!node || node.dataset.leaving) return
+  node.dataset.leaving = '1'
+  clearTimeout(node._timer)
+  node.classList.add('leaving')
+  setTimeout(() => node.remove(), 220)
+}
+
+/**
+ * 右上角一次性提示。kind: ok / error / warn / info。
+ * 不占文档流、不顶动页面；同文案已在屏时不重复堆叠，只重置计时；
+ * 悬停或聚焦时暂停计时，移开后接着走完剩余时间。
+ */
+function toast(text, kind = 'ok', { duration } = {}) {
+  const k = kind || 'ok'
+  const host = toastHost()
+  const live = [...host.querySelectorAll('.toast:not([data-leaving])')]
+  const arm = (node, ms) => {
+    clearTimeout(node._timer)
+    node._remaining = ms
+    node._started = Date.now()
+    node._timer = setTimeout(() => dismissToast(node), ms)
+  }
+  const same = live.find((n) => n.dataset.text === text)
+  if (same) {
+    if (!same.matches(':hover') && !same.contains(document.activeElement)) arm(same, same._life)
+    return same
+  }
+  while (live.length >= TOAST_MAX) dismissToast(live.shift())
+  const node = h('div', {
+    class: `toast ${k}`, role: k === 'error' ? 'alert' : 'status', 'data-text': text,
+  },
+    h('span', { class: 'toast-ico', 'aria-hidden': 'true' }, icon(TOAST_ICONS[k] || 'info')),
+    h('span', { class: 'toast-text', text }),
+    h('button', { class: 'toast-close', type: 'button', 'aria-label': '关闭提示', icon: 'x' }))
+  // 停留时长：成功类 3.5s 起，错误/警告 6s 起，长文案按字数延长，封顶 10s
+  node._life = duration ?? Math.min(10000,
+    Math.max(3200, (k === 'error' || k === 'warn' ? 6000 : 3500) + text.length * 25))
+  node.querySelector('.toast-close').addEventListener('click', () => dismissToast(node))
+  const pause = () => {
+    if (node.dataset.leaving) return
+    clearTimeout(node._timer)
+    node._remaining = Math.max(0, node._remaining - (Date.now() - node._started))
+  }
+  const resume = () => {
+    if (node.dataset.leaving || node.matches(':hover') || node.contains(document.activeElement)) return
+    arm(node, node._remaining)
+  }
+  node.addEventListener('mouseenter', pause)
+  node.addEventListener('mouseleave', resume)
+  node.addEventListener('focusin', pause)
+  node.addEventListener('focusout', resume)
+  host.prepend(node)
+  arm(node, node._life)
+  return node
 }

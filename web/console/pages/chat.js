@@ -50,8 +50,8 @@ async function renderChat(view) {
     try {
       await api(`/api/npcs/${npcId}/chat/archive`, { method: 'POST' })
       await refresh(npcId)
-      bannerFlash(box, '已归档，当前聊天记录已清空', 'ok')
-    } catch (e) { bannerFlash(box, e.message, 'error') }
+      toast('已归档，当前聊天记录已清空', 'ok')
+    } catch (e) { toast(e.message, 'error') }
   })
 
   deleteBtn.addEventListener('click', async () => {
@@ -70,8 +70,8 @@ async function renderChat(view) {
     try {
       await api(`/api/npcs/${npcId}/chat`, { method: 'DELETE' })
       await refresh(npcId)
-      bannerFlash(box, '聊天记录已删除', 'ok')
-    } catch (e) { bannerFlash(box, e.message, 'error') }
+      toast('聊天记录已删除', 'ok')
+    } catch (e) { toast(e.message, 'error') }
   })
 
   const picker = npcSelect((id) => { syncActions(id); refresh(id) }, store.npcId)
@@ -274,8 +274,8 @@ function archiveRow(host, npcId, a) {
       const chatBox = host.closest('.mem-list')?.querySelector('.chat-section')
       await loadChat(chatBox, npcId, 0)
       await loadArchives(host, npcId)
-      if (chatBox) bannerFlash(chatBox, '已恢复归档为当前聊天记录', 'ok')
-    } catch (e) { bannerFlash(host, e.message, 'error') }
+      if (chatBox) toast('已恢复归档为当前聊天记录', 'ok')
+    } catch (e) { toast(e.message, 'error') }
   })
 
   deleteBtn.addEventListener('click', async () => {
@@ -292,8 +292,8 @@ function archiveRow(host, npcId, a) {
     try {
       await api(`/api/npcs/${npcId}/chat/archives/${encodeURIComponent(a.id)}`, { method: 'DELETE' })
       await loadArchives(host, npcId)
-      bannerFlash(host, '归档已删除', 'ok')
-    } catch (e) { bannerFlash(host, e.message, 'error') }
+      toast('归档已删除', 'ok')
+    } catch (e) { toast(e.message, 'error') }
   })
 
   return h('div', { class: 'card archive-row' },

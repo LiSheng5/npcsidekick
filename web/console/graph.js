@@ -204,8 +204,7 @@ function pickAvatar(g, npcId) {
     if (!file) return
     const cap = store.state && store.state.avatar_max_bytes
     if (cap && file.size > cap) {
-      bannerFlash(g.canvas,
-        `图片太大（${(file.size / 1048576).toFixed(1)} MB，上限 ${(cap / 1048576).toFixed(0)} MB）`, 'error')
+      toast(`图片太大（${(file.size / 1048576).toFixed(1)} MB，上限 ${(cap / 1048576).toFixed(0)} MB）`, 'error')
       return
     }
     const reader = new FileReader()
@@ -215,10 +214,10 @@ function pickAvatar(g, npcId) {
           { method: 'POST', body: { image: String(reader.result) } })
         if (g.byId[npcId]) g.byId[npcId].avatar = r.avatar
         renderGraphContent(g)
-        bannerFlash(g.canvas, `已设置「${(g.byId[npcId] || {}).name || npcId}」的头像`, 'ok')
-      } catch (e) { bannerFlash(g.canvas, e.message, 'error') }
+        toast(`已设置「${(g.byId[npcId] || {}).name || npcId}」的头像`, 'ok')
+      } catch (e) { toast(e.message, 'error') }
     }
-    reader.onerror = () => bannerFlash(g.canvas, '读取图片失败', 'error')
+    reader.onerror = () => toast('读取图片失败', 'error')
     reader.readAsDataURL(file)
   })
   input.addEventListener('cancel', cleanup)      // 用户取消时 change 不触发
@@ -231,8 +230,8 @@ async function removeAvatar(g, npcId) {
     await api(`/api/npcs/${encodeURIComponent(npcId)}/avatar`, { method: 'DELETE' })
     if (g.byId[npcId]) g.byId[npcId].avatar = null
     renderGraphContent(g)
-    bannerFlash(g.canvas, '已移除头像', 'ok')
-  } catch (e) { bannerFlash(g.canvas, e.message, 'error') }
+    toast('已移除头像', 'ok')
+  } catch (e) { toast(e.message, 'error') }
 }
 
 /** 指针：空白处 = 平移画布；节点上 = 拖节点；双击空白 = 取消聚焦。 */

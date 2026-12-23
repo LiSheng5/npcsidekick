@@ -74,10 +74,7 @@ async function route() {
     if (store.flash) {
       const flash = store.flash
       store.flash = null
-      const b = banner(flash.text, flash.kind)
-      const head = view.querySelector('.page-head')
-      if (head) head.after(b)          // 放在页头下方，与正文同一缩进
-      else view.prepend(b)
+      toast(flash.text, flash.kind)
     }
   } catch (e) {
     if (seq !== routeSeq) return

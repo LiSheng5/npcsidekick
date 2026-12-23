@@ -99,7 +99,7 @@ async function renderModel(view) {
   const modeDesc = h('p', { class: 'hint', text: MODE_INFO[mode][1] })
   // 第三方网关数据警示 —— 只在自定义端点填了远程非官方地址时展示
   const thirdPartyWarn = banner(
-    '⚠️ 这个地址不是厂商官方端点：如果是你自建的服务器没问题；如果是第三方中转 / 聚合网关（OpenRouter、One API 等），对话内容与 API Key 都会经过运营方，对方技术上可以看到。请确认你信任这个地址。',
+    '这个地址不是厂商官方端点：如果是你自建的服务器没问题；如果是第三方中转 / 聚合网关（OpenRouter、One API 等），对话内容与 API Key 都会经过运营方，对方技术上可以看到。请确认你信任这个地址。',
     'warn')
 
   // ── 端点 / 厂商 / key ──
