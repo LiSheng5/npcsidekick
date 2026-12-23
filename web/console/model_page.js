@@ -390,15 +390,21 @@ async function renderModel(view) {
     }, '清除失败')
   }
 
-  // 表单是否有未保存的修改 —— 测试只测「已保存的配置」，草稿没保存就先提示
+  // 表单是否有未保存的修改 —— 测试只测「已保存的配置」，草稿没保存就先提示。
+  // 基准值在页面初始化完成后抓一次（未配置时页面会先填上默认厂商端点，不能直接和 cur 比）
+  const formState = () => ({
+    base: normUrl(mode === 'preset' && vendors.length ? vendorSel.value : base.value),
+    model: currentModel(),
+    effort: effort.value,
+    noThink: noThink.checked,
+    win: win.value.trim(),
+    apiKey: apiKey.value,
+  })
+  let baseline = null
   const isDirty = () => {
-    const curBase = normUrl(mode === 'preset' && vendors.length ? vendorSel.value : base.value)
-    return !!apiKey.value.trim()
-      || currentModel() !== (cur.model || '')
-      || curBase !== normUrl(cur.base_url)
-      || effort.value !== (cur.reasoning_effort || '')
-      || noThink.checked !== !!cur.thinking_unsupported
-      || win.value.trim() !== (cur.context_window != null ? String(cur.context_window) : '')
+    if (!baseline) return false
+    const now = formState()
+    return Object.keys(now).some((k) => now[k] !== baseline[k])
   }
 
   const testResult = h('div', { class: 'test-result' })
@@ -428,6 +434,7 @@ async function renderModel(view) {
 
   syncMode()
   renderModelPicker([])   // 先把手输框填上已配的模型名；拉到列表后再换成下拉
+  baseline = formState()  // 初始化完成后的表单值 = 未修改的基准
   lookupCard(draft.model) // 已有配置的话，进页面就看到它的档案卡
   api('/api/llm/catalog?limit=1')
     .then((r) => renderCatalog(r.catalog))
