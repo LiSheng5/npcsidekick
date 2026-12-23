@@ -163,20 +163,40 @@ async function apiSSE(path, body, onFrame, signal) {
 // flash = 跨页一次性提示（改完配置重渲染后还能看见结果）
 const store = { state: null, personas: [], npcId: null, flash: null }
 
+// 页面离开守卫：当前页有未保存内容时，由 route() 与 beforeunload 统一询问
+// { dirty: () => boolean, confirm: () => Promise<boolean> } | null
+let leaveGuard = null
+function setLeaveGuard(guard) { leaveGuard = guard }
+async function confirmLeaveGuard() {
+  if (!leaveGuard || !leaveGuard.dirty()) return true
+  return leaveGuard.confirm()
+}
+
+// 缺项显示名：界面不直接暴露环境变量名（认不出的值原样显示；变量名放悬停提示）
+const LLM_MISSING_LABELS = {
+  NPC_API_KEY: 'API Key',
+  AGENT_MODEL: '模型',
+  NPC_BASE_URL: '端点',
+}
+const llmMissingLabel = (name) => LLM_MISSING_LABELS[name] || name
+const llmMissingText = (missing) => (missing || []).map(llmMissingLabel).join('、')
+const llmMissingRaw = (missing) => (missing || []).join('、')
+
 // 模型与端点由用户自配（AGENT_MODEL / NPC_API_KEY / NPC_BASE_URL）：
 // 配齐 → 显示模型名（悬浮看端点）；没配齐 → 显示"未配置"并说清缺哪几项。
 function llmSummary(state) {
   const llm = (state && state.llm) || null
   if (llm && llm.ready === false) {
+    const missing = llm.missing || []
     return {
       ok: false,
       text: '未配置',
-      title: `缺 ${(llm.missing || []).join('、')} —— 配齐后保存/应用即可（在「模型」页填写，或配好环境变量后重新加载服务）`,
+      title: `缺 ${llmMissingText(missing)} —— 配齐后保存/应用即可（在「模型」页填写，或配好环境变量后重新加载服务）`,
     }
   }
   const model = (llm && llm.model) || (state && state.model) || ''
   if (model) {
-    const inferred = llm && llm.source === 'inferred' ? '（端点按模型名推断，建议显式配 NPC_BASE_URL）' : ''
+    const inferred = llm && llm.source === 'inferred' ? '（端点按模型名推断，建议显式配端点）' : ''
     return { ok: true, text: model, title: (llm && llm.base_url) ? llm.base_url + inferred : '' }
   }
   return { ok: false, text: '（无 key，规则回复）', title: '' }
@@ -185,9 +205,9 @@ function llmSummary(state) {
 function llmEndpointText(state) {
   const llm = (state && state.llm) || null
   if (!llm) return '—'
-  if (!llm.base_url) return `未配置（缺 ${(llm.missing || []).join('、')}）`
+  if (!llm.base_url) return `未配置（缺 ${llmMissingText(llm.missing)}）`
   return llm.source === 'inferred'
-    ? `${llm.base_url}（按模型名推断，建议显式配 NPC_BASE_URL）`
+    ? `${llm.base_url}（按模型名推断，建议显式配端点）`
     : llm.base_url
 }
 
@@ -216,6 +236,13 @@ async function refreshGlobals() {
 /** 标准内边距的卡片容器（内边距在 styles.css 的 .card 里；动作记录卡自带更紧凑的内边距）。 */
 function card(...kids) {
   return h('div', { class: 'card' }, ...kids)
+}
+
+/** 可折叠卡片（原生 details，默认收起）：summary 直接当卡片标题。 */
+function foldCard(title, ...kids) {
+  return h('details', { class: 'card fold' },
+    h('summary', { class: 'sec-title', text: title }),
+    ...kids)
 }
 
 /** 列表页加载失败的统一占位。 */
@@ -356,28 +383,9 @@ function usageGroup(title, group, hint) {
     (group.models || []).map(usageModelRow))
 }
 
-/** 总览页的花费一行摘要 —— 明细与重置在「模型」页。 */
-function usageSummaryLine(usage) {
-  const t = usage.today || {}
-  const all = usage.total || {}
-  if (!all.calls) {
-    return h('div', { class: 'hint', text: '还没有调用记录 —— 聊一句就有了（详见「模型」页）' })
-  }
-  return h('div', null,
-    h('div', { class: 'kv' },
-      h('span', { class: 'k', text: '今日' }),
-      h('span', { class: 'v', text: t.calls
-        ? `${t.calls} 次　${fmtWindow(t.total_tokens)} token　${fmtCost(t.cost_usd)}`
-        : '今天还没调用过' })),
-    h('div', { class: 'kv' },
-      h('span', { class: 'k', text: '累计' }),
-      h('span', { class: 'v', text: `${all.calls} 次　${fmtWindow(all.total_tokens)} token　${fmtCost(all.cost_usd)}` })),
-    h('p', { class: 'hint', text: '费用按 OpenRouter 挂牌价估算，非实际账单；按模型分组与重置见「模型」页。' }))
-}
-
 /**
  * 成本面板 —— 今日 + 累计并排在一张卡片里。
- * `onReset` 传进来才显示「重置统计」按钮（只有模型页给，避免总览页误触）。
+ * `onReset` 传进来才显示「重置统计」按钮。
  */
 function usagePanel(usage, onReset) {
   // 估算口径的免责声明 —— 后端也在 note 里给了，前端只负责显示
@@ -393,6 +401,29 @@ function usagePanel(usage, onReset) {
       usageGroup('今日', usage.today, '今天还没有调用过 LLM'),
       usageGroup('累计', usage.total, '还没有任何调用记录 —— 聊一句就有了')),
     usage.note ? h('p', { class: 'hint usage-note', text: usage.note }) : null)
+}
+
+/** 总览页的完整花费面板：带「重置统计」按钮（二次确认后清空 usage_ledger.jsonl）。 */
+function usagePanelNode() {
+  const usage = (store.state && store.state.usage) || {}
+  const onReset = async () => {
+    const ok = await confirmDialog({
+      title: '清空花费统计？',
+      message: '只删 store/usage_ledger.jsonl，聊天记录与记忆都不动。',
+      confirmText: '清空统计',
+      danger: true,
+    })
+    if (!ok) return
+    try {
+      await api('/api/usage/reset', { method: 'POST' })
+      store.flash = { text: '花费统计已清空', kind: 'ok' }
+      await route()
+    } catch (e) {
+      store.flash = { text: `重置失败：${e.message}`, kind: 'error' }
+      await route()
+    }
+  }
+  return usagePanel(usage, onReset)
 }
 
 // ── 一次性提示（各页面共用）──────────────────────────────

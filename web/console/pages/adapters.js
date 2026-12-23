@@ -17,48 +17,48 @@ async function renderAdapters(view) {
     class: 'input', rows: '6',
     placeholder: '[\n  {"name":"cook","description":"用厨房做饭","params":{"dish":{"type":"string","description":"菜名"}}}\n]',
   })
-  const compose = h('div', { class: 'mem-compose' },
-    h('div', { class: 'fld-row' },
-      h('label', { class: 'fld' }, h('span', { text: '模拟报到（POST /api/capabilities）' }), adapterName),
-      h('label', { class: 'fld' }, h('span', { text: '游戏（可选）' }), gameName),
-      h('button', {
-        class: 'btn primary', icon: 'broadcast', text: '报到',
-        onclick: async (ev) => {
-          try {
-            const actions = JSON.parse(actionsJson.value || '[]')
-            const info = await api('/api/capabilities')
-            const body = { adapter: adapterName.value.trim(),
-                           protocol_version: info.protocol_version, actions }
-            // game（哪个游戏）：可选，只接收 / 记录 / 回显，不参与路由与隔离
-            if (gameName.value.trim()) body.game = gameName.value.trim()
-            if (executeUrl.value.trim()) body.execute_url = executeUrl.value.trim()
-            const r = await api('/api/capabilities', { method: 'POST', body })
-            const warnings = Array.isArray(r.warnings) ? r.warnings : []
-            const summary = `已登记 ${r.adapter}${r.game ? `（游戏 ${r.game}）` : ''}：${r.actions.join(' / ')}`
-            // 走全局 flash + route()：直接 bannerFlash(box) 会被下面整页重渲染冲掉
-            if (warnings.length) {
-              const detail = warnings
-                .map((w) => `${w.code}@${w.path}（${w.message}）`)
-                .join('；')
-              store.flash = {
-                text: `${summary}；${warnings.length} 条警告：${detail}`,
-                kind: 'warn',
+  const compose = foldCard('模拟报到（调试用）',
+    h('div', { class: 'mem-compose' },
+      h('div', { class: 'fld-row' },
+        h('label', { class: 'fld' }, h('span', { text: '适配器名' }), adapterName),
+        h('label', { class: 'fld' }, h('span', { text: '游戏（可选）' }), gameName),
+        h('button', {
+          class: 'btn primary', icon: 'broadcast', text: '报到',
+          onclick: async (ev) => {
+            try {
+              const actions = JSON.parse(actionsJson.value || '[]')
+              const info = await api('/api/capabilities')
+              const body = { adapter: adapterName.value.trim(),
+                             protocol_version: info.protocol_version, actions }
+              // game（哪个游戏）：可选，只接收 / 记录 / 回显，不参与路由与隔离
+              if (gameName.value.trim()) body.game = gameName.value.trim()
+              if (executeUrl.value.trim()) body.execute_url = executeUrl.value.trim()
+              const r = await api('/api/capabilities', { method: 'POST', body })
+              const warnings = Array.isArray(r.warnings) ? r.warnings : []
+              const summary = `已登记 ${r.adapter}${r.game ? `（游戏 ${r.game}）` : ''}：${r.actions.join(' / ')}`
+              // 走全局 flash + route()：直接 bannerFlash(box) 会被下面整页重渲染冲掉
+              if (warnings.length) {
+                const detail = warnings
+                  .map((w) => `${w.code}@${w.path}（${w.message}）`)
+                  .join('；')
+                store.flash = {
+                  text: `${summary}；${warnings.length} 条警告：${detail}`,
+                  kind: 'warn',
+                }
+              } else {
+                store.flash = { text: summary, kind: 'ok' }
               }
-            } else {
-              store.flash = { text: summary, kind: 'ok' }
-            }
-            await route()
-          } catch (e) { bannerFlash(box, e.message, 'error') }
-        },
-      })),
-    h('label', { class: 'fld' }, h('span', { text: '执行接口地址（可选）' }), executeUrl),
-    h('label', { class: 'fld' }, h('span', { text: '动作清单 JSON' }), actionsJson))
+              await route()
+            } catch (e) { bannerFlash(box, e.message, 'error') }
+          },
+        })),
+      h('label', { class: 'fld' }, h('span', { text: '执行接口地址（可选）' }), executeUrl),
+      h('label', { class: 'fld' }, h('span', { text: '动作清单 JSON' }), actionsJson)))
 
   try {
     const data = await api('/api/capabilities')
     const adapters = Object.entries(data.adapters || {})
     box.replaceChildren(
-      compose,
       ...(adapters.length ? adapters.map(([name, m]) => card(
         h('div', { class: 'sec-title' },
           h('span', { class: 'dot', style: m.online ? 'background:var(--green)' : 'background:var(--text-faint)' }),
@@ -71,7 +71,8 @@ async function renderAdapters(view) {
           h('span', { class: 'k', text: a.name }),
           h('span', { class: 'v', text: `${a.description || ''}${a.params && Object.keys(a.params).length ? `　参数：${Object.entries(a.params).map(([k, v]) => `${k}=${typeof v === 'object' && v !== null ? JSON.stringify(v) : v}`).join('，')}` : ''}` })))))
         : [card(
-            h('div', { class: 'hint', text: `还没有适配器报到（心跳超时 ${data.heartbeat_timeout_s}s）。上面表单可以模拟一次报到。` }))]))
+            h('div', { class: 'hint', text: `还没有适配器报到（心跳超时 ${data.heartbeat_timeout_s}s）。可以在下面的「模拟报到（调试用）」里模拟一次。` }))]),
+      compose)
   } catch (e) {
     box.replaceChildren(loadFail(e))
   }

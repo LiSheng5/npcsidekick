@@ -153,9 +153,9 @@ async function loadChat(box, npcId, offset, append = false) {
       ...(turns.length ? [h('p', { class: 'hint chat-range', text: hintText })] : []),
       h('div', { class: 'chat-turns' },
         ...(turns.length ? turns : [h('div', { class: 'state' }, h('p', { text: '还没有聊天记录' }))])),
-      h('div', { class: 'chat-more' }, hasMore
+      ...(turns.length ? [h('div', { class: 'chat-more' }, hasMore
         ? h('button', { class: 'btn load-more', icon: 'chevron-down', text: '加载更早', onclick: () => loadChat(box, npcId, offset + d.limit, true) })
-        : h('div', { class: 'act-end', text: '没有更早的了' })),
+        : h('div', { class: 'act-end', text: '没有更早的了' }))] : []),
     ]
     box.replaceChildren(...kids)
   } catch (e) {
@@ -224,10 +224,10 @@ async function loadArchiveDetail(host, npcId, archiveId, offset = 0, append = fa
       d.summary && d.summary.summary
         ? h('div', { class: 'dbg-box', text: `摘要：${d.summary.summary}` })
         : null,
-      h('p', { class: 'hint archive-range', text: hintText }),
+      ...(turns.length ? [h('p', { class: 'hint archive-range', text: hintText })] : []),
       h('div', { class: 'chat-turns' },
         ...(turns.length ? turns : [h('div', { class: 'state' }, h('p', { text: '这份归档没有消息' }))])),
-      h('div', { class: 'archive-more' }, archiveMoreBtn(host, npcId, archiveId, offset, d.limit, hasMore)))
+      ...(turns.length ? [h('div', { class: 'archive-more' }, archiveMoreBtn(host, npcId, archiveId, offset, d.limit, hasMore))] : []))
   } catch (e) {
     if (seq !== host._detailSeq) return
     host.replaceChildren(banner(`归档加载失败：${e.message}`, 'error'))

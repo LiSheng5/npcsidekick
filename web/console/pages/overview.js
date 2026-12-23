@@ -23,12 +23,9 @@ async function renderOverview(view) {
         h('div', null, '记忆条数', h('b', { text: String(totalMem) })),
         h('div', null, '聊天消息', h('b', { text: String(totalMsg) })),
         h('div', null, '心跳超时', h('b', { text: `${state.heartbeat_timeout_s}s` })))),
-      // 花费摘要：总览只看一眼，详情与重置在「模型」页
-      card(
-        h('div', { class: 'sec-title', text: '花费（估算）' }),
-        usageSummaryLine(state.usage)),
-      card(
-        h('div', { class: 'sec-title', text: '运行环境' }),
+      // 花费：完整面板（今日 / 累计 + 重置统计，二次确认）
+      usagePanelNode(),
+      foldCard('运行环境',
         h('div', { class: 'kv' }, h('span', { class: 'k', text: 'store' }), h('span', { class: 'v mono', text: state.store_dir })),
         h('div', { class: 'kv' }, h('span', { class: 'k', text: 'personas' }), h('span', { class: 'v mono', text: state.persona_dir })),
         h('div', { class: 'kv' }, h('span', { class: 'k', text: 'LLM 端点' }), h('span', { class: 'v', text: llmEndpointText(state) })),
@@ -52,9 +49,16 @@ async function renderOverview(view) {
     ]
     // 没配齐三件套 → 顶部一条红字说清缺什么（/api/talk 此时走角色卡 rules 兜底）
     if (!llm.ok) {
-      cards.unshift(banner(
-        `未接上大脑：${llm.title || llm.text}。未配齐时 /api/talk 走角色卡 rules 回复、不调用动作。`,
-        'error'))
+      const missingRaw = llmMissingRaw(state.llm && state.llm.missing)
+      cards.unshift(h('div', {
+        class: 'banner error', role: 'alert',
+        title: missingRaw ? `缺 ${missingRaw}` : null,
+      },
+        h('span', { text: `未接上大脑：${llm.title || llm.text}。未配齐时 /api/talk 走角色卡 rules 回复、不调用动作。` }),
+        h('button', {
+          class: 'btn tiny', icon: 'cpu', text: '去配置模型',
+          onclick: () => { location.hash = '#/model' },
+        })))
     }
     box.replaceChildren(...cards)
   } catch (e) {

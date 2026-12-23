@@ -1,4 +1,4 @@
-/* 失控NPC Console · 模型页：连接方式向导 + 模型档案卡 + 成本面板。 */
+/* 失控NPC Console · 模型页：状态 + 连接方式向导 + 模型档案卡。 */
 'use strict'
 // ── 页面：模型 / 路由 ────────────────────────────────────
 
@@ -357,7 +357,7 @@ async function renderModel(view) {
     })
     return next.ready
       ? { text: `已切到 ${next.model}（${next.base_url}）—— 下一个请求就用新的`, kind: 'ok' }
-      : { text: `已保存，但仍缺 ${(next.missing || []).join('、')} —— /api/talk 走角色卡 rules 回复`, kind: 'error' }
+      : { text: `已保存，但仍缺 ${llmMissingText(next.missing)} —— /api/talk 走角色卡 rules 回复`, kind: 'error' }
   })
 
   const reset = async () => {
@@ -400,7 +400,6 @@ async function renderModel(view) {
   const kids = []
   kids.push(
     modelStatusCard(cur),
-    usagePanelNode(),
     card(
       h('div', { class: 'sec-title', text: '连接方式' }),
       modeRow, modeDesc,
@@ -413,9 +412,16 @@ async function renderModel(view) {
       h('div', { class: 'filter-row' },
         h('label', { class: 'hint flabel', for: 'llm-model', text: '模型：' }), modelSelect, modelManual),
       cardLine,
-      catalogLine),
-    card(
-      h('div', { class: 'sec-title', text: '高级选项' }),
+      catalogLine,
+      ...(cur.api_key && cur.api_key.from_page
+        ? [banner('已保存的 key 是明文存在 store/llm_config.json —— 不要分享、不要提交这个文件（store/ 已在 .gitignore，不会进仓库）', 'error'),
+           h('div', { class: 'filter-row' },
+             h('button', { class: 'btn tiny danger', icon: 'trash', text: '删掉明文 key（改用环境变量）', onclick: clearKey }))]
+        : [h('p', { class: 'hint', text: '填了 key 就是明文存盘（store/ 不进仓库，但本机能读到）；更安全的是留空、用环境变量 NPC_API_KEY。' })]),
+      h('div', { class: 'filter-row' },
+        h('button', { class: 'btn primary', icon: 'check', text: '保存并应用', onclick: apply }),
+        h('button', { class: 'btn', icon: 'rotate', text: '恢复环境变量默认', onclick: reset }))),
+    foldCard('高级选项',
       h('label', { class: 'filter-row' }, h('span', { class: 'hint flabel', text: '深度思考：' }), effort),
       h('p', { class: 'hint', text: '建议：对话推荐 off 或 low —— 档位玩家自选，不做自动切换' }),
       h('label', { class: 'filter-row' }, noThink,
@@ -426,17 +432,7 @@ async function renderModel(view) {
           class: 'btn tiny', type: 'button', text: t,
           onclick: () => { win.value = String(v); winHintEl.textContent = winHint() },
         }))),
-      winHintEl),
-    card(
-      h('div', { class: 'sec-title', text: '保存' }),
-      ...(cur.api_key && cur.api_key.from_page
-        ? [banner('已保存的 key 是明文存在 store/llm_config.json —— 不要分享、不要提交这个文件（store/ 已在 .gitignore，不会进仓库）', 'error'),
-           h('div', { class: 'filter-row' },
-             h('button', { class: 'btn tiny danger', icon: 'trash', text: '删掉明文 key（改用环境变量）', onclick: clearKey }))]
-        : [h('p', { class: 'hint', text: '填了 key 就是明文存盘（store/ 不进仓库，但本机能读到）；更安全的是留空、用环境变量 NPC_API_KEY。' })]),
-      h('div', { class: 'filter-row' },
-        h('button', { class: 'btn primary', icon: 'check', text: '保存并应用', onclick: apply }),
-        h('button', { class: 'btn', icon: 'rotate', text: '恢复环境变量默认', onclick: reset }))))
+      winHintEl))
   box.replaceChildren(...kids)
 
   // 已配了 key 且有端点/模型可推断才自动拉，别拿空配置乱撞
@@ -448,56 +444,37 @@ async function renderModel(view) {
   }
 }
 
-/** 模型页「当前状态」卡片（GET /api/llm 的展示面）。 */
+/** 模型页顶部状态卡：一行结论 + 默认收起的详细状态（GET /api/llm 的展示面）。 */
 function modelStatusCard(cur) {
+  const missing = cur.missing || []
+  const statusLine = cur.ready
+    ? `已接上 · ${cur.model || '（未命名模型）'}`
+    : `未接上 · 缺 ${llmMissingText(missing) || '（未知）'}`
   return card(
-    h('div', { class: 'sec-title', text: '当前状态' }),
-    h('div', { class: 'kv' }, h('span', { class: 'k', text: '接上了吗' }),
-      h('span', { class: 'v', text: cur.ready
-        ? `是（端点为${cur.source === 'inferred' ? '按模型名推断值' : '配置值'}）`
-        : `否 —— 缺 ${(cur.missing || []).join('、')}` })),
-    h('div', { class: 'kv' }, h('span', { class: 'k', text: '值来自' }),
-      h('span', { class: 'v', text: ORIGIN_TEXT[cur.origin] || cur.origin })),
-    h('div', { class: 'kv' }, h('span', { class: 'k', text: '深度思考' }),
-      h('span', { class: 'v', text: cur.reasoning_effort || '不指定' })),
-    h('div', { class: 'kv' }, h('span', { class: 'k', text: '实际下发' }),
-      h('span', { class: 'v', text: !cur.thinking_effort
-        ? '一个思考参数都不发'
-        : (['off', 'disabled', 'none'].includes(cur.thinking_effort)
-          ? '关闭思考（thinking: disabled）' : `发 ${cur.thinking_effort}`) })),
-    h('div', { class: 'kv' }, h('span', { class: 'k', text: '上下文窗口' }),
-      h('span', { class: 'v', text: cur.context_window != null
-        ? `${cur.context_window} token`
-        : '未取到（旧后端？）' })),
-    h('div', { class: 'kv' }, h('span', { class: 'k', text: 'API Key' }),
-      h('span', { class: 'v', text: cur.api_key && cur.api_key.present
-        ? `${cur.api_key.masked}（来自 ${cur.api_key.source || '未知'}）`
-        : '未配置 —— 在本页上方填写，或放环境变量 NPC_API_KEY / 工程根 api_key.txt' })),
+    h('div', { class: 'model-status', title: cur.ready ? null : `缺 ${llmMissingRaw(missing)}` },
+      h('span', { class: 'dot', style: cur.ready ? 'background:var(--green)' : 'background:var(--red)' }),
+      h('span', { text: statusLine })),
     ...(cur.api_key && cur.api_key.perm_hint
       ? [h('p', { class: 'hint', text: cur.api_key.perm_hint })]
-      : []))
-}
-
-// 成本面板接在模型页：换脑决策与花费直接相关，放一起看。
-// 用 /api/state 的 usage（store.state 里已有，route() 拉过），不必再发一次请求。
-function usagePanelNode() {
-  const usage = store.state && store.state.usage
-  const onReset = async () => {
-    const ok = await confirmDialog({
-      title: '清空花费统计？',
-      message: '只删 store/usage_ledger.jsonl，聊天记录与记忆都不动。',
-      confirmText: '清空统计',
-      danger: true,
-    })
-    if (!ok) return
-    try {
-      await api('/api/usage/reset', { method: 'POST' })
-      store.flash = { text: '花费统计已清空', kind: 'ok' }
-      await route()
-    } catch (e) {
-      store.flash = { text: `重置失败：${e.message}`, kind: 'error' }
-      await route()
-    }
-  }
-  return usagePanel(usage, onReset)
+      : []),
+    h('details', { class: 'fld-help' },
+      h('summary', { text: '详细状态' }),
+      h('div', { class: 'model-status-detail' },
+        h('div', { class: 'kv' }, h('span', { class: 'k', text: '值来自' }),
+          h('span', { class: 'v', text: ORIGIN_TEXT[cur.origin] || cur.origin })),
+        h('div', { class: 'kv' }, h('span', { class: 'k', text: '深度思考' }),
+          h('span', { class: 'v', text: cur.reasoning_effort || '不指定' })),
+        h('div', { class: 'kv' }, h('span', { class: 'k', text: '实际下发' }),
+          h('span', { class: 'v', text: !cur.thinking_effort
+            ? '一个思考参数都不发'
+            : (['off', 'disabled', 'none'].includes(cur.thinking_effort)
+              ? '关闭思考（thinking: disabled）' : `发 ${cur.thinking_effort}`) })),
+        h('div', { class: 'kv' }, h('span', { class: 'k', text: '上下文窗口' }),
+          h('span', { class: 'v', text: cur.context_window != null
+            ? `${cur.context_window} token`
+            : '未取到（旧后端？）' })),
+        h('div', { class: 'kv' }, h('span', { class: 'k', text: 'API Key' }),
+          h('span', { class: 'v', text: cur.api_key && cur.api_key.present
+            ? `${cur.api_key.masked}（来自 ${cur.api_key.source || '未知'}）`
+            : '未配置 —— 在「连接方式」里填写，或放环境变量 NPC_API_KEY / 工程根 api_key.txt' })))))
 }

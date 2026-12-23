@@ -82,14 +82,21 @@ async function renderPersonas(view) {
   const box = h('div', { class: 'mem-list' }, stateBlock('', '加载中…'))
   const newId = h('input', { class: 'input narrow', placeholder: '新 NPC id，如 cang' })
 
-  // 删除用的下拉（不复用 npcSelect —— 那个会顺手改掉当前选中的 NPC）
-  const delSel = h('select', { class: 'input narrow', id: 'persona-del' },
-    store.personas.map((p) => h('option', {
-      value: p.id, text: p.name ? `${p.id} · ${p.name}` : p.id,
-    })))
-  if (store.npcId) delSel.value = store.npcId
-
-  const openSel = npcSelect((id) => openPersona(box, id), store.npcId)
+  // 「打开」下拉：切换前先确认是否有未保存修改；取消时把下拉与 store.npcId 都恢复原值
+  // （npcSelect 在回调前就已改了 store.npcId）
+  let lastPick = ''
+  let lastNpcId = store.npcId
+  const openSel = npcSelect(async (id) => {
+    if (!(await confirmLeaveGuard())) {
+      if (openSel.tagName === 'SELECT') openSel.value = lastPick
+      store.npcId = lastNpcId
+      return
+    }
+    lastPick = id
+    lastNpcId = store.npcId
+    await openPersona(box, id)
+  }, store.npcId)
+  if (openSel.tagName === 'SELECT') lastPick = openSel.value
 
   view.append(
     h('div', { class: 'filter-row' },
@@ -101,10 +108,13 @@ async function renderPersonas(view) {
           const id = newId.value.trim()
           const problem = npcIdProblem(id)
           if (problem) { bannerFlash(box, problem, 'error'); return }
+          if (!(await confirmLeaveGuard())) return
           if (store.personas.some((p) => p.id === id)) {
             // 已存在：打开现有卡，绝不拿空模板覆盖它
             newId.value = ''
             store.npcId = id
+            lastPick = id
+            lastNpcId = id
             if (openSel.tagName === 'SELECT') openSel.value = id
             await openPersona(box, id)
             bannerFlash(box, `「${id}」已存在，已打开现有角色卡（没有覆盖）`, 'warn')
@@ -113,42 +123,12 @@ async function renderPersonas(view) {
           await openPersona(box, id, { ...NEW_PERSONA_TPL, id })
         },
       })),
-    h('div', { class: 'filter-row' },
-      h('label', { class: 'hint', for: 'persona-del', text: '删除：' }), delSel,
-      h('button', {
-        class: 'btn tiny danger', icon: 'trash', text: '删除这张角色卡',
-        onclick: async () => {
-          const id = delSel.value
-          if (!id) return
-          // 二次确认必须说清"保留什么"（文案来自后端下发）—— 删卡不该连带删记忆
-          const ok = await confirmDialog({
-            title: `删掉角色卡「${id}」？`,
-            message: [keptNote(), `只会删掉 personas/${id}.json，此操作不可撤销。`],
-            confirmText: '删除角色卡',
-            danger: true,
-          })
-          if (!ok) return
-          try {
-            const res = await api(`/api/personas/${encodeURIComponent(id)}`, { method: 'DELETE' })
-            const kept = res.kept || {}
-            store.flash = {
-              text: `已删除角色卡 ${id} —— ${kept.note || keptNote()}（保留了 `
-                    + `${kept.memory_entries ?? '?'} 条记忆、${kept.chat_messages ?? '?'} 条聊天）`,
-              kind: 'ok',
-            }
-            if (store.npcId === id) store.npcId = null
-          } catch (e) {
-            store.flash = { text: `删除失败：${e.message}`, kind: 'error' }
-          }
-          await route()
-        },
-      }),
-      h('span', { class: 'hint', text: keptNote() })),
     box)
   await openPersona(box, store.npcId)
 }
 
 async function openPersona(box, npcId, tpl) {
+  setLeaveGuard(null)
   if (!npcId) { box.replaceChildren(banner('先建一张角色卡', 'error')); return }
   // 总是先问服务端：即使点了「新建」也要确认这张卡真的不存在，
   // 否则列表缓存过期时会拿空模板覆盖真卡。
@@ -175,7 +155,20 @@ async function openPersona(box, npcId, tpl) {
     spellcheck: 'false', 'aria-label': `personas/${npcId}.json 内容`,
   })
   const dirtyBadge = h('span', { class: 'dirty-badge', text: '未保存', style: 'display:none' })
-  const syncDirty = () => { dirtyBadge.style.display = area.value !== initialText ? '' : 'none' }
+  const isDirty = () => area.value !== initialText
+  const syncDirty = () => { dirtyBadge.style.display = isDirty() ? '' : 'none' }
+
+  // 未保存提醒：切 NPC / 新建 / 刷新 / 切页 / 关标签页都由这一份守卫驱动
+  setLeaveGuard({
+    dirty: isDirty,
+    confirm: () => confirmDialog({
+      title: '放弃未保存的修改？',
+      message: '当前角色卡有还没保存的修改，继续会丢失这些改动。',
+      confirmText: '放弃修改',
+      cancelText: '继续编辑',
+      danger: true,
+    }),
+  })
 
   const save = async () => {
     let parsed
@@ -185,8 +178,34 @@ async function openPersona(box, npcId, tpl) {
       const r = await api(`/api/personas/${npcId}`, { method: 'PUT', body: parsed })
       store.npcId = r.npc_id || npcId
       store.flash = { text: `已保存 ${store.npcId}`, kind: 'ok' }
-      await route()          // 重渲染整页：刷新「打开 / 删除」下拉并显示保存结果
+      setLeaveGuard(null)    // 保存成功后的重渲染不弹「放弃修改」
+      await route()          // 重渲染整页：刷新「打开」下拉并显示保存结果
     } catch (e) { bannerFlash(box, e.message, 'error') }
+  }
+
+  // 只删当前打开的这张卡（尚未保存过的新卡不显示入口）
+  const remove = async () => {
+    const ok = await confirmDialog({
+      title: `删掉角色卡「${npcId}」？`,
+      message: [keptNote(), `只会删掉 personas/${npcId}.json，此操作不可撤销。`],
+      confirmText: '删除角色卡',
+      danger: true,
+    })
+    if (!ok) return
+    try {
+      const res = await api(`/api/personas/${encodeURIComponent(npcId)}`, { method: 'DELETE' })
+      const kept = res.kept || {}
+      store.flash = {
+        text: `已删除角色卡 ${npcId} —— ${kept.note || keptNote()}（保留了 `
+              + `${kept.memory_entries ?? '?'} 条记忆、${kept.chat_messages ?? '?'} 条聊天）`,
+        kind: 'ok',
+      }
+      if (store.npcId === npcId) store.npcId = null
+    } catch (e) {
+      store.flash = { text: `删除失败：${e.message}`, kind: 'error' }
+    }
+    setLeaveGuard(null)
+    await route()
   }
 
   const format = () => {
@@ -218,6 +237,10 @@ async function openPersona(box, npcId, tpl) {
     h('div', { class: 'fld-row editor-bar' },
       h('span', { class: 'hint', text: `personas/${npcId}.json` }),
       dirtyBadge,
+      ...(existed ? [h('button', {
+        class: 'btn tiny danger', type: 'button', icon: 'trash', text: '删除这张卡',
+        onclick: remove,
+      })] : []),
       h('span', { class: 'spacer' }),
       h('button', {
         class: 'btn', type: 'button', icon: 'format', text: '格式化',

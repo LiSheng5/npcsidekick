@@ -437,6 +437,16 @@ input[type='checkbox'] {
   box-shadow: var(--shadow-sm);
 }
 
+/* 可折叠卡片（原生 details，默认收起）：summary 用 .sec-title 当标题 */
+details.fold > summary {
+  cursor: pointer;
+  user-select: none;
+}
+
+details.fold:not([open]) > summary {
+  margin-bottom: 0;
+}
+
 /* ── 状态 ── */
 /* 空态不带外边距，外边距统一交给所在容器（.mem-list / .turns 已有内边距） */
 .state {
@@ -1044,6 +1054,12 @@ input[type='checkbox'] {
   transform: translateY(-4px);
 }
 
+/* 提示条里带操作按钮（如「去配置模型」「去配置」） */
+.banner .btn {
+  margin-left: 10px;
+  vertical-align: middle;
+}
+
 /* 页面级一次性提示（route() 插在 page-head 之后）：与内容列同宽同左缘 */
 #view > .banner {
   margin: 0 var(--page-pad) 14px;
@@ -1135,19 +1151,63 @@ input[type='checkbox'] {
 }
 
 /* ── 试对话 ── */
+/* 页头按钮与下方对话区同右缘（试对话占满主区宽度，不套 980px 内容列） */
+.page-head.play-head {
+  max-width: none;
+  padding-left: 24px;
+  padding-right: 24px;
+}
+
+/* NPC / 适配器选择条：始终可见，放在对话区上方 */
+.play-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 18px;
+  padding: 0 24px 14px;
+  animation: fadeUp var(--dur) var(--ease) both;
+}
+
+.play-pick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.play-pick .hint {
+  margin: 0;
+  white-space: nowrap;
+}
+
+.play-pick select.input {
+  width: auto;
+  max-width: 280px;
+}
+
 .play-wrap {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 1fr 340px;
+  grid-template-columns: 1fr;      /* 默认调试栏收起：对话区占满宽度 */
   border-top: 1px solid var(--border);
   animation: fadeUp var(--dur) var(--ease) both;
+}
+
+.play-wrap.debug-open {
+  grid-template-columns: 1fr 340px;
 }
 
 .play-chat {
   display: flex;
   flex-direction: column;
   min-height: 0;
+}
+
+/* 试对话顶部「未接上模型」提示：贴着对话区内边距 */
+.play-model-warn {
+  margin: 12px 24px 0;
 }
 
 .turns {
@@ -1365,6 +1425,28 @@ input[type='checkbox'] {
 /* ── 模型页：卡片内表单行 / 连接方式分段控件 ──────────────
    .filter-row 既是页面级工具条、也是卡片内表单行：卡片内把页面级的 32px 内边距归零，
    标签固定 84px 列宽，控件撑满剩余宽度，长 placeholder 不会被截断。 */
+/* 顶部状态卡：一行结论 + 默认收起的详细状态 */
+.model-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.model-status .dot {
+  width: 8px;
+  height: 8px;
+}
+
+.card > .model-status + .fld-help {
+  margin-top: 8px;
+}
+
+.model-status-detail {
+  margin-top: 8px;
+}
+
 .card .filter-row {
   padding: 0;
   max-width: none;
@@ -1618,7 +1700,8 @@ input[type='checkbox'] {
   }
 
   /* 试对话：对话占满上方剩余高度，调试栏收到底部并限高滚动 */
-  .play-wrap {
+  .play-wrap,
+  .play-wrap.debug-open {
     grid-template-columns: 1fr;
     grid-template-rows: minmax(0, 1fr) auto;
   }

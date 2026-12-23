@@ -53,7 +53,7 @@ async function loadMemory(box, npcId) {
     const rows = data.entries.map((e) => memoryRow(box, npcId, e))
     box.replaceChildren(compose,
       h('p', { class: 'hint', text: `${data.count} 条` }),
-      ...(rows.length ? rows : [h('div', { class: 'state' }, h('p', { text: '这张记忆卡还是空的' }))]))
+      ...(rows.length ? rows : [h('div', { class: 'state' }, h('p', { text: '还没有记忆。聊天时 NPC 会自己记，也可以在上面手动添加' }))]))
   } catch (e) {
     box.replaceChildren(loadFail(e))
   }

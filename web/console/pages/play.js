@@ -58,9 +58,20 @@ async function renderPlay(view) {
     bannerFlash(turns, '已清空试对话记录（上下文已归零）', 'ok')
   }
 
-  view.replaceChildren(pageHead('试对话（独立窗口）',
+  const head = pageHead('试对话（独立窗口）',
     'POST /api/talk 真流式（delta / action / audio / done）；试对话单独存 store/{id}_play_chat.jsonl，不混入主「聊天记录」；动作由大脑同步调适配器执行（结果不写记忆卡，只回到本轮上下文）',
-    h('button', { class: 'btn', icon: 'eraser', text: '清屏', onclick: () => { clearPlay() } })))
+    h('button', { class: 'btn', icon: 'eraser', text: '清屏', onclick: () => { clearPlay() } }))
+  head.classList.add('play-head')
+  view.replaceChildren(head)
+
+  // 模型没配好：对话区顶部常驻提示 + 去配置入口
+  const llm = llmSummary(store.state)
+  const modelWarn = llm.ok ? null : h('div', { class: 'banner warn play-model-warn' },
+    h('span', { text: '还没接上模型，现在只会用角色卡的固定回复' }),
+    h('button', {
+      class: 'btn tiny', icon: 'cpu', text: '去配置',
+      onclick: () => { location.hash = '#/model' },
+    }))
 
   const input = h('textarea', { class: 'input', rows: '2', placeholder: '玩家说的话（Ctrl+Enter 发送）' })
   const sendBtn = h('button', {
@@ -88,24 +99,22 @@ async function renderPlay(view) {
   const onlineAdapters = adapterNames.filter((m) => adaptersState[m].online)
   let adapterChoice = onlineAdapters[0] || ''
   const adapterSelect = adapterNames.length
-    ? h('select', { class: 'input', style: 'width:100%' },
+    ? h('select', { class: 'input' },
         h('option', { value: '', text: onlineAdapters.length ? '不指定（仅一个在线适配器时自动用它）' : '不指定（当前没有在线适配器）' }),
         ...adapterNames.map((m) => h('option', {
           value: m,
           text: `${m}（${adaptersState[m].online ? '在线' : '离线'} · ${adaptersState[m].actions} 动作）`,
           disabled: !adaptersState[m].online,
         })))
-    : h('span', { class: 'hint', text: '还没有适配器报到 —— 去「适配器 / 能力」页模拟一次' })
+    : h('span', { class: 'hint', text: '还没有适配器报到 —— 去「适配器 / 能力」页的「模拟报到（调试用）」模拟一次' })
   if (adapterNames.length) {
     adapterSelect.value = adapterChoice
     adapterSelect.addEventListener('change', () => { adapterChoice = adapterSelect.value })
   }
 
-  const debug = h('div', { class: 'play-debug', id: 'play-debug' },
+  // 右栏只放调试项；整栏可收起，默认收起（对话区占满宽度）
+  const debug = h('div', { class: 'play-debug', id: 'play-debug', hidden: true },
     h('div', { class: 'sec-title', text: '调试' }),
-    h('div', { class: 'kv' }, h('span', { class: 'k', text: 'NPC' }),
-      h('span', { class: 'v' }, npcSelect((id) => { loadHistory(id) }))),
-    h('div', { class: 'kv' }, h('span', { class: 'k', text: '适配器' }), h('span', { class: 'v', style: 'flex:1' }, adapterSelect)),
     h('label', { class: 'fld' }, h('span', { text: 'observation' }), obs),
     h('label', { class: 'fld' },
       h('span', { text: `语音播报${ttsReady ? '' : '（未装 edge-tts）'}` }),
@@ -115,9 +124,37 @@ async function renderPlay(view) {
           : 'pip install edge-tts 后可用；缺依赖时纯文本保底' }))),
     framesBox)
 
-  view.append(h('div', { class: 'play-wrap' },
-    h('div', { class: 'play-chat' }, turns, h('div', { class: 'composer' }, input, stopBtn, sendBtn)),
-    debug))
+  const debugToggle = h('button', {
+    class: 'btn', type: 'button', icon: 'format', text: '调试',
+    'aria-expanded': 'false', 'aria-controls': 'play-debug',
+    title: '展开 / 收起右侧调试栏（observation、语音播报、帧序列）',
+  })
+
+  const toolbar = h('div', { class: 'play-toolbar' },
+    h('div', { class: 'play-pick' }, h('span', { class: 'hint', text: 'NPC：' }),
+      npcSelect((id) => { loadHistory(id) })),
+    h('div', { class: 'play-pick' }, h('span', { class: 'hint', text: '适配器：' }), adapterSelect),
+    h('span', { class: 'spacer' }),
+    debugToggle)
+
+  const wrap = h('div', { class: 'play-wrap' },
+    h('div', { class: 'play-chat' },
+      modelWarn,
+      turns,
+      h('div', { class: 'composer' }, input, stopBtn, sendBtn)),
+    debug)
+
+  const setDebugOpen = (open) => {
+    wrap.classList.toggle('debug-open', open)
+    debug.hidden = !open
+    debugToggle.setAttribute('aria-expanded', String(open))
+    setLabel(debugToggle, open ? '收起调试' : '调试')
+  }
+  debugToggle.addEventListener('click', () => {
+    setDebugOpen(!wrap.classList.contains('debug-open'))
+  })
+
+  view.append(toolbar, wrap)
   await loadHistory(store.npcId)
 
   // 只有用户本来就贴在底部时才跟随流式输出，往上翻历史时不会被拽回来
