@@ -42,7 +42,7 @@
 写了 `profile`，下面这些**全部被忽略**：`identity` / `personality` / `speech_style` / `voice_samples` / `taboos`。
 （`profile` 也可以写成字符串数组，一行一条。）
 
-#### 路线 B：结构化（老字段，老卡不用改）
+#### 路线 B：结构化
 
 不写 `profile`，就按老字段拼。全部可留空：
 
