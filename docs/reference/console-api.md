@@ -9,7 +9,7 @@
 | 能力清单 | `GET /api/capabilities` |
 | 模型设置 | `GET /api/llm`、`PUT /api/llm`、`DELETE /api/llm`、`POST /api/llm/test`、`POST /api/llm/models`、`GET /api/llm/catalog`、`POST /api/llm/catalog/refresh` |
 | 角色卡 | `GET /api/personas`、`GET /api/personas/{npc_id}`、`PUT /api/personas/{npc_id}`、`DELETE /api/personas/{npc_id}` |
-| 关系网与头像 | `GET /api/relationships`、`POST /api/npcs/{npc_id}/avatar`、`DELETE /api/npcs/{npc_id}/avatar` |
+| 关系网与头像 | `GET /api/relationships`（可选 `?game=<游戏名>` 按角色卡 `game` 字段筛选，`?game=__ungrouped__` 看未分组；不传返回全部）、`POST /api/npcs/{npc_id}/avatar`、`DELETE /api/npcs/{npc_id}/avatar` |
 | 记忆 | `GET/POST /api/npcs/{npc_id}/memory`、`PUT/DELETE /api/npcs/{npc_id}/memory/{entry_id}` |
 | 聊天记录 | `GET/DELETE /api/npcs/{npc_id}/chat`、`POST /api/npcs/{npc_id}/chat/archive`、`GET /api/npcs/{npc_id}/chat/archives`、`GET /api/npcs/{npc_id}/chat/archives/{archive_id}`、`POST /api/npcs/{npc_id}/chat/archives/{archive_id}/restore`、`DELETE /api/npcs/{npc_id}/chat/archives/{archive_id}` |
 | 非契约游戏面辅助 | `POST /api/tts`、`POST /api/usage/reset`、`GET /api/state`、`GET /api/npcs`、`GET /api/events` |

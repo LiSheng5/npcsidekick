@@ -71,7 +71,11 @@ PERSONA_FIELD_HELP = [
     ["entity_synonyms", "同义词族", "同一东西的多种叫法归到一个标准词，供记忆检索（可留空）"],
     ["voice", "音色", "TTS 音色名（要装 edge-tts 才有声），留空用默认"],
     ["relations", "关系网", "只画控制台关系图，不影响对话；[{who, how, weight}]"],
+    ["game", "游戏", "这张卡属于哪个游戏（如 模拟人生4 / 上古卷轴5天际）；只用于关系网按游戏分组，不影响对话，留空归入「未分组」"],
 ]
+
+# 关系网里「没有 game 字段的角色卡」分组键（查询参数 `?game=` 与返回的 games[].key 共用）
+UNGROUPED_GAME_KEY = "__ungrouped__"
 
 
 @dataclass
@@ -344,19 +348,26 @@ def _routes_relationships(router: APIRouter, ctx: _ConsoleCtx) -> None:
     """关系网（persona 的 relations 字段驱动；无数据 → 诚实空态）。"""
 
     @router.get("/relationships")
-    def get_relationships():
-        """关系图数据源 {source, nodes, edges}。
+    def get_relationships(game: Optional[str] = None):
+        """关系图数据源 {source, game, games, nodes, edges}。
 
         关系的唯一来源是 `personas/{id}.json` 的可选 `relations` 字段（制作者手填）；
         没填 → `source="none"` + 空 edges，
         UI 明确提示，**绝不用假数据顶替**。
+
+        游戏分组由角色卡的可选 `game` 字段决定（只用于展示分组，不进提示词、不影响对话）：
+          · 不传 `game` → 全部角色卡一张图（向后兼容）
+          · `?game=<游戏名>` → 只看该游戏的角色卡与它们之间的关系
+          · `?game=__ungrouped__` → 只看没填 game 的角色卡
+        筛选时，指向另一个游戏角色的关系边会被丢掉（不跨游戏连线）；指向
+        玩家 / 阵营等非角色卡对象（合成节点）的边保留。
         """
         nodes: Dict[str, Dict[str, Any]] = {}
         edges: List[Dict[str, Any]] = []
         for path in persona_files(ctx.persona_dir):
             pid = path.stem
             node: Dict[str, Any] = {"id": pid, "type": "npc", "name": pid,
-                                    "identity": "", "error": None,
+                                    "identity": "", "error": None, "game": "",
                                     "avatar": ctx.avatar_url(pid)}
             try:
                 data = read_persona(path)
@@ -366,6 +377,8 @@ def _routes_relationships(router: APIRouter, ctx: _ConsoleCtx) -> None:
                 continue
             node["name"] = data.get("name") or pid
             node["identity"] = persona_blurb(data)
+            raw_game = data.get("game")
+            node["game"] = raw_game.strip() if isinstance(raw_game, str) else ""
             relations = data.get("relations")
             if isinstance(relations, list):
                 for rel in relations:
@@ -388,22 +401,46 @@ def _routes_relationships(router: APIRouter, ctx: _ConsoleCtx) -> None:
                     })
             nodes[pid] = node
 
+        # 游戏分组清单（按全部角色卡统计；没填 game 的归入「未分组」）
+        counts: Dict[str, int] = {}
+        for n in nodes.values():
+            counts[n["game"]] = counts.get(n["game"], 0) + 1
+        games = [{"key": g, "label": g, "count": counts[g]}
+                 for g in sorted(k for k in counts if k)]
+        if "" in counts:
+            games.append({"key": UNGROUPED_GAME_KEY, "label": "未分组", "count": counts[""]})
+
+        all_persona_ids = set(nodes)
+        selected = ""
+        if game is not None:
+            selected = game
+            allowed = {pid for pid, n in nodes.items()
+                       if (n["game"] == "" if game == UNGROUPED_GAME_KEY else n["game"] == game)}
+            edges = [e for e in edges
+                     if e["source"] in allowed
+                     and not (e["target"] in all_persona_ids and e["target"] not in allowed)]
+            nodes = {pid: nodes[pid] for pid in allowed}
+
         # 边里出现但不在角色卡里的对象（玩家 / 阵营 / 物件…）→ 补合成节点，不假设类型
         for edge in edges:
             for end in (edge["source"], edge["target"]):
                 if end not in nodes:
                     nodes[end] = {"id": end, "type": "custom", "name": end,
-                                  "identity": "", "error": None, "synthetic": True,
-                                  "avatar": ctx.avatar_url(end)}
+                                  "identity": "", "error": None, "game": "",
+                                  "synthetic": True, "avatar": ctx.avatar_url(end)}
 
         source = "persona" if edges else "none"
+        note = ""
+        if source == "none":
+            note = ("还没有任何关系数据 —— 在角色卡里加可选字段 "
+                    "relations: [{\"who\": \"<对方 id>\", \"how\": \"关系\", \"weight\": 1}]")
         return {
             "source": source,
+            "game": selected,
+            "games": games,
             "nodes": list(nodes.values()),
             "edges": edges,
-            "note": ("还没有任何关系数据 —— 在角色卡里加可选字段 "
-                     "relations: [{\"who\": \"<对方 id>\", \"how\": \"关系\", \"weight\": 1}]"
-                     if source == "none" else ""),
+            "note": note,
         }
 
 

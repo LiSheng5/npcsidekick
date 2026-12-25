@@ -78,24 +78,37 @@ function tightViewBox(nodes, pos, pad = 80) {
   }
 }
 
+// 当前选中的游戏分组键（null = 还没选过，取第一个分组）；切页/刷新后保留选择
+let graphGame = null
+
 async function renderGraph(view) {
-  view.replaceChildren(pageHead('关系网', '查看角色卡里填写的人物关系',
-    'personas/*.json 的 relations 字段（制作者手填）—— 没填就显示空态，大脑不编造关系'))
+  view.replaceChildren(pageHead('关系网', '按游戏查看角色之间的关系',
+    '角色卡里的 game 字段决定它属于哪个游戏（没填的归入「未分组」）；relations 字段画关系，不跨游戏连线'))
   const box = h('div', { class: 'graph-slot' }, stateBlock('', '加载中…'))
   view.append(box)
   let data
   try {
-    data = await api('/api/relationships')
+    // 先拿全量只为游戏分组清单；选中哪个分组再单独取该组数据
+    const all = await api('/api/relationships')
+    const games = all.games || []
+    if (!games.length) {
+      box.replaceChildren(h('div', { class: 'state' },
+        h('p', { text: '还没有角色卡 —— personas/ 下加一个 JSON 就多一个角色' })))
+      return
+    }
+    if (graphGame === null || !games.some((g) => g.key === graphGame)) graphGame = games[0].key
+    data = await api(`/api/relationships?game=${encodeURIComponent(graphGame)}`)
+    data.games = games
   } catch (e) {
     box.replaceChildren(loadFail(e))
     return
   }
   if (!data.nodes.length) {
     box.replaceChildren(h('div', { class: 'state' },
-      h('p', { text: '还没有角色卡 —— personas/ 下加一个 JSON 就多一个角色' })))
+      h('p', { text: '这个分组下还没有角色卡' })))
     return
   }
-  drawGraph(box, data)
+  drawGraph(box, data, (key) => { graphGame = key; renderGraph(view) })
 }
 
 // ── 关系图主体：drawGraph 的三个半边 ──────────────────────
@@ -400,7 +413,8 @@ function graphInspectorKids(g) {
         h('div', { class: 'sec-title', text: '数据来源' }),
         h('p', { class: 'sub', text: data.source === 'persona'
           ? '角色卡里的 relations 字段（制作者手填）'
-          : '还没有任何关系数据' })),
+          : '还没有任何关系数据' }),
+        h('p', { class: 'sub', text: `当前分组：${((data.games || []).find((x) => x.key === data.game) || {}).label || '全部'}` })),
       h('div', { class: 'sec' },
         h('div', { class: 'sec-title', text: '操作' }),
         h('p', { class: 'sub', text: '滚轮缩放 · 拖拽空白处平移 · 拖节点调位置 · 双击节点聚焦看它的邻居' })),
@@ -420,7 +434,7 @@ function graphInspectorKids(g) {
         h('div', { class: 'sec-title', text: '怎么加' }),
         h('div', { class: 'quiet-note' },
           h('div', { text: '在 personas/{id}.json 里加可选字段：' }),
-          h('div', { class: 'dbg-box', text: '"relations": [\n  { "who": "ali", "how": "师徒", "weight": 0.8 }\n]' }))))
+          h('div', { class: 'dbg-box', text: '"game": "模拟人生4",\n"relations": [\n  { "who": "ali", "how": "师徒", "weight": 0.8 }\n]' }))))
     }
     return kids
   }
@@ -469,7 +483,7 @@ function graphInspectorKids(g) {
   ]
 }
 
-function drawGraph(box, data) {
+function drawGraph(box, data, onGameChange) {
   const basePos = layeredLayout(data.nodes, data.edges)
   const byId = {}
   data.nodes.forEach((n) => { byId[n.id] = n })
@@ -499,7 +513,16 @@ function drawGraph(box, data) {
     applyGraphView(g)
     renderGraphContent(g)
   }
+  const gameSel = h('select', {
+    class: 'input narrow', title: '选择游戏分组', 'aria-label': '选择游戏分组',
+    onchange: (ev) => { if (onGameChange) onGameChange(ev.target.value) },
+  }, (data.games || []).map((g) => h('option', {
+    value: g.key, text: `${g.label}（${g.count}）`,
+  })))
+  gameSel.value = data.game || ''
+
   const toolbar = h('div', { class: 'toolbar' },
+    gameSel,
     h('input', {
       class: 'input', placeholder: '搜索角色…', style: 'width:180px',
       oninput: (ev) => { g.query = ev.target.value; renderGraphContent(g) },

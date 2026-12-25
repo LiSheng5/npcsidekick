@@ -41,6 +41,10 @@
       }
     },
     "voice": {"type": "string"},
+    "game": {
+      "type": "string",
+      "description": "可选：NPC 属于哪个游戏（如 模拟人生4 / 上古卷轴5天际）。只用于控制台关系网按游戏分组筛选，不进系统提示词；留空归入「未分组」"
+    },
     "relations": {
       "type": "array",
       "items": {

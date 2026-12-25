@@ -43,6 +43,7 @@
 | `entity_synonyms` | object（string → string 或 string[]） | 否（供记忆检索） | 同义词族：标准词 → 别名列表；标准词本身也应写进列表，否则检索可能不命中 |
 | `voice` | string | 否 | TTS 音色名（如 `zh-CN-XiaoxiaoNeural`）；依赖 `edge-tts` |
 | `relations` | array of object | 否 | 关系网（仅控制台关系图）；条目可含 `who` / `target` / `how` / `type` / `weight` / `score` 及任意扩展元数据 |
+| `game` | string | 否 | NPC 所属游戏（如 `模拟人生4`）；只用于控制台关系网按游戏分组筛选，不进提示词；留空归入「未分组」 |
 
 - `name` 不进系统提示词；角色卡里没有「让模型自称 name」的专用字段，需要名字请写进 `profile` 或 `identity`。
 - 读取容忍：`core/personas.read_persona` 只要求文件是 JSON 对象；字段类型写错（如 `taboos` 写成字符串）

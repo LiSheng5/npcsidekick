@@ -501,6 +501,59 @@ def test_relationships_ignores_non_list_relations(tmp_store, write_persona, make
     assert data["source"] == "none" and data["edges"] == []
 
 
+# ── 关系网按游戏分组 ──────────────────────────────────────
+
+def test_relationships_group_by_game_field(tmp_store, write_persona, make_app_client):
+    """game 字段决定分组：不传 game 仍是全部；传 game 只看该游戏，不跨游戏连线。"""
+    write_persona("cang", name="贝拉", game="模拟人生4", relations=[
+        {"who": "玩家", "how": "朋友"},
+        {"who": "lydia", "how": "异世界熟人"},      # 跨游戏边 → 分组视图里应被丢掉
+    ])
+    write_persona("lydia", name="莱迪亚", game="上古卷轴5天际", relations=[
+        {"who": "玩家", "how": "追随者"},
+    ])
+    write_persona("nobody")                          # 没填 game → 未分组
+    client = make_app_client()
+
+    all_data = client.get("/api/relationships").json()
+    assert all_data["game"] == ""
+    assert all_data["games"] == [
+        {"key": "上古卷轴5天际", "label": "上古卷轴5天际", "count": 1},
+        {"key": "模拟人生4", "label": "模拟人生4", "count": 1},
+        {"key": console_api.UNGROUPED_GAME_KEY, "label": "未分组", "count": 1},
+    ]
+    assert {n["id"] for n in all_data["nodes"]} == {"cang", "lydia", "nobody", "玩家"}
+    assert len(all_data["edges"]) == 3
+
+    sims = client.get("/api/relationships", params={"game": "模拟人生4"}).json()
+    assert sims["game"] == "模拟人生4"
+    assert {n["id"] for n in sims["nodes"]} == {"cang", "玩家"}
+    assert [(e["source"], e["target"]) for e in sims["edges"]] == [("cang", "玩家")]
+
+    skyrim = client.get("/api/relationships", params={"game": "上古卷轴5天际"}).json()
+    assert {n["id"] for n in skyrim["nodes"]} == {"lydia", "玩家"}
+    assert [(e["source"], e["target"]) for e in skyrim["edges"]] == [("lydia", "玩家")]
+
+    ungrouped = client.get("/api/relationships",
+                           params={"game": console_api.UNGROUPED_GAME_KEY}).json()
+    assert [n["id"] for n in ungrouped["nodes"]] == ["nobody"]
+    assert ungrouped["edges"] == [] and ungrouped["source"] == "none"
+
+    # 不存在的游戏 → 空图，不编造
+    ghost = client.get("/api/relationships", params={"game": "不存在的游戏"}).json()
+    assert ghost["nodes"] == [] and ghost["edges"] == []
+
+
+def test_relationships_game_field_type_tolerance(tmp_store, write_persona, make_app_client):
+    """game 写成非字符串 / 空白 → 当作没填，归入未分组（读取容忍）。"""
+    write_persona("cang", game=123)
+    write_persona("ali", game="   ")
+    client = make_app_client()
+
+    games = client.get("/api/relationships").json()["games"]
+    assert games == [{"key": console_api.UNGROUPED_GAME_KEY, "label": "未分组", "count": 2}]
+
+
 # ── 头像（关系网节点）────────────────────────────────────
 
 def _png_data_uri(extra: bytes = b"\x89PNG\r\n\x1a\n") -> str:
