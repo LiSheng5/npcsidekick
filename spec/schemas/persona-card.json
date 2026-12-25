@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "角色卡（personas/{id}.json）",
-  "description": "一张卡 = 一个 NPC = personas/{id}.json。除 id 外全部可选；未知字段原样保留、不进系统提示词（读取容忍）。元字段（schema_version / author / license / rating / tags / requires）可选、原样保存、不进提示词、不改运行时 id 规则；author/id 命名空间只用于未来注册表的包标识，安装到本地时另有本地 id。npc_id 口径：^[\\w.-]{1,64}$（Python Unicode \\w，中文放行），不以 _ 开头（_ 是模板/说明文件的保留前缀），且不能是 . 或 ..。",
+  "description": "一张卡 = 一个 NPC = personas/{id}.json。除 id 外全部可选；未知字段原样保留、不进系统提示词（读取容忍）。元字段（schema_version / summary / author / license / rating / tags / requires）可选、原样保存、不进提示词、不改运行时 id 规则；author/id 命名空间只用于未来注册表的包标识，安装到本地时另有本地 id。npc_id 口径：^[\\w.-]{1,64}$（Python Unicode \\w，中文放行），不以 _ 开头（_ 是模板/说明文件的保留前缀），且不能是 . 或 ..。",
   "type": "object",
   "required": ["id"],
   "properties": {
@@ -59,6 +59,10 @@
       "type": "integer",
       "minimum": 1,
       "description": "元字段：角色卡结构版本"
+    },
+    "summary": {
+      "type": "string",
+      "description": "可选元字段：一句话简介（仅展示/分享说明用，不进系统提示词）"
     },
     "author": {
       "type": "string",

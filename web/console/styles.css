@@ -1704,6 +1704,37 @@ details.fold:not([open]) > summary {
   border-color: #b91c1c;
 }
 
+/* 角色卡导入预览 / 改名弹窗：沿用 .modal，预览加宽并支持滚动多行 JSON */
+.modal.modal-wide {
+  width: min(760px, calc(100vw - 32px));
+}
+
+.import-json-preview {
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  max-height: 56vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.import-rename-input {
+  width: 100%;
+  margin-top: 4px;
+}
+
+.import-error {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--red);
+}
+
 /* ── 角色卡页：JSON 编辑器 / 字段说明表 ── */
 
 /* JSON 编辑器：工具条 + 未保存标记 */

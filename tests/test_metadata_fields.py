@@ -1,4 +1,4 @@
-"""T3 —— 角色卡元字段（schema_version / author / license / rating / tags / requires）
+"""T3 —— 角色卡元字段（schema_version / summary / author / license / rating / tags / requires）
 与记忆条目可选字段 origin 的读写口径、只读约束与提示词隔离。
 """
 from __future__ import annotations
@@ -18,6 +18,7 @@ from core.schema import ToolResultStatus
 
 META = {
     "schema_version": 1,
+    "summary": "部落里话不多的老猎手",
     "author": "老周",
     "license": "CC-BY-4.0",
     "rating": "全年龄",
@@ -90,6 +91,24 @@ def test_npc_id_rule_unchanged():
     assert valid_npc_id("cang")
     assert valid_npc_id("张三")
     assert not valid_npc_id("../evil")
+
+
+def test_summary_meta_field_in_schema_and_panel():
+    """summary 是可选字符串元字段：schema 收录、只读面板与空态提示列出、不进字段帮助表、不进提示词。"""
+    root = Path(__file__).resolve().parents[1]
+    schema = json.loads((root / "spec" / "schemas" / "persona-card.json").read_text("utf-8"))
+    assert schema["properties"]["summary"]["type"] == "string"
+    assert "summary" not in schema["required"]
+
+    card = {**BASE_CARD, "summary": "一句话简介"}
+    assert personas.build_system_prompt(card) == personas.build_system_prompt(BASE_CARD)
+
+    js = (root / "web" / "console" / "pages" / "personas.js").read_text("utf-8")
+    meta_line = next(line for line in js.splitlines() if line.startswith("const PERSONA_META_KEYS"))
+    assert "'summary'" in meta_line
+    assert "schema_version / summary / author" in js
+    help_keys = {key for key, _, _ in console_api.PERSONA_FIELD_HELP}
+    assert "summary" not in help_keys
 
 
 def test_console_meta_panel_is_readonly():

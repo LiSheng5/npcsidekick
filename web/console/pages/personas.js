@@ -42,7 +42,7 @@ const keptNote = () => (store.state && store.state.delete_kept_note)
   || '（数据在 store/ 保留，删卡不连带删记忆）'
 
 // 角色卡可选元字段（只读展示用；写仍走上面的 JSON 编辑器，本面板不参与校验与保存）
-const PERSONA_META_KEYS = ['schema_version', 'author', 'license', 'rating', 'tags', 'requires']
+const PERSONA_META_KEYS = ['schema_version', 'summary', 'author', 'license', 'rating', 'tags', 'requires']
 
 function personaMetaValue(value) {
   return typeof value === 'string' ? value : JSON.stringify(value)
@@ -62,7 +62,7 @@ function personaMetaPanel() {
     if (!rows.length) {
       body.replaceChildren(h('p', {
         class: 'hint',
-        text: '这张卡没有元字段（可选：schema_version / author / license / rating / tags / requires）'
+        text: '这张卡没有元字段（可选：schema_version / summary / author / license / rating / tags / requires）'
           + ' —— 本面板只读，写在上面的 JSON 里。',
       }))
       return
@@ -77,11 +77,257 @@ function personaMetaPanel() {
   return { root, update }
 }
 
+// ── 角色卡导入 / 导出 ──────────────────────────────────────
+// 角色卡 JSON 本身就是分享文件：不套外壳、不改 schema_version、不加 format_version，
+// 也不带记忆、头像或聊天记录。导入/导出只用现有的 GET / PUT /api/personas/{id}。
+// 外来内容一律走 textContent（h 的 text）渲染，绝不拼 HTML。
+
+/** 最小弹窗骨架（confirmDialog 只有两键且放不下多行 JSON）：Esc / 点遮罩返回 cancelValue。 */
+function personaModal({ title, wide = false, content = [], actions = [], cancelValue = null, focusIndex = 0, focusEl = null, submitIndex = -1 }) {
+  return new Promise((resolve) => {
+    const dlg = h('dialog', { class: `modal${wide ? ' modal-wide' : ''}`, 'aria-label': title })
+    let settled = false
+    const finish = (value) => {
+      if (settled) return
+      settled = true
+      if (dlg.open) dlg.close()
+      dlg.remove()
+      resolve(value)
+    }
+    const btns = actions.map((a) => h('button', {
+      class: a.className || 'btn', type: 'button', text: a.text,
+      onclick: () => (a.onClick ? a.onClick(finish, btns) : finish(a.value)),
+    }))
+    dlg.append(h('div', { class: 'modal-card' },
+      h('h2', { class: 'modal-title', text: title }),
+      ...content,
+      h('div', { class: 'modal-actions' }, btns)))
+    dlg.addEventListener('cancel', (e) => { e.preventDefault(); finish(cancelValue) })   // Esc
+    dlg.addEventListener('click', (e) => { if (e.target === dlg) finish(cancelValue) })  // 点遮罩
+    if (submitIndex >= 0) {
+      dlg.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && e.target.tagName !== 'BUTTON') {
+          e.preventDefault()
+          btns[submitIndex].click()
+        }
+      })
+    }
+    document.body.append(dlg)
+    dlg.showModal()
+    const target = focusEl || btns[focusIndex]
+    if (target) target.focus()
+  })
+}
+
+async function exportPersona(npcId, dirty) {
+  // 重新 GET 服务端上次保存的内容，不用 textarea 里未保存的文本
+  try {
+    const res = await api(`/api/personas/${encodeURIComponent(npcId)}`)
+    const data = res.persona
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      throw new Error('服务端返回的角色卡不是 JSON 对象')
+    }
+    // 手写的卡可能缺 id 或 id 写错：导出时强制对齐当前文件名（npcId），其余字段含未知字段原样保留
+    const card = { ...data, id: npcId }
+    const blob = new Blob([JSON.stringify(card, null, 2)], { type: 'application/json;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const link = h('a', { href: url, download: `${npcId}.json` })
+    document.body.append(link)
+    link.click()
+    link.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+    if (dirty) toast('导出的是上次保存的版本（页面有未保存修改）', 'info')
+    else toast(`已导出 ${npcId}.json`)
+  } catch (e) {
+    toast(`导出失败：${e.message}`, 'error')
+  }
+}
+
+function previewImportDialog(card) {
+  return personaModal({
+    title: '预览导入的角色卡',
+    wide: true,
+    cancelValue: false,
+    focusIndex: 0,
+    content: [
+      h('p', {
+        class: 'modal-msg',
+        text: '下面是将要写入的完整 JSON（含未知字段，不含记忆/头像/聊天记录）。注意：别人的卡内容会进入系统提示词，请确认可信后再继续。',
+      }),
+      h('pre', { class: 'import-json-preview', text: JSON.stringify(card, null, 2) }),
+    ],
+    actions: [
+      { text: '取消', value: false },
+      { text: '继续导入', className: 'btn primary', value: true },
+    ],
+  })
+}
+
+function chooseImportConflict(id) {
+  return personaModal({
+    title: `角色卡「${id}」已存在`,
+    cancelValue: 'cancel',
+    focusIndex: 2,   // 「改名」为默认项：主按钮 + 初始焦点
+    content: [
+      h('p', {
+        class: 'modal-msg',
+        text: '默认「改名」导入为新卡；「覆盖」会整份替换现有角色卡文件（记忆与聊天记录不动）；「取消」不写入任何内容。',
+      }),
+    ],
+    actions: [
+      { text: '取消', value: 'cancel' },
+      { text: '覆盖', className: 'btn', value: 'overwrite' },
+      { text: '改名', className: 'btn primary', value: 'rename' },
+    ],
+  })
+}
+
+/** 建议改名 id：默认 {id}-2，被占用就递增后缀；总长不超过 64（超长截断原 id 前缀）。 */
+async function suggestImportId(baseId) {
+  for (let n = 2; n < 100000; n++) {
+    const suffix = `-${n}`
+    const candidate = [...baseId].slice(0, 64 - suffix.length).join('') + suffix
+    try {
+      await api(`/api/personas/${encodeURIComponent(candidate)}`)
+      continue                                // 已被占用：试下一个序号
+    } catch (e) {
+      if (e.status === 404) return candidate  // 空闲可用
+      throw e
+    }
+  }
+  throw new Error('找不到可用的改名 id')
+}
+
+/** 改名输入弹窗：默认填入空闲建议名；确认时校验 npcIdProblem + GET 查重（错误显示在弹窗内，不被 modal 挡住）。 */
+function promptImportRename(originalId, initialId) {
+  const input = h('input', {
+    class: 'input import-rename-input', type: 'text', value: initialId,
+    maxlength: '64', 'aria-label': '新角色卡 id',
+  })
+  const err = h('p', { class: 'import-error', role: 'alert', text: '' })
+  err.style.display = 'none'
+  const showErr = (msg) => { err.textContent = msg; err.style.display = msg ? '' : 'none' }
+  let busy = false
+  return personaModal({
+    title: `为「${originalId}」改名导入`,
+    cancelValue: null,
+    focusEl: input,
+    submitIndex: 1,
+    content: [
+      h('p', { class: 'modal-msg', text: '输入新 id：将保存为 personas/{新 id}.json，并同步改写卡内 id 字段。' }),
+      input,
+      err,
+    ],
+    actions: [
+      { text: '取消', value: null },
+      {
+        text: '用这个 id 导入', className: 'btn primary',
+        onClick: async (finish, btns) => {
+          if (busy) return
+          const value = input.value.trim()
+          const problem = npcIdProblem(value)
+          if (problem) { showErr(problem); input.focus(); return }
+          busy = true
+          btns[1].disabled = true
+          try {
+            await api(`/api/personas/${encodeURIComponent(value)}`)
+            showErr(`「${value}」已被占用，请换一个 id`)
+          } catch (e) {
+            if (e.status === 404) { finish(value); return }
+            showErr(`查重失败，未写入：${e.message}`)
+          } finally {
+            busy = false
+            btns[1].disabled = false
+          }
+        },
+      },
+    ],
+  })
+}
+
+async function importPersonaFile(file) {
+  // 导入前沿用现有未保存守卫：用户取消则不进入任何导入步骤，原卡编辑内容不动
+  if (!(await confirmLeaveGuard())) return
+
+  let parsed
+  try {
+    parsed = JSON.parse(await file.text())
+  } catch (e) {
+    toast(`导入失败：JSON 解析错误（${e.message}）`, 'error')
+    return
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    toast('导入失败：角色卡顶层必须是 JSON 对象（不能是数组/null/标量）', 'error')
+    return
+  }
+  if (typeof parsed.id !== 'string') {
+    toast('导入失败：角色卡缺少字符串类型的 id（不会自动猜 id）', 'error')
+    return
+  }
+  const idErr = npcIdProblem(parsed.id)
+  if (idErr) {
+    toast(`导入失败：${idErr}`, 'error')
+    return
+  }
+
+  if (!(await previewImportDialog(parsed))) return
+
+  let targetId = parsed.id
+  try {
+    const choice = await checkImportConflict(targetId)
+    if (choice === 'cancel') return
+    if (choice === 'rename') {
+      const suggested = await suggestImportId(parsed.id)
+      const newId = await promptImportRename(parsed.id, suggested)
+      if (!newId) return
+      targetId = newId
+    }
+
+    // 404（直接保存）、改名、覆盖三条路径汇合：卡内 id 与目标路径 id 保持一致
+    const card = { ...parsed, id: targetId }
+    await api(`/api/personas/${encodeURIComponent(targetId)}`, { method: 'PUT', body: card })
+  } catch (e) {
+    toast(`导入中止：${e.message}`, 'error')
+    return
+  }
+
+  store.npcId = targetId
+  store.flash = { text: `已导入角色卡 ${targetId}`, kind: 'ok' }
+  setLeaveGuard(null)      // 导入已成功：重渲染整页刷新下拉并直接打开这张卡
+  await route()
+}
+
+/** 查重名：404 → 'save'；已存在 → 让用户选改名/覆盖/取消；其它 GET 错误抛出让上层中止（不写入）。 */
+async function checkImportConflict(id) {
+  try {
+    await api(`/api/personas/${encodeURIComponent(id)}`)
+  } catch (e) {
+    if (e.status === 404) return 'save'
+    throw e
+  }
+  return chooseImportConflict(id)
+}
+
 async function renderPersonas(view) {
   view.replaceChildren(pageHead('角色卡', '创建和修改 NPC 的人设',
     'personas/{id}.json —— 一张卡一个 NPC；改完保存即生效（示例：personas/_模板.json）'))
   const box = h('div', { class: 'mem-list' }, stateBlock('', '加载中…'))
   const newId = h('input', { class: 'input narrow', placeholder: '新 NPC id，如 cang' })
+  // 隐藏 file input 选完立刻清空 value：保证同一个 .json 文件连续选两次也会触发 change
+  const importInput = h('input', {
+    type: 'file', accept: '.json,application/json', style: 'display:none',
+    'aria-label': '选择角色卡 JSON 文件',
+    onchange: async () => {
+      const file = importInput.files && importInput.files[0]
+      try {
+        if (file) await importPersonaFile(file)
+      } catch (e) {
+        toast(`导入失败：${e.message}`, 'error')
+      } finally {
+        importInput.value = ''
+      }
+    },
+  })
 
   // 「打开」下拉：切换前先确认是否有未保存修改；取消时把下拉与 store.npcId 都恢复原值
   // （npcSelect 在回调前就已改了 store.npcId）
@@ -123,7 +369,13 @@ async function renderPersonas(view) {
           }
           await openPersona(box, id, { ...NEW_PERSONA_TPL, id })
         },
-      })),
+      }),
+      h('button', {
+        class: 'btn', type: 'button', icon: 'upload', text: '导入',
+        title: '从 .json 文件导入角色卡（预览确认后再写入，重名可改名或覆盖）',
+        onclick: () => importInput.click(),
+      }),
+      importInput),
     box)
   await openPersona(box, store.npcId)
 }
@@ -243,6 +495,12 @@ async function openPersona(box, npcId, tpl) {
         onclick: remove,
       })] : []),
       h('span', { class: 'spacer' }),
+      // 导出只在已保存的卡上显示（未保存的新卡还没有可导出的已存版本）
+      ...(existed ? [h('button', {
+        class: 'btn', type: 'button', icon: 'download', text: '导出',
+        title: '把服务端上次保存的角色卡导出为 {id}.json（UTF-8、2 空格缩进，保留未知字段）',
+        onclick: () => exportPersona(npcId, isDirty()),
+      })] : []),
       h('button', {
         class: 'btn', type: 'button', icon: 'format', text: '格式化',
         title: '把 JSON 按 2 空格缩进重新排版（语法有错会提示）',

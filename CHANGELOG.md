@@ -3,6 +3,26 @@
 本文件记录用户可感知的行为、协议、配置与文档变更。协议版本策略见 [docs/spec/protocol.md](docs/spec/protocol.md)，
 兼容与弃用规则见 [docs/compat-policy.md](docs/compat-policy.md)。
 
+## [1.0-draft] — 2026-12-25
+
+### Added
+
+- **角色卡一键导入 / 导出**：控制台「角色卡」页新增「导入」（「新建」旁）与「导出」（仅已保存的卡显示）按钮。
+  角色卡 JSON 原样作为分享文件（不套外壳、不加 `format_version`、不改名 `schema_version`，不带记忆/头像/聊天记录），
+  复用现有 `GET` / `PUT /api/personas/{id}` 接口，无新增后端接口与前端依赖。
+  - 导出重新 `GET` 上次保存内容，按 UTF-8、2 空格缩进下载 `{id}.json`，强制卡内 `id` 等于当前文件名并保留未知字段；
+    页面有未保存修改时提示「导出的是上次保存的版本」。
+  - 导入校验 JSON 顶层对象与 `id`（`npcIdProblem`），写入前预览完整 JSON 并提示内容会进系统提示词；沿用 `confirmLeaveGuard`
+    保护未保存修改；重名时可选「改名」（默认建议 `{id}-2` 起递增且 ≤ 64 字符、再校验查重）、「覆盖」或「取消」，Esc 视为取消；
+    导入成功后直接打开该卡。外来内容仅以 `textContent` 展示；同一文件可连续选两次导入。
+- **`summary` 可选元字段**：角色卡新增可选字符串 `summary`（一句话简介，不进系统提示词），加入控制台元数据只读面板
+  `PERSONA_META_KEYS`，同步 `spec/schemas/persona-card.json`、`docs/spec/cards.md` 与 `docs/creator-guide.md`。
+
+### Changed
+
+- **角色卡许可说明细化**：公开投稿的原创角色卡默认 CC-BY-4.0 并填写 `author`；同人内容注明原作并遵守原作方规定；
+  本地自用的卡不要求填写；代码仍为 MIT，`LICENSE` 未改动（`docs/spec/cards.md`、`docs/creator-guide.md`）。
+
 ## [1.0-draft] — 2026-12-20
 
 第一步：协议收敛与文档拆分（v1 草案基线）。
