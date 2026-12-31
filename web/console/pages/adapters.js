@@ -59,21 +59,20 @@ async function renderAdapters(view) {
   try {
     const data = await api('/api/capabilities')
     const adapters = Object.entries(data.adapters || {})
-    box.replaceChildren(
-      ...(adapters.length ? adapters.map(([name, m]) => card(
-        h('div', { class: 'sec-title' },
-          h('span', { class: 'dot', style: m.online ? 'background:var(--green)' : 'background:var(--text-faint)' }),
-          ` ${name}　${m.online ? '在线' : '离线（心跳超时 → 不调任何动作）'}　最后心跳 ${fmtAgo(m.last_seen_s_ago)}`),
-        h('div', { class: 'kv' },
-          h('span', { class: 'k', text: '执行接口' }),
-          h('span', { class: 'v', text: m.execute_url || '（没给执行接口 → 大脑不会调它的任何动作）' })),
-        h('div', { class: 'chips' }, (m.actions || []).map((a) => h('span', { class: 'chip', text: a.name }))),
-        ...(m.actions || []).map((a) => h('div', { class: 'kv' },
-          h('span', { class: 'k', text: a.name }),
-          h('span', { class: 'v', text: `${a.description || ''}${a.params && Object.keys(a.params).length ? `　参数：${Object.entries(a.params).map(([k, v]) => `${k}=${typeof v === 'object' && v !== null ? JSON.stringify(v) : v}`).join('，')}` : ''}` })))))
-        : [card(
-            h('div', { class: 'hint', text: `还没有适配器报到（心跳超时 ${data.heartbeat_timeout_s}s）。可以在下面的「模拟报到（调试用）」里模拟一次。` }))]),
-      compose)
+    const cards = adapters.length ? adapters.map(([name, m]) => card(
+      h('div', { class: 'sec-title' },
+        h('span', { class: 'dot', style: m.online ? 'background:var(--green)' : 'background:var(--text-faint)' }),
+        ` ${name}　${m.online ? '在线' : '离线（心跳超时 → 不调任何动作）'}　最后心跳 ${fmtAgo(m.last_seen_s_ago)}`),
+      h('div', { class: 'kv' },
+        h('span', { class: 'k', text: '执行接口' }),
+        h('span', { class: 'v', text: m.execute_url || '（没给执行接口 → 大脑不会调它的任何动作）' })),
+      h('div', { class: 'chips' }, (m.actions || []).map((a) => h('span', { class: 'chip', text: a.name }))),
+      ...(m.actions || []).map((a) => h('div', { class: 'kv' },
+        h('span', { class: 'k', text: a.name }),
+        h('span', { class: 'v', text: `${a.description || ''}${a.params && Object.keys(a.params).length ? `　参数：${Object.entries(a.params).map(([k, v]) => `${k}=${typeof v === 'object' && v !== null ? JSON.stringify(v) : v}`).join('，')}` : ''}` })))))
+      : [card(h('div', { class: 'hint', text: `还没有适配器报到（心跳超时 ${data.heartbeat_timeout_s}s）。可以在下面的「模拟报到（调试用）」里模拟一次。` }))]
+    // 适配器卡片单独成网格：卡片少（1 个）时 auto-fit 自动退成通栏，多时并排
+    box.replaceChildren(h('div', { class: 'adapter-grid' }, ...cards), compose)
   } catch (e) {
     box.replaceChildren(loadFail(e))
   }

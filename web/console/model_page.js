@@ -441,10 +441,10 @@ async function renderModel(view) {
     .catch(() => { catalogText.textContent = '模型目录：读取失败（不影响对话）' })
 
   // 跨页一次性提示统一由 route() 消费（保存 / 删除 / 重置统计都走那里）
-  const kids = []
-  kids.push(
-    modelStatusCard(cur),
-    card(
+  // 三张卡各有语义类：宽屏（>1080）下按网格摆放 —— 左「连接方式」表单，右「状态 + 高级选项」
+  const statusCard = modelStatusCard(cur)
+  statusCard.classList.add('model-status-card')
+  const formCard = card(
       h('div', { class: 'sec-title', text: '连接方式' }),
       modeRow, modeDesc,
       vendorRow,
@@ -466,8 +466,9 @@ async function renderModel(view) {
         h('button', { class: 'btn primary', icon: 'check', text: '保存并应用', onclick: apply }),
         testBtn,
         h('button', { class: 'btn', icon: 'rotate', text: '恢复环境变量默认', onclick: reset })),
-      testResult),
-    foldCard('高级选项',
+      testResult)
+  formCard.classList.add('model-form-card')
+  const advCard = foldCard('高级选项',
       h('label', { class: 'filter-row' }, h('span', { class: 'hint flabel', text: '深度思考：' }), effort),
       h('p', { class: 'hint', text: '建议：对话推荐 off 或 low —— 档位玩家自选，不做自动切换' }),
       h('label', { class: 'filter-row' }, noThink,
@@ -478,8 +479,10 @@ async function renderModel(view) {
           class: 'btn tiny', type: 'button', text: t,
           onclick: () => { win.value = String(v); winHintEl.textContent = winHint() },
         }))),
-      winHintEl))
-  box.replaceChildren(...kids)
+      winHintEl)
+  advCard.classList.add('model-adv-card')
+  // 右列：状态卡 + 高级选项同容器紧贴叠放（分开放会被左侧表单的行高拉出空隙）
+  box.replaceChildren(h('div', { class: 'model-side' }, statusCard, advCard), formCard)
 
   // 已配了 key 且有端点/模型可推断才自动拉，别拿空配置乱撞
   if (cur.api_key && cur.api_key.present) {

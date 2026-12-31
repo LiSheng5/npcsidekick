@@ -1,6 +1,4 @@
 /* 失控NPC 控制台样式（零构建，单文件维护）。
-   设计系统: minimal / premium / calm —— 白底、深字、细灰边、柔和阴影、大留白。
-   刻意不做: 霓虹、渐变堆叠、发光描边、暗色 cyberpunk。
 
    分区目录（按出现顺序）：
      1. 设计变量 / 基础重置 / 细滚动条
@@ -48,13 +46,26 @@
     'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', Roboto, sans-serif;
   --font-mono: ui-monospace, 'SF Mono', 'Cascadia Code', Consolas, monospace;
 
+  /* 字号阶梯：6 档，别再加新数值。
+     用法：正文/输入/导航/气泡 = base；卡片标题与面板标题 = md；页头 = xl；
+     指标数字 = lg；说明/元信息/小标签/次要按钮 = xs；行内说明、提示条、表格 = sm。
+     例外：关系网 SVG 内的字号（.graph-svg 下的 plus/add-hint/nm/lbl）是 SVG 用户单位，
+     随画布缩放，不参与这套 token。 */
+  --fs-xs: 12px;    /* 元信息、标签、小按钮、代码块 */
+  --fs-sm: 13px;    /* 行内说明、提示条、表格、次级标题 */
+  --fs-base: 14px;  /* 正文、导航、气泡、输入框 */
+  --fs-md: 16px;    /* 卡片标题、弹窗标题、详情面板标题 */
+  --fs-lg: 18px;    /* 指标数字 */
+  --fs-xl: 22px;    /* 页头标题 */
+
   /* 内容列：页头 / 筛选行 / 列表 / 页面级提示共用同一列宽与左右内边距。
-     980 - 32*2 = 916px 是实际内容宽，卡片左右缘与页头按钮都落在这条线上。 */
+     980 - 32*2 = 916px 是实际内容宽，卡片左右缘与页头按钮都落在这条线上。
+     默认 980 是阅读列（模型 / 聊天记录）；总览 / 适配器 / 角色卡覆盖成 1560，
+     记忆卡 1320，见下方「宽页档位」。 */
   --page-max: 980px;
   --page-pad: 32px;
   --content-w: calc(var(--page-max) - var(--page-pad) * 2);
 
-  /* 动效：克制、统一；prefers-reduced-motion 下整体降级 */
   --ease: cubic-bezier(0.2, 0.7, 0.3, 1);
   --dur-fast: 120ms;
   --dur: 180ms;
@@ -75,13 +86,12 @@ body {
   background: var(--bg);
   color: var(--text);
   font-family: var(--font);
-  font-size: 14px;
+  font-size: var(--fs-base);
   line-height: 1.6;
   font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
 }
 
-/* 细滚动条：面板内滚动（列表 / 检查器 / 调试栏 / 代码框）统一用细滚动条 */
 * {
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong) transparent;
@@ -121,7 +131,7 @@ select {
 /* ── 布局 ── */
 .app {
   display: grid;
-  grid-template-columns: 232px 1fr;
+  grid-template-columns: 200px 1fr;
   height: 100%;
 }
 
@@ -133,6 +143,7 @@ select {
   --row-gap: 4px;
   --group-gap: 16px;
 
+  isolation: isolate;           /* 自成层叠上下文：行底色（z-index:-1）只压在水滴层下面，不跑到侧栏背景后面 */
   border-right: 1px solid var(--border);
   background: var(--surface);
   padding: 22px 14px;
@@ -142,47 +153,113 @@ select {
 }
 
 .nav {
+  position: relative;
   flex: none;
   display: flex;
   flex-direction: column;
   gap: var(--row-gap);
 }
 
+/* 导航水滴（gooey metaball）：液滴与细丝叠在导航项下面，靠 SVG 滤镜 #goo
+   （index.html 里的 feGaussianBlur + feColorMatrix）在靠近时糊成相连的液滴。
+   active 滴常驻当前页；hover 滴悬停别项时在目标项放大出现，离开时原地缩小消失
+   （不飞回当前页，避免“跳”）；两滴之间再拉一条细丝（.nav-bridge），隔几行也能连上。 */
+.nav-goo {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  filter: url(#goo);
+}
+
+/* 水滴本体：外层只管位置（translate），内层 <i> 管出现/消失的缩放 */
+.nav-drop {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 40px;                  /* 直径与 app.js 的落点计算联动（读 offsetWidth），改这里即可 */
+  height: 40px;
+  transition: transform 300ms cubic-bezier(0.33, 0, 0.2, 1);
+  will-change: transform;
+}
+
+.nav-drop > i {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background-color: var(--accent);
+  transform-origin: 50% 50%;
+  transition: transform 300ms cubic-bezier(0.33, 0, 0.2, 1), background-color 220ms ease;
+}
+
+.nav-drop.hover > i {
+  transform: scale(0);          /* 默认缩成 0，由 app.js 放大到 1 */
+}
+
+/* 细丝：连接当前页水滴与悬停水滴的液体细丝，长度随行距；两头宽、中间收腰
+   （宽端埋进两枚水滴里，滤镜把接缝糊成圆角）；挂在当前页水滴中心，缩回时 scaleY 归零 */
+.nav-bridge {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 40px;
+  height: 0;
+  background-color: var(--accent);
+  transform-origin: 50% 0;
+  transform: scaleY(0);
+  transition: transform 360ms cubic-bezier(0.33, 0, 0.2, 1), height 360ms cubic-bezier(0.33, 0, 0.2, 1);
+  will-change: transform;
+  clip-path: polygon(0 0, 100% 0, 92% 15%, 82% 32%, 78% 50%, 82% 68%, 92% 85%, 100% 100%, 0 100%, 8% 85%, 18% 68%, 22% 50%, 18% 32%, 8% 15%);
+}
+
+/* 悬停别项时：当前页那枚水滴变浅靛蓝（不透明，透明度低于滤镜阈值会被滤掉）、图标改强调色；
+   文案颜色保持强调色加粗不变 */
+.nav.has-hover .nav-drop.active > i {
+  background-color: #e4e2fb;
+}
+
+.nav.has-hover .nav-item.active .ico {
+  color: var(--accent);
+}
+
 .nav-item {
   position: relative;
+  /* 不设 z-index：避免形成层叠上下文，底色伪元素才能沉到水滴层下面，文案图标仍在水滴上面 */
   border: none;
   background: transparent;
   text-align: left;
   min-height: 40px;             /* 点击区域：行高不低于 40px */
   padding: 9px var(--row-inset);
   border-radius: var(--radius-sm);
-  font-size: 14px;
+  font-size: var(--fs-base);
   color: var(--text-dim);
   cursor: pointer;
   display: flex;
   align-items: center;
-  gap: 10px;                    /* 图文间距与品牌一致 */
-  transition: background var(--dur-fast), color var(--dur-fast);
+  gap: 16px;                    /* 图标与文案间留 16px，40px 水滴的边缘不压到字 */
+  transition: color var(--dur-fast);
 }
 
-/* 当前页指示条：淡入 + 轻拉伸，不改变行宽 */
+/* 行底色（原来的透明框框）：伪元素压在水滴层下面，悬停 / 当前页时淡入。
+   只垫在文案一侧（left 让开图标与水滴区域），图标只由水滴罩着 */
 .nav-item::before {
   content: '';
   position: absolute;
-  left: 0;
-  top: 10px;
-  bottom: 10px;
-  width: 3px;
-  border-radius: 99px;
-  background: var(--accent);
-  opacity: 0;
-  transform: scaleY(0.4);
-  transition: opacity var(--dur) var(--ease), transform var(--dur) var(--ease);
+  left: 38px;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  z-index: -1;
+  border-radius: var(--radius-sm);
+  background-color: transparent;
+  transition: background-color var(--dur-fast);
 }
 
+/* 悬停行与当前页共用浅灰圆角底；悬停不改文案颜色 */
+.nav-item:hover::before,
 .nav-item.active::before {
-  opacity: 1;
-  transform: none;
+  background-color: var(--surface-soft);
 }
 
 .nav-item:focus-visible {
@@ -197,15 +274,22 @@ select {
   white-space: nowrap;
 }
 
-.nav-item:hover {
-  background: var(--surface-soft);
-  color: var(--text);
-}
-
 .nav-item.active {
-  background: var(--accent-soft);
   color: var(--accent);
   font-weight: 600;
+}
+
+.nav-item.active .ico {
+  color: #fff;
+}
+
+/* 水滴 / 细丝盖上的图标反白：延迟到水滴长出来、细丝伸到这一行再变白
+   （--goo-delay 由 app.js 按行距写入），免得白图标先悬在白底上闪一下；
+   移除类名时走基础过渡（无延迟）立即恢复灰色 */
+.nav-item.goo-hot .ico,
+.nav-item.goo-through .ico {
+  color: #fff;
+  transition: color 90ms ease var(--goo-delay, 150ms);
 }
 
 .nav-item.disabled {
@@ -222,7 +306,7 @@ select {
   padding: 4px var(--row-inset);
   border-bottom: none;
   gap: 8px;
-  font-size: 12px;
+  font-size: var(--fs-xs);
   line-height: 1.5;
 }
 
@@ -255,6 +339,34 @@ select {
   flex-direction: column;
 }
 
+/* 宽页档位：按页面覆盖内容列宽（data-key 由 app.js 的 route() 写在 #view 上）。
+   只覆盖 --page-max 不够 —— --content-w 在 :root 上用 calc() 求值，必须一起重声明，
+   否则 banner 等用 --content-w 的元素会和新内容列错位。
+   三档：
+     1560  需要横向空间：总览（多列网格）/ 适配器（多列卡片）/ 角色卡（JSON 编辑器）
+     1320  内容中等：记忆卡（行短但可放宽）
+     980   阅读列：模型（输入框有 480 上限）/ 聊天记录（气泡有 620 上限）
+     试对话与关系网不套内容列（.play-wrap 全幅 / .graph-wrap 网格），不走这里。 */
+#view[data-key='overview'],
+#view[data-key='adapters'],
+#view[data-key='personas'],
+#view[data-key='model'] {
+  --page-max: 1560px;
+  --content-w: calc(var(--page-max) - var(--page-pad) * 2);
+}
+
+#view[data-key='memory'] {
+  --page-max: 1320px;
+  --content-w: calc(var(--page-max) - var(--page-pad) * 2);
+}
+
+/* 关系网：下方画布 + 右侧详情是全幅网格，页头与提示条也跟到全幅，
+   否则「刷新」按钮停在 980 处、和画布右缘对不上，右上角空一截。 */
+#view[data-key='graph'] .page-head,
+#view[data-key='graph'] .graph-slot > .banner {
+  max-width: none;
+}
+
 .page-head {
   padding: 26px var(--page-pad) 18px;
   max-width: var(--page-max);
@@ -268,7 +380,7 @@ select {
 
 .page-head h1 {
   margin: 0;
-  font-size: 22px;
+  font-size: var(--fs-xl);
   font-weight: 600;
   letter-spacing: -0.01em;
 }
@@ -282,7 +394,7 @@ select {
 .page-head p {
   margin: 4px 0 0;
   color: var(--text-dim);
-  font-size: 13px;
+  font-size: var(--fs-sm);
   text-wrap: balance;              /* 长说明折成两行时均分，避免第二行只剩一两个字 */
 }
 
@@ -297,7 +409,7 @@ select {
   flex-wrap: wrap;
   gap: 14px 28px;
   color: var(--text-dim);
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 .metrics > div {
@@ -311,7 +423,7 @@ select {
 .metrics b {
   color: var(--text);
   font-weight: 600;
-  font-size: 18px;
+  font-size: var(--fs-lg);
   line-height: 1.3;
   letter-spacing: -0.01em;
   overflow-wrap: anywhere;
@@ -332,6 +444,7 @@ select {
 .nav-item .ico {
   width: 17px;
   height: 17px;
+  transition: color var(--dur-fast);
 }
 
 /* ── 通用控件 ── */
@@ -354,7 +467,6 @@ select {
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
-/* 原生 select 换成统一的自绘箭头（Windows 默认箭头和整体风格不搭） */
 select.input {
   appearance: none;
   -webkit-appearance: none;
@@ -486,14 +598,14 @@ details.fold:not([open]) > summary {
 
 .state h3 {
   margin: 0 0 6px;
-  font-size: 15px;
+  font-size: var(--fs-md);
   font-weight: 600;
   color: var(--text);
 }
 
 .state p {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
 
 .state.error {
@@ -676,14 +788,14 @@ details.fold:not([open]) > summary {
 
 .inspector h2 {
   margin: 0;
-  font-size: 17px;
+  font-size: var(--fs-md);
   font-weight: 600;
   letter-spacing: -0.01em;
 }
 
 .inspector .sub {
   color: var(--text-dim);
-  font-size: 13px;
+  font-size: var(--fs-sm);
   margin-top: 2px;
 }
 
@@ -692,7 +804,7 @@ details.fold:not([open]) > summary {
 }
 
 .sec-title {
-  font-size: 12px;
+  font-size: var(--fs-xs);
   letter-spacing: 0.04em;
   color: var(--text-faint);
   margin-bottom: 8px;
@@ -704,7 +816,7 @@ details.fold:not([open]) > summary {
   gap: 10px;
   padding: 6px 0;
   border-bottom: 1px dashed var(--border);
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
 
 .kv:last-child {
@@ -724,7 +836,7 @@ details.fold:not([open]) > summary {
 
 .kv .v.mono {
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: var(--fs-xs);
 }
 
 .chips {
@@ -738,7 +850,7 @@ details.fold:not([open]) > summary {
   border: 1px solid var(--border);
   border-radius: 99px;
   padding: 2px 10px;
-  font-size: 12px;
+  font-size: var(--fs-xs);
   color: var(--text-dim);
 }
 
@@ -748,7 +860,7 @@ details.fold:not([open]) > summary {
   gap: 8px;
   padding: 7px 0;
   border-bottom: 1px dashed var(--border);
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
 
 .rel-row:last-child {
@@ -780,14 +892,14 @@ details.fold:not([open]) > summary {
 }
 
 .fld > span {
-  font-size: 12px;
+  font-size: var(--fs-xs);
   color: var(--text-dim);
   font-weight: 500;
 }
 
 .fld em {
   font-style: normal;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--text-faint);
 }
 
@@ -809,7 +921,7 @@ details.fold:not([open]) > summary {
 }
 
 .hint {
-  font-size: 12px;
+  font-size: var(--fs-xs);
   color: var(--text-faint);
   margin: 2px 0;
 }
@@ -873,6 +985,75 @@ details.fold:not([open]) > summary {
   animation: fadeUp var(--dur) var(--ease) both;
 }
 
+/* ── 宽页布局（总览 / 适配器）：内容列放宽到 1560 后，多出来的宽度用多列吃掉 ──
+   两个页面都沿用 .mem-list 作为滚动容器，这里只把它从单列 flex 换成 grid。 */
+
+/* 总览：两列网格。指标与花费通栏，运行环境 / 各 NPC 并排 */
+#view[data-key='overview'] .mem-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+  align-items: start;
+}
+
+#view[data-key='overview'] .mem-list > .ov-metrics,
+#view[data-key='overview'] .mem-list > .ov-usage,
+#view[data-key='overview'] .mem-list > .banner,
+#view[data-key='overview'] .mem-list > .state {
+  grid-column: 1 / -1;
+}
+
+/* 指标卡通栏后，6 项指标平铺撑满（否则会挤在左半边） */
+#view[data-key='overview'] .ov-metrics .metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 14px 28px;
+}
+
+/* 适配器：卡片单独成网格（compose 在网格外，不参与分列）。
+   auto-fit 的好处：只有 1 个适配器时空轨道折叠，卡片自动通栏；2 个以上并排 */
+#view[data-key='adapters'] .adapter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(440px, 1fr));
+  align-content: start;
+  align-items: start;
+  gap: 10px;
+}
+
+/* 模型：两列。左「连接方式」表单，右「状态卡 + 高级选项」一列紧贴叠放。
+   类名由 model_page.js 加（model-form-card / model-side / model-status-card / model-adv-card），
+   不靠 nth-child —— 以后插入卡片不会错位。 */
+#view[data-key='model'] .mem-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+  align-items: start;
+}
+
+#view[data-key='model'] .mem-list > .banner,
+#view[data-key='model'] .mem-list > .state {
+  grid-column: 1 / -1;
+}
+
+#view[data-key='model'] .model-form-card {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+#view[data-key='model'] .model-side {
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* 表单行在宽卡里不再留 480px 的天花板（否则卡片右侧仍空一截） */
+#view[data-key='model'] .card .filter-row > .input {
+  max-width: none;
+}
+
 /* ── 成本面板 ── */
 /* 卡片头：标题在左、操作在右 */
 .card-head {
@@ -922,11 +1103,11 @@ details.fold:not([open]) > summary {
 .usage-cost.none {
   color: var(--text-faint);
   font-weight: 400;
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 .metrics .usage-cost.none {
-  font-size: 14px;
+  font-size: var(--fs-base);
 }
 
 /* 模型名列宽一点 —— 模型名普遍较长（deepseek-v4.1-flash 这类） */
@@ -960,7 +1141,7 @@ details.fold:not([open]) > summary {
   background: var(--surface-soft);
   border: 1px solid var(--border);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--text-faint);
   cursor: default;
 }
@@ -974,7 +1155,7 @@ details.fold:not([open]) > summary {
 }
 
 .mem-content {
-  font-size: 14px;
+  font-size: var(--fs-base);
   line-height: 1.55;
   word-break: break-word;
 }
@@ -984,14 +1165,14 @@ details.fold:not([open]) > summary {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  font-size: 12px;
+  font-size: var(--fs-xs);
   color: var(--text-dim);
 }
 
 .mem-meta .imp {
   font-variant-numeric: tabular-nums;
   font-weight: 600;
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 .mem-meta .imp.hi {
@@ -1021,7 +1202,7 @@ details.fold:not([open]) > summary {
 .btn.tiny {
   padding: 5px 9px;
   gap: 4px;
-  font-size: 12px;
+  font-size: var(--fs-xs);
   line-height: 1;
 }
 
@@ -1048,7 +1229,7 @@ details.fold:not([open]) > summary {
   padding: 10px 12px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
-  font-size: 13px;
+  font-size: var(--fs-sm);
   line-height: 1.55;
   animation: bannerIn var(--dur) var(--ease) both;
 }
@@ -1133,7 +1314,7 @@ details.fold:not([open]) > summary {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   box-shadow: 0 10px 28px rgba(16, 16, 24, 0.12), 0 1px 2px rgba(16, 16, 24, 0.05);
-  font-size: 13px;
+  font-size: var(--fs-sm);
   line-height: 1.55;
   color: var(--text);
   animation: toastIn var(--dur) var(--ease) both;
@@ -1226,7 +1407,7 @@ details.fold:not([open]) > summary {
   flex: 1;
   min-height: 400px;
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: var(--fs-sm);
   line-height: 1.6;
   resize: none;
 }
@@ -1358,7 +1539,7 @@ details.fold:not([open]) > summary {
   max-width: min(82%, 620px);
   padding: 8px 12px;
   border-radius: 12px;
-  font-size: 14px;
+  font-size: var(--fs-base);
   line-height: 1.55;
   word-break: break-word;
 }
@@ -1393,7 +1574,7 @@ details.fold:not([open]) > summary {
 
 .turn-meta {
   align-self: flex-end;
-  font-size: 12px;
+  font-size: var(--fs-xs);
   color: var(--text-faint);
 }
 
@@ -1410,7 +1591,7 @@ details.fold:not([open]) > summary {
   align-items: center;
   gap: 6px;
   max-width: min(82%, 620px);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   color: var(--text-faint);
 }
 
@@ -1461,7 +1642,7 @@ details.fold:not([open]) > summary {
 }
 
 .archive-title {
-  font-size: 14px;
+  font-size: var(--fs-base);
   font-weight: 600;
 }
 
@@ -1512,7 +1693,7 @@ details.fold:not([open]) > summary {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 10px 12px;
-  font-size: 12px;
+  font-size: var(--fs-xs);
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-word;
@@ -1522,7 +1703,7 @@ details.fold:not([open]) > summary {
 
 /* ── 提示条（关系网「怎么加」说明）── */
 .quiet-note {
-  font-size: 13px;
+  font-size: var(--fs-sm);
   color: var(--text-dim);
   background: var(--surface-soft);
   border: 1px solid var(--border);
@@ -1549,7 +1730,7 @@ details.fold:not([open]) > summary {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 14px;
+  font-size: var(--fs-base);
   font-weight: 600;
 }
 
@@ -1616,7 +1797,7 @@ details.fold:not([open]) > summary {
   background: transparent;
   padding: 6px 12px;
   border-radius: 7px;
-  font-size: 13px;
+  font-size: var(--fs-sm);
   color: var(--text-dim);
   cursor: pointer;
   transition: background var(--dur-fast), color var(--dur-fast), box-shadow var(--dur-fast);
@@ -1667,14 +1848,14 @@ details.fold:not([open]) > summary {
 
 .modal-title {
   margin: 0 0 8px;
-  font-size: 16px;
+  font-size: var(--fs-md);
   font-weight: 600;
   line-height: 1.45;
 }
 
 .modal-msg {
   margin: 0 0 8px;
-  font-size: 13px;
+  font-size: var(--fs-sm);
   line-height: 1.65;
   color: var(--text-dim);
   word-break: break-word;
@@ -1720,7 +1901,7 @@ details.fold:not([open]) > summary {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   line-height: 1.6;
 }
 
@@ -1731,7 +1912,7 @@ details.fold:not([open]) > summary {
 
 .import-error {
   margin: 8px 0 0;
-  font-size: 12px;
+  font-size: var(--fs-xs);
   color: var(--red);
 }
 
@@ -1751,7 +1932,7 @@ details.fold:not([open]) > summary {
   align-items: center;
   padding: 1px 8px;
   border-radius: 99px;
-  font-size: 12px;
+  font-size: var(--fs-xs);
   font-weight: 500;
   line-height: 1.6;
   color: var(--amber);
@@ -1767,7 +1948,7 @@ details.fold:not([open]) > summary {
 
 .fld-help > summary {
   cursor: pointer;
-  font-size: 13px;
+  font-size: var(--fs-sm);
   color: var(--text-dim);
   user-select: none;
 }
@@ -1785,7 +1966,7 @@ details.fold:not([open]) > summary {
 .fld-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
 
 .fld-table th,
@@ -1806,7 +1987,7 @@ details.fold:not([open]) > summary {
 }
 
 .fld-table code {
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   background: var(--surface-soft);
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -1821,12 +2002,33 @@ details.fold:not([open]) > summary {
     --page-pad: 24px;
   }
 
-  .app {
-    grid-template-columns: 200px 1fr;
-  }
-
   .sidebar {
     padding: 18px 12px;
+  }
+
+  /* 宽页两列在窄屏退成一列（总览 / 模型）；适配器卡片的 auto-fit 自己会退 */
+  #view[data-key='overview'] .mem-list {
+    grid-template-columns: 1fr;
+  }
+
+  /* 模型页退成单列：.model-side 拆开，按原顺序 状态 → 表单 → 高级选项 排，
+     输入框恢复 480px 上限 */
+  #view[data-key='model'] .mem-list {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  #view[data-key='model'] .model-side {
+    display: contents;
+  }
+
+  #view[data-key='model'] .model-status-card { order: 1; }
+  #view[data-key='model'] .model-form-card { order: 2; }
+  #view[data-key='model'] .model-adv-card { order: 3; }
+
+  #view[data-key='model'] .card .filter-row > .input {
+    max-width: 480px;
   }
 
   /* 关系网：画布在上、inspector 在下堆叠；整块交给 .graph-slot 滚动，别把节点裁掉 */
@@ -1889,6 +2091,10 @@ details.fold:not([open]) > summary {
     gap: 0;
   }
 
+  .nav-item::before {
+    display: none;               /* 图标轨没有文案，不需要行底色 */
+  }
+
   .nav-item .label {
     display: none;
   }
@@ -1903,7 +2109,7 @@ details.fold:not([open]) > summary {
     border-radius: 6px;
     background: var(--text);
     color: #fff;
-    font-size: 12px;
+    font-size: var(--fs-xs);
     font-weight: 500;
     line-height: 1.5;
     white-space: nowrap;
