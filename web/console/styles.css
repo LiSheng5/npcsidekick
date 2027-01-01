@@ -42,18 +42,20 @@
   --shadow-sm: 0 1px 2px rgba(16, 16, 24, 0.04);
   --shadow: 0 8px 28px rgba(16, 16, 24, 0.07);
 
-  --font: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
-    'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', Roboto, sans-serif;
-  --font-mono: ui-monospace, 'SF Mono', 'Cascadia Code', Consolas, monospace;
+  --font: 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Segoe UI', sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', 'Cascadia Code', Consolas, 'Noto Sans SC', 'Microsoft YaHei', monospace;
 
-  /* 字号阶梯：6 档，别再加新数值。
-     用法：正文/输入/导航/气泡 = base；卡片标题与面板标题 = md；页头 = xl；
-     指标数字 = lg；说明/元信息/小标签/次要按钮 = xs；行内说明、提示条、表格 = sm。
+  /* 字号阶梯：6 档，别再加新数值。硬规则：
+     1. 任何可折行的中文文本不得小于 13px（--fs-sm）。
+     2. --fs-xs 只用于短、单行、不折行的标签：.chip / .mem-id / .btn.tiny / 角标 / 关闭按钮。
+     3. 卡片标题 = --fs-md 且用 --text；可折行说明 = --fs-sm 且用 --text-dim。
+     4. --text-faint 只留给纯装饰性元素（分隔符、占位符、禁用态）。
+     5. 字重只用 400 和 600 两档，层级靠字号和颜色区分。
      例外：关系网 SVG 内的字号（.graph-svg 下的 plus/add-hint/nm/lbl）是 SVG 用户单位，
      随画布缩放，不参与这套 token。 */
-  --fs-xs: 12px;    /* 元信息、标签、小按钮、代码块 */
-  --fs-sm: 13px;    /* 行内说明、提示条、表格、次级标题 */
-  --fs-base: 14px;  /* 正文、导航、气泡、输入框 */
+  --fs-xs: 12px;    /* 短标签、角标、小按钮、代码块 */
+  --fs-sm: 13px;    /* 可折行说明、表格、提示条、空态 */
+  --fs-base: 15px;  /* 正文、导航、气泡、输入框、按钮 */
   --fs-md: 16px;    /* 卡片标题、弹窗标题、详情面板标题 */
   --fs-lg: 18px;    /* 指标数字 */
   --fs-xl: 22px;    /* 页头标题 */
@@ -69,6 +71,37 @@
   --ease: cubic-bezier(0.2, 0.7, 0.3, 1);
   --dur-fast: 120ms;
   --dur: 180ms;
+}
+
+/* 暗色模式：跟随系统偏好切换整套 token（无手动开关，离线零依赖）。 */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #101014;
+    --surface: #18181d;
+    --surface-soft: #212129;
+    --border: #2c2c36;
+    --border-strong: #3d3d4b;
+    --text: #ececf1;
+    --text-dim: #a6a6b4;
+    --text-faint: #8b8b98;
+
+    --accent: #7b74f0;
+    --accent-hover: #8f89f5;
+    --accent-soft: rgba(123, 116, 240, 0.16);
+
+    --green: #4ade80;
+    --blue: #60a5fa;
+    --purple: #a78bfa;
+    --amber: #fbbf24;
+    --red: #f87171;
+
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+    --shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+  }
+}
+
+[hidden] {
+  display: none !important;
 }
 
 * {
@@ -144,6 +177,8 @@ select {
   --group-gap: 16px;
 
   isolation: isolate;           /* 自成层叠上下文：行底色（z-index:-1）只压在水滴层下面，不跑到侧栏背景后面 */
+  position: relative;
+  z-index: 2;                   /* 抬到主区上面：窄屏悬停浮层会伸进 .main，别被主区卡片的层叠上下文盖住 */
   border-right: 1px solid var(--border);
   background: var(--surface);
   padding: 22px 14px;
@@ -403,6 +438,23 @@ select {
   flex: 1;
 }
 
+/* 页头右侧的「当前角色」选择器（全站共享） */
+.page-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.page-pick .hint {
+  margin: 0;
+  white-space: nowrap;
+}
+
+.page-pick select.input {
+  width: 180px;
+  max-width: 220px;
+}
+
 /* 指标：标签在上、数值在下（列式），窄了自动折行，标签与数字分行显示 */
 .metrics {
   display: flex;
@@ -532,6 +584,29 @@ input[type='checkbox'] {
   border-color: var(--accent-hover);
 }
 
+/* 破坏性操作（描边红）—— 页面上常驻的删除按钮统一用它 */
+.btn.danger {
+  color: var(--red);
+  border-color: rgba(220, 38, 38, 0.35);
+}
+
+.btn.danger:hover {
+  background: rgba(220, 38, 38, 0.06);
+  border-color: rgba(220, 38, 38, 0.5);
+}
+
+/* 纯图标按钮（页头「刷新」）：保持与文字按钮同高的方形点击区 */
+.btn.icon-only {
+  width: 37px;
+  height: 37px;
+  padding: 0;
+}
+
+.btn.icon-only .ico {
+  width: 16px;
+  height: 16px;
+}
+
 .btn:disabled {
   opacity: 0.5;
   cursor: default;
@@ -545,7 +620,7 @@ input[type='checkbox'] {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 16px 18px;              /* 卡片的统一内边距；.mem-row 等特例在各自规则里另行设置 */
+  padding: 16px 18px;              /* 全站唯一卡片内边距，列表型行不再另行覆盖 */
   box-shadow: var(--shadow-sm);
 }
 
@@ -620,6 +695,9 @@ details.fold:not([open]) > summary {
   background: var(--text-faint);
   flex: none;
 }
+
+.dot.on { background: var(--green); }
+.dot.off { background: var(--red); }
 
 /* ── 关系网 ── */
 .graph-wrap {
@@ -804,9 +882,9 @@ details.fold:not([open]) > summary {
 }
 
 .sec-title {
-  font-size: var(--fs-xs);
-  letter-spacing: 0.04em;
-  color: var(--text-faint);
+  font-size: var(--fs-md);
+  letter-spacing: 0.02em;
+  color: var(--text);
   margin-bottom: 8px;
   font-weight: 600;
 }
@@ -892,15 +970,15 @@ details.fold:not([open]) > summary {
 }
 
 .fld > span {
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   color: var(--text-dim);
-  font-weight: 500;
+  font-weight: 400;
 }
 
 .fld em {
   font-style: normal;
-  font-size: var(--fs-xs);
-  color: var(--text-faint);
+  font-size: var(--fs-sm);
+  color: var(--text-dim);
 }
 
 .fld.grow {
@@ -921,13 +999,14 @@ details.fold:not([open]) > summary {
 }
 
 .hint {
-  font-size: var(--fs-xs);
-  color: var(--text-faint);
+  font-size: var(--fs-sm);
+  color: var(--text-dim);
   margin: 2px 0;
 }
 
 /* ── 记忆卡 ── */
-/* 放在 .mem-list 内：水平内边距交给列表统一处理，这里只留底部间距 */
+/* ── 页面骨架：page-head / page-toolbar / page-body 三段 ── */
+/* 放在 .page-body 内：水平内边距交给容器统一处理 */
 .mem-compose {
   margin: 0 0 4px;
   max-width: none;
@@ -950,8 +1029,8 @@ details.fold:not([open]) > summary {
   width: 200px;
 }
 
-/* 页面级筛选行（列表页顶部工具条）：与页头 / 列表共用同一内容列 */
-.filter-row {
+/* 页面级工具条（与页头 / 内容列共用同一内容列） */
+.page-toolbar {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
@@ -960,6 +1039,28 @@ details.fold:not([open]) > summary {
   max-width: var(--page-max);
   width: 100%;
   animation: fadeUp var(--dur) var(--ease) both;
+}
+
+.page-toolbar .hint {
+  margin: 0;
+}
+
+.page-toolbar .seg {
+  margin-bottom: 0;
+}
+
+.page-toolbar .chat-search {
+  flex: 0 1 240px;
+  min-width: 160px;
+}
+
+/* 卡片内表单行（模型页） */
+.filter-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  width: 100%;
 }
 
 .chip.on {
@@ -973,7 +1074,7 @@ details.fold:not([open]) > summary {
   vertical-align: middle;
 }
 
-.mem-list {
+.page-body {
   flex: 1;
   overflow-y: auto;
   padding: 0 var(--page-pad) var(--page-pad);
@@ -985,25 +1086,31 @@ details.fold:not([open]) > summary {
   animation: fadeUp var(--dur) var(--ease) both;
 }
 
-/* ── 宽页布局（总览 / 适配器）：内容列放宽到 1560 后，多出来的宽度用多列吃掉 ──
-   两个页面都沿用 .mem-list 作为滚动容器，这里只把它从单列 flex 换成 grid。 */
+/* 页面级说明（可见的关键规则，不藏在悬停里） */
+.page-note {
+  margin: 0;
+}
 
-/* 总览：两列网格。指标与花费通栏，运行环境 / 各 NPC 并排 */
-#view[data-key='overview'] .mem-list {
+/* ── 宽页布局（总览 / 适配器）：内容列放宽到 1560 后，多出来的宽度用多列吃掉 ──
+   两个页面都沿用 .page-body 作为滚动容器，这里只把它从单列 flex 换成 grid。 */
+
+/* 总览：两列网格。引导、指标与花费通栏，运行环境 / 各角色并排 */
+#view[data-key='overview'] .page-body {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-content: start;
   align-items: start;
 }
 
-#view[data-key='overview'] .mem-list > .ov-metrics,
-#view[data-key='overview'] .mem-list > .ov-usage,
-#view[data-key='overview'] .mem-list > .banner,
-#view[data-key='overview'] .mem-list > .state {
+#view[data-key='overview'] .page-body > .ov-next,
+#view[data-key='overview'] .page-body > .ov-metrics,
+#view[data-key='overview'] .page-body > .ov-usage,
+#view[data-key='overview'] .page-body > .banner,
+#view[data-key='overview'] .page-body > .state {
   grid-column: 1 / -1;
 }
 
-/* 指标卡通栏后，6 项指标平铺撑满（否则会挤在左半边） */
+/* 指标卡通栏后，指标项平铺撑满（否则会挤在左半边） */
 #view[data-key='overview'] .ov-metrics .metrics {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
@@ -1023,15 +1130,15 @@ details.fold:not([open]) > summary {
 /* 模型：两列。左「连接方式」表单，右「状态卡 + 高级选项」一列紧贴叠放。
    类名由 model_page.js 加（model-form-card / model-side / model-status-card / model-adv-card），
    不靠 nth-child —— 以后插入卡片不会错位。 */
-#view[data-key='model'] .mem-list {
+#view[data-key='model'] .page-body {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-content: start;
   align-items: start;
 }
 
-#view[data-key='model'] .mem-list > .banner,
-#view[data-key='model'] .mem-list > .state {
+#view[data-key='model'] .page-body > .banner,
+#view[data-key='model'] .page-body > .state {
   grid-column: 1 / -1;
 }
 
@@ -1120,17 +1227,37 @@ details.fold:not([open]) > summary {
   width: 150px;
 }
 
+/* 列表型内容：一张卡片容器 + 内部分隔线分行（不再每条一张卡） */
+.mem-list-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
 .mem-row {
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  padding: 14px 16px;
-  transition: border-color var(--dur-fast);
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+  transition: background var(--dur-fast);
   animation: fadeUp var(--dur) var(--ease) both;
 }
 
+.mem-row:first-child { padding-top: 0; }
+.mem-row:last-child { padding-bottom: 0; border-bottom: none; }
+
 .mem-row.editing {
-  border-color: var(--accent);
+  background: var(--surface-soft);
+  border-radius: var(--radius-sm);
+  padding-left: 10px;
+  padding-right: 10px;
+  margin: 4px -10px;
+}
+
+.mem-check {
+  flex: none;
+  margin-top: 3px;
 }
 
 .mem-id {
@@ -1142,7 +1269,7 @@ details.fold:not([open]) > summary {
   border: 1px solid var(--border);
   font-family: var(--font-mono);
   font-size: var(--fs-xs);
-  color: var(--text-faint);
+  color: var(--text-dim);
   cursor: default;
 }
 
@@ -1165,14 +1292,27 @@ details.fold:not([open]) > summary {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   color: var(--text-dim);
 }
 
+/* 重要性：色点 + 数字（不再显示 imp 字段名） */
 .mem-meta .imp {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
   font-size: var(--fs-xs);
+}
+
+.mem-meta .imp::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
 }
 
 .mem-meta .imp.hi {
@@ -1192,6 +1332,12 @@ details.fold:not([open]) > summary {
   align-items: center;
 }
 
+.mem-list-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
 .mem-actions {
   display: flex;
   gap: 6px;
@@ -1201,6 +1347,7 @@ details.fold:not([open]) > summary {
 /* ── 通用小按钮 / 提示条 / JSON 视图 ── */
 .btn.tiny {
   padding: 5px 9px;
+  min-height: 25px;                /* 与带图标的 tiny 按钮同高（24 / 25 两档不再出现） */
   gap: 4px;
   font-size: var(--fs-xs);
   line-height: 1;
@@ -1209,16 +1356,6 @@ details.fold:not([open]) > summary {
 .btn.tiny .ico {
   width: 13px;
   height: 13px;
-}
-
-.btn.tiny.danger {
-  color: var(--red);
-  border-color: rgba(220, 38, 38, 0.3);
-}
-
-.btn.tiny.danger:hover {
-  background: rgba(220, 38, 38, 0.06);
-  border-color: rgba(220, 38, 38, 0.45);
 }
 
 .banner {
@@ -1394,11 +1531,8 @@ details.fold:not([open]) > summary {
   color: #991b1b;
 }
 
-/* 在 .mem-list 内：水平内边距交给列表，避免嵌套滚动容器再叠 32px */
-.editor-json {
-  flex: 1;
-  overflow-y: auto;
-  padding: 0;
+/* 角色卡页：原文编辑面板（在 .editor 卡片内，由表单 / 原文两档切换显隐） */
+.raw-pane {
   display: flex;
   flex-direction: column;
 }
@@ -1407,8 +1541,9 @@ details.fold:not([open]) > summary {
   flex: 1;
   min-height: 400px;
   font-family: var(--font-mono);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-base);
   line-height: 1.6;
+  tab-size: 2;
   resize: none;
 }
 
@@ -1437,7 +1572,9 @@ details.fold:not([open]) > summary {
   transition: width 0.35s var(--ease);
 }
 
-.load-more {
+/* 「加载更早」：并入 .btn，宽度由所在容器决定 */
+.chat-more > .btn,
+.archive-more > .btn {
   width: 100%;
   margin-bottom: 12px;
   color: var(--text-dim);
@@ -1591,8 +1728,8 @@ details.fold:not([open]) > summary {
   align-items: center;
   gap: 6px;
   max-width: min(82%, 620px);
-  font-size: var(--fs-xs);
-  color: var(--text-faint);
+  font-size: var(--fs-sm);
+  color: var(--text-dim);
 }
 
 .tool-chip {
@@ -1625,15 +1762,24 @@ details.fold:not([open]) > summary {
 }
 
 .archive-section {
-  margin-top: 12px;
+  margin-top: 0;
+}
+
+.archive-list-card {
+  display: flex;
+  flex-direction: column;
 }
 
 .archive-row {
-  padding: 14px 16px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
+
+.archive-row:first-child { padding-top: 0; }
+.archive-row:last-child { padding-bottom: 0; border-bottom: none; }
 
 .archive-head {
   display: flex;
@@ -1693,7 +1839,7 @@ details.fold:not([open]) > summary {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 10px 12px;
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-word;
@@ -1901,7 +2047,7 @@ details.fold:not([open]) > summary {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   font-family: var(--font-mono);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   line-height: 1.6;
 }
 
@@ -1912,7 +2058,7 @@ details.fold:not([open]) > summary {
 
 .import-error {
   margin: 8px 0 0;
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   color: var(--red);
 }
 
@@ -1933,7 +2079,7 @@ details.fold:not([open]) > summary {
   padding: 1px 8px;
   border-radius: 99px;
   font-size: var(--fs-xs);
-  font-weight: 500;
+  font-weight: 400;
   line-height: 1.6;
   color: var(--amber);
   background: rgba(217, 119, 6, 0.1);
@@ -1979,7 +2125,7 @@ details.fold:not([open]) > summary {
 
 .fld-table th {
   font-weight: 600;
-  color: var(--text-faint);
+  color: var(--text-dim);
 }
 
 .fld-table td:nth-child(2) {
@@ -1995,6 +2141,209 @@ details.fold:not([open]) > summary {
 }
 
 
+/* ── 总览：下一步引导 ── */
+.next-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.next-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: var(--fs-sm);
+  color: var(--text-dim);
+}
+
+.next-step.ok {
+  color: var(--text);
+}
+
+.next-step-ico {
+  flex: none;
+  display: inline-flex;
+  margin-top: 2px;
+  color: var(--text-faint);
+}
+
+.next-step.ok .next-step-ico {
+  color: var(--green);
+}
+
+.next-step-ico .ico {
+  width: 15px;
+  height: 15px;
+}
+
+.next-action {
+  margin-top: 14px;
+}
+
+/* ── 聊天记录 / 记忆卡的工具条控件 ── */
+.turn[hidden] {
+  display: none;
+}
+
+.chat-turns .chat-no-match {
+  padding: 24px;
+}
+
+.mem-row.selected {
+  background: var(--accent-soft);
+}
+
+/* ── 试对话：动作记录卡（统一卡片内边距，不再写行内 style） ── */
+.action-card {
+  margin-top: 10px;
+}
+
+.act-report {
+  margin-top: 8px;
+}
+
+.act-result {
+  margin: 8px 0 0;
+}
+
+/* ── 角色卡表单 / 原文两档 ── */
+.editor {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.persona-tabs,
+.persona-modes {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.persona-tabs .seg,
+.persona-modes .seg {
+  margin-bottom: 0;
+}
+
+.persona-tabs .hint,
+.persona-modes .hint {
+  margin: 0;
+}
+
+.persona-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.persona-form > .fld-row .fld {
+  flex: 1;
+  min-width: 160px;
+}
+
+.persona-form .fld-row .fld.grow {
+  flex: 2;
+}
+
+.persona-group {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.persona-group > .fld,
+.persona-group .fld-row .fld {
+  margin-bottom: 0;
+}
+
+.persona-advanced {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+
+.persona-advanced > summary {
+  cursor: pointer;
+  font-size: var(--fs-sm);
+  color: var(--text-dim);
+  user-select: none;
+}
+
+.persona-advanced > summary:hover {
+  color: var(--accent);
+}
+
+.persona-advanced-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.persona-advanced-body .fld {
+  margin-bottom: 0;
+}
+
+.edit-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.edit-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.edit-row {
+  align-items: center;
+  width: 100%;
+}
+
+.edit-row .input {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+
+.edit-row .input.x-narrow {
+  flex: 0 0 76px;
+  width: 76px;
+}
+
+.edit-row .btn {
+  flex: none;
+}
+
+.graph-search {
+  width: 180px;
+}
+
+/* 暗色模式下硬编码颜色的小修 */
+@media (prefers-color-scheme: dark) {
+  .banner.error,
+  .banner.warn,
+  .toast.error,
+  .toast.warn {
+    color: #fca5a5;
+  }
+
+  .toast.error .toast-close,
+  .toast.warn .toast-close {
+    color: rgba(252, 165, 165, 0.7);
+  }
+
+  .btn.danger {
+    border-color: rgba(248, 113, 113, 0.4);
+  }
+
+  .modal::backdrop {
+    background: rgba(0, 0, 0, 0.55);
+  }
+}
+
 /* ── 窄屏适配（控制台以桌面为主；以下保证 1080 以下不挤、不溢出）──
    断点：≤1080 侧栏收窄、工作区上下堆叠；≤860 侧栏收成图标轨（悬停显示标签浮层）。 */
 @media (max-width: 1080px) {
@@ -2007,13 +2356,13 @@ details.fold:not([open]) > summary {
   }
 
   /* 宽页两列在窄屏退成一列（总览 / 模型）；适配器卡片的 auto-fit 自己会退 */
-  #view[data-key='overview'] .mem-list {
+  #view[data-key='overview'] .page-body {
     grid-template-columns: 1fr;
   }
 
   /* 模型页退成单列：.model-side 拆开，按原顺序 状态 → 表单 → 高级选项 排，
      输入框恢复 480px 上限 */
-  #view[data-key='model'] .mem-list {
+  #view[data-key='model'] .page-body {
     display: flex;
     flex-direction: column;
     align-items: stretch;
@@ -2110,7 +2459,7 @@ details.fold:not([open]) > summary {
     background: var(--text);
     color: #fff;
     font-size: var(--fs-xs);
-    font-weight: 500;
+    font-weight: 400;
     line-height: 1.5;
     white-space: nowrap;
     opacity: 0;

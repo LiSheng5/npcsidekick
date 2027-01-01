@@ -62,12 +62,14 @@ const fmtWindow = (n) => (n == null ? '?'
   : n >= 1000000 ? `${+(n / 1000000).toFixed(1)}M`
     : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n))
 
+/** 相对时间：中文单位、不带小数（秒 / 分钟 / 小时 / 天） */
 function fmtAgo(sec) {
   if (sec === null || sec === undefined) return '—'
-  if (sec < 60) return `${sec.toFixed(0)}s 前`
-  if (sec < 3600) return `${(sec / 60).toFixed(0)}m 前`
-  if (sec < 86400) return `${(sec / 3600).toFixed(1)}h 前`
-  return `${(sec / 86400).toFixed(1)}d 前`
+  const s = Math.max(0, Math.floor(Number(sec) || 0))
+  if (s < 60) return `${s} 秒前`
+  if (s < 3600) return `${Math.floor(s / 60)} 分钟前`
+  if (s < 86400) return `${Math.floor(s / 3600)} 小时前`
+  return `${Math.floor(s / 86400)} 天前`
 }
 
 /** 运行时长（秒）→ 可读短写：26s / 5m 12s / 2h 05m / 3d 4h */
@@ -191,7 +193,7 @@ function llmSummary(state) {
     return {
       ok: false,
       text: '未配置',
-      title: `缺 ${llmMissingText(missing)} —— 配齐后保存/应用即可（在「模型」页填写，或配好环境变量后重新加载服务）`,
+      title: `缺 ${llmMissingText(missing)}，配齐后保存即可（在「模型」页填写，或配好环境变量后重新加载服务）`,
     }
   }
   const model = (llm && llm.model) || (state && state.model) || ''
@@ -199,7 +201,7 @@ function llmSummary(state) {
     const inferred = llm && llm.source === 'inferred' ? '（端点按模型名推断，建议显式配端点）' : ''
     return { ok: true, text: model, title: (llm && llm.base_url) ? llm.base_url + inferred : '' }
   }
-  return { ok: false, text: '（无 key，规则回复）', title: '' }
+  return { ok: false, text: '未配置（规则回复）', title: '' }
 }
 
 function llmEndpointText(state) {
@@ -233,7 +235,7 @@ async function refreshGlobals() {
 
 // ── 通用组件 ──────────────────────────────────────────────
 
-/** 标准内边距的卡片容器（内边距在 styles.css 的 .card 里；动作记录卡自带更紧凑的内边距）。 */
+/** 标准内边距的卡片容器（全站唯一内边距在 styles.css 的 .card 里）。 */
 function card(...kids) {
   return h('div', { class: 'card' }, ...kids)
 }
@@ -248,18 +250,48 @@ function foldCard(title, ...kids) {
 /** 列表页加载失败的统一占位。 */
 const loadFail = (e) => banner(`加载失败：${e.message}`, 'error')
 
-/** 页头右上角的「刷新」—— 8 个页面统一在这里生成，图标与文案只有一份。 */
+/** 页头右上角的「刷新」：纯图标按钮，title 保留「刷新」。 */
 function refreshBtn() {
-  return h('button', { class: 'btn', icon: 'refresh', text: '刷新', onclick: () => route() })
+  return h('button', {
+    class: 'btn icon-only', type: 'button', icon: 'refresh',
+    title: '刷新', 'aria-label': '刷新', onclick: () => route(),
+  })
 }
 
-/** 页头：一句话副标题（这页能做什么）；文件路径、接口名这类开发信息放标题悬停提示（tip）。 */
+/** 全站共享的「当前角色」选择器（放在页头右侧）：切换后整页按新角色重渲染。 */
+function personaPicker() {
+  if (!store.personas.length) {
+    return h('span', { class: 'hint', text: '还没有角色卡' })
+  }
+  const options = store.personas.map((p) => ({ value: p.id, text: p.name ? `${p.id} · ${p.name}` : p.id }))
+  if (store.npcId && !options.some((o) => o.value === store.npcId)) {
+    options.unshift({ value: store.npcId, text: `${store.npcId}（未保存）` })
+  }
+  const sel = h('select', { class: 'input narrow', id: 'npc-pick', 'aria-label': '当前角色' },
+    options.map((o) => h('option', { value: o.value, text: o.text })))
+  sel.value = store.npcId || options[0].value
+  const prev = sel.value
+  sel.addEventListener('change', async () => {
+    if (!(await confirmLeaveGuard())) { sel.value = prev; return }
+    store.npcId = sel.value
+    setLeaveGuard(null)
+    await route()
+  })
+  return h('label', { class: 'page-pick' },
+    h('span', { class: 'hint', text: '角色' }), sel)
+}
+
+// 需要在页头显示「当前角色」选择器的页面
+const PICKER_PAGES = new Set(['personas', 'play', 'memory', 'chat'])
+
+/** 页头：一句话副标题（这页能做什么，≤20 字）；文件路径、接口名放标题悬停提示（tip）。 */
 function pageHead(title, desc, tip, ...right) {
+  const picker = PICKER_PAGES.has(currentKey()) ? personaPicker() : null
   return h('div', { class: 'page-head' },
     h('div', { class: 'page-title' },
       h('h1', { text: title, title: tip || null }),
       h('p', { text: desc })),
-    ...right, refreshBtn())
+    ...right, picker, refreshBtn())
 }
 
 /** 改按钮文案但保留前置图标（直接赋 textContent 会把 .ico 子节点一起清掉）。 */
@@ -289,6 +321,7 @@ function banner(text, kind) {
  * opts: { title, message, confirmText, cancelText, danger }
  *   message 可为字符串或字符串数组（每项一段）；cancelText 传 null 只留确认按钮（提示用）。
  * Esc / 点遮罩 = 取消；默认焦点落在「取消」，避免回车误触破坏性操作。
+ * 实心红 danger-solid 只在这里的最终确认按钮上出现。
  */
 function confirmDialog({ title, message, confirmText = '确定', cancelText = '取消', danger = false }) {
   return new Promise((resolve) => {
@@ -323,23 +356,10 @@ function confirmDialog({ title, message, confirmText = '确定', cancelText = '�
   })
 }
 
-function npcSelect(onChange, value) {
-  if (!store.personas.length) {
-    return h('div', { class: 'hint', text: '还没有角色卡 —— 去「角色卡」页新建一个 personas/{id}.json' })
-  }
-  const sel = h('select', { class: 'input narrow', id: 'npc-pick' },
-    store.personas.map((p) => h('option', {
-      value: p.id, text: p.name ? `${p.id} · ${p.name}` : p.id,
-    })))
-  sel.value = value || store.npcId || store.personas[0].id
-  sel.addEventListener('change', () => { store.npcId = sel.value; onChange(sel.value) })
-  return sel
-}
-
 // ── 成本面板（/api/state 的 usage 字段）─────────────────────
 
 /**
- * 一个模型分组的用量行。
+ * 一个模型分组的花费行。
  *
  * cost_usd 为 null 时只显示 token 数，并在 title 里说清原因 —— 不显示 $0，
  * 否则用户会以为这个模型免费。
@@ -358,7 +378,7 @@ function usageModelRow(m) {
         text: hasPrice ? fmtCost(m.cost_usd) : '无价格数据',
         title: hasPrice
           ? `输入 ${fmtWindow(m.prompt_tokens)} / 输出 ${fmtWindow(m.completion_tokens)}`
-          : '模型目录里查不到这个模型的价格，所以只统计 token、不估算费用',
+          : '模型目录里查不到这个模型的价格，所以只统计 token、不估算花费',
       })))
 }
 
@@ -375,16 +395,16 @@ function usageGroup(title, group, hint) {
     h('div', { class: 'metrics usage-metrics' },
       h('div', null, '调用', h('b', { text: `${group.calls} 次` })),
       h('div', null, 'token', h('b', { text: fmtWindow(group.total_tokens) })),
-      h('div', null, '估算费用', h('b', {
+      h('div', null, '估算花费', h('b', {
         class: group.cost_usd === null ? 'usage-cost none' : 'usage-cost',
         text: fmtCost(group.cost_usd),
         title: group.cost_usd === null
-          ? '所有调用都查不到模型价格 —— 只能给 token 数'
+          ? '所有调用都查不到模型价格，只能给 token 数'
           : '按 OpenRouter 挂牌价估算，非实际账单',
       }))),
-    // 有模型查不到价 → 说清楚，别让"费用"这一格看起来像全额
+    // 有模型查不到价 → 说清楚，别让"花费"这一格看起来像全额
     unpriced
-      ? h('p', { class: 'hint', text: `其中 ${unpriced} 个模型在目录里查不到价格，只统计了 token、未计入费用。` })
+      ? h('p', { class: 'hint', text: `其中 ${unpriced} 个模型在目录里查不到价格，只统计了 token、未计入花费。` })
       : null,
     (group.models || []).map(usageModelRow))
 }
@@ -400,12 +420,12 @@ function usagePanel(usage, onReset) {
       h('div', { class: 'sec-title', text: '花费（估算）' }),
       onReset ? h('button', {
         class: 'btn tiny', icon: 'rotate', text: '重置统计',
-        title: '清空 store/usage_ledger.jsonl（只清花费统计，不动聊天记录与记忆）',
+        title: '清空 store/usage_ledger.jsonl（只清花费统计，不动聊天记录与记忆卡）',
         onclick: onReset,
       }) : null),
     h('div', { class: 'usage-grid' },
-      usageGroup('今日', usage.today, '今天还没有调用过 LLM'),
-      usageGroup('累计', usage.total, '还没有任何调用记录 —— 聊一句就有了')),
+      usageGroup('今日', usage.today, '今天还没有调用过模型'),
+      usageGroup('累计', usage.total, '还没有任何调用记录，聊一句就有了')),
     usage.note ? h('p', { class: 'hint usage-note', text: usage.note }) : null)
 }
 
@@ -415,7 +435,7 @@ function usagePanelNode() {
   const onReset = async () => {
     const ok = await confirmDialog({
       title: '清空花费统计？',
-      message: '只删 store/usage_ledger.jsonl，聊天记录与记忆都不动。',
+      message: '只删 store/usage_ledger.jsonl，聊天记录与记忆卡都不动。',
       confirmText: '清空统计',
       danger: true,
     })

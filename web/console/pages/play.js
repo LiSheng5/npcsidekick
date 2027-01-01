@@ -9,7 +9,7 @@ async function renderPlay(view) {
   let activeSend = null           // 当前 send() 的 Promise（清屏前等它收尾，避免已中止回合的记录残留）
   let historySeq = 0              // 加载试对话历史的竞态序号
   const playEmpty = () => h('div', { class: 'state' },
-    h('p', { text: '选好 NPC，发一句话试试。流式台词会实时出现在这里。' }))
+    h('p', { text: '选好角色，发一句话试试。' }))
   const turns = h('div', { class: 'turns', id: 'play-turns' }, playEmpty())
   const framesBox = h('div', { class: 'dbg-box', id: 'play-frames', text: '帧序列会显示在这里' })
 
@@ -36,7 +36,7 @@ async function renderPlay(view) {
     const ok = await confirmDialog({
       title: '清屏并清空试对话记录？',
       message: [
-        '会清空试对话窗口的显示，并删除该 NPC 在试对话里的后端聊天记录与滚动摘要，之后上下文从头开始。',
+        '会清空试对话窗口的显示，并删除该角色在试对话里的后端聊天记录与滚动摘要，之后上下文从头开始。',
         '主「聊天记录」页与记忆卡不受影响。',
       ],
       confirmText: '清屏并清空',
@@ -55,17 +55,17 @@ async function renderPlay(view) {
     }
     turns.replaceChildren(playEmpty())
     framesBox.textContent = '帧序列会显示在这里'
-    toast('已清空试对话记录（上下文已归零）', 'ok')
+    toast('已清空试对话记录', 'ok')
   }
 
-  const head = pageHead('试对话（独立窗口）',
-    '在这里和 NPC 聊几句，记录与正式聊天分开',
-    'POST /api/talk 真流式（delta / action / audio / done）；试对话单独存 store/{id}_play_chat.jsonl，不混入主「聊天记录」；动作由大脑同步调适配器执行（结果不写记忆卡，只回到本轮上下文）',
+  const head = pageHead('试对话',
+    '和角色聊几句，不写进正式聊天记录',
+    'POST /api/talk 真流式（delta / action / audio / done）；记录单独存 store/{id}_play_chat.jsonl，不混入「聊天记录」；动作由大脑同步调适配器执行，结果不写记忆卡，只回到本轮上下文',
     h('button', { class: 'btn', icon: 'eraser', text: '清屏', onclick: () => { clearPlay() } }))
   head.classList.add('play-head')
   view.replaceChildren(head)
 
-  // 模型没配好：对话区顶部常驻提示 + 去配置入口
+  // 模型没配好：消息区顶部常驻提示 + 去配置入口
   const llm = llmSummary(store.state)
   const modelWarn = llm.ok ? null : h('div', { class: 'banner warn play-model-warn' },
     h('span', { class: 'banner-ico', 'aria-hidden': 'true' }, icon('alert')),
@@ -75,7 +75,7 @@ async function renderPlay(view) {
       onclick: () => { location.hash = '#/model' },
     }))
 
-  const input = h('textarea', { class: 'input', rows: '2', placeholder: '玩家说的话（Ctrl+Enter 发送）' })
+  const input = h('textarea', { class: 'input', rows: '2', placeholder: '玩家说的话（Enter 发送，Shift+Enter 换行）' })
   const sendBtn = h('button', {
     class: 'btn primary', icon: 'send', text: '发送',
     onclick: () => { activeSend = send() },
@@ -86,7 +86,10 @@ async function renderPlay(view) {
     onclick: () => activeAbort?.abort(),
   })
   input.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); activeSend = send() }
+    if (ev.key !== 'Enter' || ev.shiftKey || ev.ctrlKey || ev.metaKey || ev.altKey) return
+    if (ev.isComposing) return
+    ev.preventDefault()
+    activeSend = send()
   })
 
   const obs = h('textarea', { class: 'input', rows: '4', placeholder: '观测载荷（自由格式，可留空）\n{\n  "summary": "玩家在厨房，刚下班",\n  "nearby": ["玩家", "冰箱"]\n}' })
@@ -108,13 +111,13 @@ async function renderPlay(view) {
           text: `${m}（${adaptersState[m].online ? '在线' : '离线'} · ${adaptersState[m].actions} 动作）`,
           disabled: !adaptersState[m].online,
         })))
-    : h('span', { class: 'hint', text: '还没有适配器报到 —— 去「适配器 / 能力」页的「模拟报到（调试用）」模拟一次' })
+    : h('span', { class: 'hint', text: '还没有适配器报到，去「适配器 / 能力」页模拟一次报到' })
   if (adapterNames.length) {
     adapterSelect.value = adapterChoice
     adapterSelect.addEventListener('change', () => { adapterChoice = adapterSelect.value })
   }
 
-  // 右栏只放调试项；整栏可收起，默认收起（对话区占满宽度）
+  // 右栏只放调试项；整栏可收起，默认收起（消息区占满宽度）
   const debug = h('div', { class: 'play-debug', id: 'play-debug', hidden: true },
     h('div', { class: 'sec-title', text: '调试' }),
     h('label', { class: 'fld' }, h('span', { text: 'observation' }), obs),
@@ -133,8 +136,6 @@ async function renderPlay(view) {
   })
 
   const toolbar = h('div', { class: 'play-toolbar' },
-    h('div', { class: 'play-pick' }, h('span', { class: 'hint', text: 'NPC：' }),
-      npcSelect((id) => { loadHistory(id) })),
     h('div', { class: 'play-pick' }, h('span', { class: 'hint', text: '适配器：' }), adapterSelect),
     h('span', { class: 'spacer' }),
     debugToggle)
@@ -168,8 +169,8 @@ async function renderPlay(view) {
     const message = input.value.trim()
     if (!npcId) {
       confirmDialog({
-        title: '还没有 NPC',
-        message: '先在「角色卡」页建一个 NPC，再回来试对话。',
+        title: '还没有角色',
+        message: '先在「角色卡」页建一个角色，再回来试对话。',
         confirmText: '知道了',
         cancelText: null,
       })
@@ -250,7 +251,7 @@ async function renderPlay(view) {
         h('button', { class: 'btn tiny', icon: 'volume', text: '重播语音', onclick: play })))
       if (nearBottom()) turns.scrollTop = turns.scrollHeight
     } else if (!stopped && voiceOn.checked && frames) {
-      frames.append(h('div', { class: 'hint', text: '这一轮没有 audio 帧（未装 edge-tts / 合成失败 / 超时）—— 纯文本保底' }))
+      frames.append(h('div', { class: 'hint', text: '这一轮没有 audio 帧：未装 edge-tts、合成失败或超时，纯文本保底' }))
     }
 
     let memAfter = memBefore
@@ -271,26 +272,32 @@ async function renderPlay(view) {
  *
  * 后端只给 running / unknown 登记待定动作（pending），也只有这两种需要走
  * 协议 §4 的 /api/action_result 销账；done / failed 结果已定，回报接口不会命中。
- * 动作结果不写记忆卡（只作为工具消息回到本轮上下文，完整约定见 docs/spec/protocol.md §3.3）。
+ * 动作结果不写记忆卡，只作为工具消息回到本轮上下文。
  */
 function actionReportCard(npcId, act) {
   const status = act.status || (act.ok ? 'done' : 'failed')
   const pending = status === 'running' || status === 'unknown'
   const desc = {
-    done: act.ok ? '已完成 —— 结果已作为工具消息回到本轮上下文（不写记忆卡）' : '已执行但失败 —— 结果已回到本轮上下文',
-    failed: '没做成（适配器连不上 / 响应非法）—— 结果已回到本轮上下文',
-    running: '适配器说还在做 —— 已登记为待定动作，等适配器回报后销账',
-    unknown: '同步等待超时 —— 不代表没做成，已登记为待定动作，等适配器回报后销账',
+    done: act.ok ? '已完成' : '已执行但失败',
+    failed: '没做成',
+    running: '进行中',
+    unknown: '待确认',
   }[status] || `状态：${status}`
-  const report = h('div', { class: 'card', style: 'padding:12px 14px;margin-top:10px' },
-    h('div', { class: 'sec-title', text: `本回合动作：${act.name}（${status}${act.ok ? ' · ok' : ''}）` }),
+  const detail = {
+    done: '结果已作为工具消息回到本轮上下文，不写记忆卡',
+    failed: '适配器连不上或响应非法，结果已回到本轮上下文',
+    running: '适配器说还在做，已登记为待定动作，等适配器回报后销账',
+    unknown: '同步等待超时，不代表没做成，已登记为待定动作，等适配器回报后销账',
+  }[status] || ''
+  const report = h('div', { class: 'card action-card' },
+    h('div', { class: 'sec-title', text: `本回合动作：${act.name}　${status}${act.ok ? ' · ok' : ''}` }),
     h('div', { class: 'dbg-box', text: JSON.stringify(act.params || {}, null, 2) }),
-    h('p', { class: 'hint', text: desc }))
+    h('p', { class: 'hint', text: desc, title: detail || null }))
   if (!pending) return report
-  report.append(h('div', { class: 'fld-row act-report', style: 'margin-top:8px' },
+  report.append(h('div', { class: 'fld-row act-report' },
     h('button', { class: 'btn tiny', icon: 'check', text: '回报成功', onclick: () => reportResult(npcId, act, true, report) }),
-    h('button', { class: 'btn tiny danger', icon: 'x', text: '回报失败', onclick: () => reportResult(npcId, act, false, report) }),
-    h('span', { class: 'hint', text: '协议 §4 异步回报：只销账，不写记忆卡' })))
+    h('button', { class: 'btn danger tiny', icon: 'x', text: '回报失败', onclick: () => reportResult(npcId, act, false, report) }),
+    h('span', { class: 'hint', text: '回报后销账' })))
   return report
 }
 
@@ -305,11 +312,11 @@ async function reportResult(npcId, act, ok, host) {
         ? '已销账：这条待定动作已从「进行中 / 待确认」移除'
         : '没有匹配到待定动作（可能已回报过、已过期，或这条不是 running / unknown）',
       r.matched ? 'ok' : 'warn')
-    line.style.margin = '8px 0 0'
+    line.classList.add('act-result')
     host.querySelector('.act-report')?.replaceWith(line)
   } catch (e) {
     const line = banner(`回报失败：${e.message}`, 'error')
-    line.style.margin = '8px 0 0'
+    line.classList.add('act-result')
     host.append(line)
   }
 }

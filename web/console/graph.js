@@ -93,7 +93,7 @@ async function renderGraph(view) {
     const games = all.games || []
     if (!games.length) {
       box.replaceChildren(h('div', { class: 'state' },
-        h('p', { text: '还没有角色卡 —— personas/ 下加一个 JSON 就多一个角色' })))
+        h('p', { text: '还没有角色卡，去「角色卡」页新建一张' })))
       return
     }
     if (graphGame === null || !games.some((g) => g.key === graphGame)) graphGame = games[0].key
@@ -470,7 +470,7 @@ function graphInspectorKids(g) {
         onclick: () => pickAvatar(g, node.id),
       }),
       node.avatar
-        ? h('button', { class: 'btn tiny danger', icon: 'trash', text: '移除头像', onclick: () => removeAvatar(g, node.id) })
+        ? h('button', { class: 'btn danger tiny', icon: 'trash', text: '移除头像', onclick: () => removeAvatar(g, node.id) })
         : null,
       h('button', {
         class: 'btn tiny', icon: 'focus', text: '只看它的邻居',
@@ -481,6 +481,76 @@ function graphInspectorKids(g) {
         onclick: () => { location.hash = '#/personas' },
       })),
   ]
+}
+
+/** 角色卡表单里的关系编辑（图编辑器）：按行编辑 who / how / weight，
+ *  兼容旧写法 target / type / score 与未知附加字段。 */
+function relationsEditor(initial) {
+  const rows = []
+  const list = h('div', { class: 'edit-rows' })
+  const addRow = (rel) => {
+    const src = rel && typeof rel === 'object' ? rel : {}
+    const legacyWho = src.who === undefined && src.target !== undefined
+    const legacyHow = src.how === undefined && src.type !== undefined
+    const extra = {}
+    for (const [k, v] of Object.entries(src)) {
+      if (!['who', 'target', 'how', 'type', 'weight', 'score'].includes(k)) extra[k] = v
+    }
+    const who = h('input', {
+      class: 'input', 'aria-label': '关系对象',
+      placeholder: '对象，如 玩家 或 ali',
+      value: src.who ?? src.target ?? '',
+    })
+    const how = h('input', {
+      class: 'input', 'aria-label': '关系名称',
+      placeholder: '关系，如 师徒 / 朋友',
+      value: src.how ?? src.type ?? '',
+    })
+    const weight = h('input', {
+      class: 'input x-narrow', type: 'number', step: '0.1', min: '0', max: '1',
+      'aria-label': '关系权重', placeholder: '权重',
+      value: src.weight ?? src.score ?? '',
+    })
+    const entry = { who, how, weight, legacyWho, legacyHow, extra }
+    const row = h('div', { class: 'fld-row edit-row' },
+      who, how, weight,
+      h('button', {
+        class: 'btn danger tiny', type: 'button', icon: 'trash', text: '删除',
+        'aria-label': '删除这条关系',
+        onclick: () => {
+          const at = rows.indexOf(entry)
+          if (at >= 0) rows.splice(at, 1)
+          row.remove()
+        },
+      }))
+    rows.push(entry)
+    list.append(row)
+  }
+  const addBtn = h('button', {
+    class: 'btn tiny', type: 'button', icon: 'plus', text: '添加关系',
+    onclick: () => addRow(),
+  })
+  const root = h('div', { class: 'edit-list' }, list, addBtn)
+  const set = (rels) => {
+    rows.length = 0
+    list.replaceChildren()
+    for (const rel of Array.isArray(rels) ? rels : []) addRow(rel)
+  }
+  set(initial)
+  const read = () => rows.map((r) => {
+    const out = { ...r.extra }
+    const w = r.who.value.trim()
+    const hw = r.how.value.trim()
+    if (w) out[r.legacyWho ? 'target' : 'who'] = w
+    if (hw) out[r.legacyHow ? 'type' : 'how'] = hw
+    const wt = r.weight.value.trim()
+    if (wt !== '') {
+      const n = Number(wt)
+      if (Number.isFinite(n)) out.weight = n
+    }
+    return out
+  }).filter((r) => Object.keys(r).length > 0)
+  return { root, read, set }
 }
 
 function drawGraph(box, data, onGameChange) {
@@ -524,9 +594,9 @@ function drawGraph(box, data, onGameChange) {
   const toolbar = h('div', { class: 'toolbar' },
     gameSel,
     h('input', {
-      class: 'input', placeholder: '搜索角色…', style: 'width:180px',
-      oninput: (ev) => { g.query = ev.target.value; renderGraphContent(g) },
-    }),
+        class: 'input graph-search', placeholder: '搜索角色…',
+        oninput: (ev) => { g.query = ev.target.value; renderGraphContent(g) },
+      }),
     h('button', { class: 'btn', icon: 'locate', text: '复位', title: '视图与节点位置都回到初始', onclick: resetAll }),
     h('button', { class: 'btn', icon: 'refresh', text: '刷新', onclick: () => route() }),
     h('span', { class: 'hint', text: '滚轮缩放 · 拖拽空白处平移 · 拖节点调位置 · 双击节点聚焦' }))

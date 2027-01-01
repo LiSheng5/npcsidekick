@@ -108,8 +108,8 @@ class LedgerSummary:
         return {
             "today": _sum(self.today),
             "total": _sum(self.total),
-            "note": ("费用为估算：价格取自 OpenRouter 挂牌价（USD），"
-                     "与厂商直连价可能有差；目录里查不到的模型只报 token 数、不计费。"),
+            "note": ("花费为估算：价格取自 OpenRouter 挂牌价（USD），"
+                     "与厂商直连价可能有差；目录里查不到的模型只报 token 数、不计入花费。"),
         }
 
 

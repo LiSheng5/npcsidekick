@@ -191,7 +191,7 @@ async function route() {
   const view = $('#view')
   // 同页刷新（点「刷新」/ 保存后重渲染）保留列表滚动位置；切页则回到顶部
   const prevKey = view.dataset.key || ''
-  const prevScroll = prevKey === key ? ($('.mem-list', view)?.scrollTop || 0) : 0
+  const prevScroll = prevKey === key ? ($('.page-body', view)?.scrollTop || 0) : 0
   view.dataset.key = key
   view.replaceChildren(stateBlock('', '加载中…'))
   try {
@@ -200,7 +200,7 @@ async function route() {
     await page.render(view)
     if (seq !== routeSeq) return
     if (prevScroll) {
-      const list = $('.mem-list', view)
+      const list = $('.page-body', view)
       if (list) list.scrollTop = prevScroll
     }
     // 跨页一次性提示统一在这里消费（删卡 / 保存 / 重置统计 / 模拟报到…）
